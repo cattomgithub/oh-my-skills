@@ -1,0 +1,7 @@
+*.zip
+.env
+.venv/
+build/
+dist/
+.DS_Store
+.vscode/
