@@ -71,8 +71,9 @@
 | MACD | DIF={dif} DEA={dea} MACD={macd_hist} |
 | RSI | {rsi} |
 | 日线布林带 | UP={boll_up} MID={boll_mid} LOW={boll_low} |
+| 日线布林带判断 | {daily_boll_basis} |
 | 周线布林带 | UP={weekly_boll_up} MID={weekly_boll_mid} LOW={weekly_boll_low} |
-| 周线趋势判断 | {weekly_trend_basis} |
+| 周线布林带判断 | {weekly_boll_basis} |
 | 成交量 | {volume_summary} |
 | 支撑位 | {support_price} |
 | 阻力位 | {resistance_price} |
@@ -128,7 +129,8 @@
 - 产物文件名应写为 `（{NAME}）-（{CODE}）-个股分析文档.md`
 - `{market_label}` 必须依据 `marketChar` 或标准化代码后缀映射为中文市场名称，不得根据用户原始输入自行猜测
 - `{security_type}` 优先使用 `entityTagDTO.entityTypeName`，必要时可结合 `className` 写成更完整的类别说明
-- `{weekly_trend_basis}` 需要概括周线布林带的趋势判断，例如中轨方向、股价相对中轨位置、通道是否开口或收敛
+- `{daily_boll_basis}` 需要概括日线 BOLL 的短线强弱判断，例如当前价相对上轨/中轨/下轨的位置、通道方向与是否强势或弱势
+- `{weekly_boll_basis}` 需要概括周线 BOLL 的中期趋势判断，例如当前价相对上轨/中轨/下轨的位置、通道是否开口或收敛，以及是否支持中期强势或弱势
 - `{signal}` 仅允许使用 `strong_buy`、`buy`、`hold`、`wait`、`sell`、`strong_sell`
 - `{signal_cn}` 必须与 `{signal}` 一一对应：强烈买入、买入、持有、观望、卖出、强烈卖出
 - `{confidence}` 建议使用 `high`、`medium`、`low`
