@@ -1,0 +1,761 @@
+#!/usr/bin/env python3
+"""Validate a macroeconomic report offline against the bundled metric catalogue."""
+from __future__ import annotations
+
+import ipaddress
+import json
+import math
+import re
+import sys
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parents[1]
+SECTIONS = ["abstract", "report-body", "audit-trail"]
+CDN = "https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"
+STATUS = {"verified": "已核验", "preliminary": "初值", "revised": "修订值", "missing": "暂缺"}
+VOID = set("area base br col embed hr img input link meta param source track wbr".split())
+EMPTY = {"", "—", "-", "--", "暂缺", "N/A", "null", "None", "NaN"}
+TOKEN = re.compile(r"\{\{[^{}]*\}\}|(?<![a-zA-Z0-9_])(?:PLACEHOLDER|TBD|TODO)(?![a-zA-Z0-9_])")
+IDENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+
+
+@dataclass(eq=False)
+class Element:
+    tag: str
+    attrs: dict
+    line: int
+    parent: Element | None = None
+    children: list = field(default_factory=list)
+
+    def get(self, key):
+        return self.attrs.get(key, "")
+
+    def ancestor(self, tag):
+        node = self.parent
+        while node and node.tag != tag:
+            node = node.parent
+        return node
+
+    def within(self, other):
+        node = self.parent
+        while node:
+            if node is other:
+                return True
+            node = node.parent
+        return False
+
+    def raw(self):
+        return "".join(c if isinstance(c, str) else c.raw() for c in self.children)
+
+    def text(self):
+        return " ".join(self.raw().split())
+
+    def hidden(self):
+        node = self
+        while node:
+            if ("hidden" in node.attrs or (node.tag == "details" and "open" not in node.attrs)
+                    or re.search(r"(display\s*:\s*none|visibility\s*:\s*hidden)", node.get("style"), re.I)):
+                return True
+            node = node.parent
+        return False
+
+
+class MacroReportParser(HTMLParser):
+    """Small structural parser. Close optional table tags before starting a sibling."""
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack = [Element("#document", {}, 0)]
+        self.nodes = []
+        self.by_tag = defaultdict(list)
+        self.ids = {}
+        self.cell_links = defaultdict(list)
+        self.errors = []
+        self.tokens = set()
+        self.doctype = False
+
+    def handle_decl(self, decl):
+        self.doctype = decl.lower().split() == ["doctype", "html"]
+
+    def close_optional(self, tags, boundary):
+        for i in range(len(self.stack) - 1, 0, -1):
+            if self.stack[i].tag in (boundary if isinstance(boundary, set) else {boundary}):
+                return
+            if self.stack[i].tag in tags:
+                del self.stack[i:]
+                return
+
+    def handle_starttag(self, tag, pairs):
+        if tag in {"td", "th"}:
+            self.close_optional({"td", "th"}, "tr")
+        if tag in {"tr", "tbody", "tfoot", "thead"}:
+            self.close_optional({"tr"}, "table")
+        if tag in {"tbody", "tfoot", "thead"}:
+            self.close_optional({"tbody", "tfoot", "thead"}, "table")
+        if tag == "li":
+            self.close_optional({"li"}, {"ul", "ol"})
+        if tag in {"p", "section", "article", "table", "figure", "div", "h2", "h3", "ul", "ol"}:
+            self.close_optional({"p"}, "td")
+        line = self.getpos()[0]
+        attrs = {k: v or "" for k, v in pairs}
+        if len(attrs) != len(pairs):
+            self.errors.append(f"L{line} duplicate HTML attributes")
+        node = Element(tag, attrs, line, self.stack[-1])
+        self.stack[-1].children.append(node)
+        self.nodes.append(node)
+        self.by_tag[tag].append(node)
+        if tag == "a":
+            self.cell_links[node.ancestor("td") or node.ancestor("th")].append(node)
+        for value in attrs.values():
+            self.tokens.update(TOKEN.findall(value))
+        if "id" in attrs:
+            key = attrs["id"]
+            if not key or key in self.ids or re.search(r"\s", key):
+                self.errors.append(f"L{line} duplicate or invalid id {key!r}")
+            else:
+                self.ids[key] = node
+        if tag not in VOID:
+            self.stack.append(node)
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag not in VOID:
+            self.handle_endtag(tag)
+
+    def handle_endtag(self, tag):
+        for i in range(len(self.stack) - 1, 0, -1):
+            if self.stack[i].tag == tag:
+                for child in self.stack[i + 1:]:
+                    if child.tag in {"section", "article", "main", "table", "figure"} or "data-section" in child.attrs:
+                        self.errors.append(f"L{child.line} unclosed <{child.tag}>")
+                del self.stack[i:]
+                return
+
+    def handle_data(self, data):
+        node = self.stack[-1]
+        node.children.append(data)
+        if node.tag not in {"script", "style"} or node.get("type") == "application/json":
+            self.tokens.update(TOKEN.findall(data))
+
+
+def is_valid_public_url(url):
+    """Check URL syntax and literal destinations, without DNS or network requests."""
+    try:
+        if not url or re.search(r"[\s\\\x00-\x1f\x7f]", url):
+            return False, "empty, whitespace or malformed URL"
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower().rstrip(".")
+        if (parts.scheme not in {"http", "https"} or not host or parts.username is not None
+                or parts.port == 0 or parts.netloc.endswith(":") or "%" in host):
+            return False, "invalid scheme, authority or port"
+        if "[" in parts.netloc and not re.fullmatch(r"\[[0-9A-Fa-f:.]+\](?::[0-9]+)?", parts.netloc):
+            return False, "invalid bracketed host"
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            host = host.encode("idna").decode("ascii").lower()
+            if (len(host) > 253 or "." not in host or re.fullmatch(r"(?:0x[0-9a-f]+|\d+)", host.split(".")[-1])
+                    or not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", p) for p in host.split("."))):
+                return False, "malformed domain"
+            for suffix in ("localhost", "local", "internal", "lan", "test", "invalid", "example",
+                           "example.com", "example.net", "example.org", "home.arpa"):
+                if host == suffix or host.endswith("." + suffix):
+                    return False, "local or placeholder host"
+        else:
+            if not ip.is_global or ip.is_multicast or ip.is_reserved:
+                return False, "non-public IP"
+    except (ValueError, UnicodeError):
+        return False, "malformed URL"
+    return True, "ok"
+
+
+def timestamp(value):
+    """Return an aware datetime. Ambiguous local timestamps are not valid."""
+    if not isinstance(value, str):
+        return None
+    m = re.fullmatch(r"(\d{4}-\d\d-\d\d[ T]\d\d:\d\d(?::\d\d)?)\s*(?:Z|UTC|GMT|(?:UTC|GMT)?([+-])(\d{1,2})(?::?(\d\d))?)", value)
+    if not m:
+        return None
+    h, minute = int(m[3] or 0), int(m[4] or 0)
+    if minute >= 60 or h > 14 or (h == 14 and minute):
+        return None
+    try:
+        offset = timedelta(hours=h, minutes=minute) * (-1 if m[2] == "-" else 1)
+        return datetime.fromisoformat(m[1]).replace(tzinfo=timezone(offset))
+    except ValueError:
+        return None
+
+
+def strict_json(raw):
+    def finite(value):
+        if not math.isfinite(float(value)):
+            raise ValueError(f"non-finite number {value}")
+        return Decimal(value)
+
+    def unique(pairs):
+        obj = dict(pairs)
+        if len(pairs) != len(obj):
+            raise ValueError("duplicate JSON keys")
+        return obj
+
+    return json.loads(raw, parse_constant=finite, parse_float=finite, parse_int=finite, object_pairs_hook=unique)
+
+
+def numeric(text, unit):
+    if not unit or not text.endswith(unit):
+        return None
+    raw = text[:-len(unit)].strip().replace("−", "-")
+    if not re.fullmatch(r"[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?", raw):
+        return None
+    return Decimal(raw.replace(",", ""))
+
+
+@dataclass
+class Observation:
+    key: str
+    node: Element
+    metric: str
+    status: str
+    period: str
+    unit: str
+    number: Decimal | None
+    released: datetime | None
+    basis: str
+
+
+ECONOMIES = dict(US="美国", CN="中国", EU="欧元区", UK="英国", JP="日本", GL="全球先行", XA="跨资产")
+FORMULAS = {
+    "US-NET": (["US-WALCL", "US-TGA", "US-RRP"], "百万美元", "百万美元", 1),
+    "XA-SLOPE": (["XA-US10", "XA-US2"], "%", "bp", 100),
+    "XA-SPREAD": (["XA-US10", "XA-JP10"], "%", "bp", 100),
+    "EU-ITSPREAD": (["EU-IT10", "EU-DE10"], "%", "bp", 100),
+    "EU-FRSPREAD": (["EU-FR10", "EU-DE10"], "%", "bp", 100),
+    "EU-CORRIDOR": (["EU-MRO", "EU-DFR"], "%", "bp", 100),
+    "CN-PRICEGAP": (["CN-PPI", "CN-CPI"], "%", "百分点", 1),
+    "CN-MGAP": (["CN-M1", "CN-M2"], "%", "百分点", 1),
+    "CN-GDPGAP": (["CN-NOMGDP", "CN-GDP"], "%", "百分点", 1),
+}
+DAILY = {k for k in FORMULAS if not k.startswith("CN-")}
+
+
+def read_catalogue():
+    catalogue = {}
+    for line in (ROOT / "references" / "metric.md").read_text(encoding="utf-8").splitlines():
+        if not line.startswith("|"):
+            continue
+        parts = [s.strip() for s in line.strip("|").split("|")]
+        if parts[0] == "---" or parts[-1] == "核验项编号":
+            continue
+        if len(parts) != 5 or not parts[-1]:
+            raise ValueError(f"malformed metric row: {line}")
+        for code in parts[-1].split():
+            if code.split("-")[0] not in ECONOMIES or code in catalogue or not IDENT.fullmatch(code):
+                raise ValueError(f"invalid/duplicate metric {code}")
+            catalogue[code] = f"{parts[1]}（{parts[3]}）"
+    if {k.split("-")[0] for k in catalogue} != ECONOMIES.keys():
+        raise ValueError("incomplete metric catalogue")
+    return catalogue
+
+
+class Validation:
+    def __init__(self, parser):
+        self.doc = parser
+        self.fails = self.warns = 0
+        self.rows = {}
+        self.scope = {}
+        self.sections = {}
+        self.as_of = None
+
+    def log(self, level, check, detail):
+        self.fails += level == "FAIL"
+        self.warns += level == "WARN"
+        print(f"[{level}] {check}: {detail}")
+
+    def require(self, condition, check, detail):
+        if not condition:
+            self.log("FAIL", check, detail)
+        return bool(condition)
+
+    def quality(self, condition, check, detail):
+        self.log("PASS" if condition else "WARN", check, detail)
+
+    def payload(self, key):
+        node = self.doc.ids.get(key)
+        if not self.require(node and node.tag == "script" and node.get("type") == "application/json",
+                            key, "expected one application/json script"):
+            return {}
+        try:
+            result = strict_json(node.raw())
+        except (ValueError, RecursionError, ArithmeticError) as exc:
+            self.log("FAIL", key, f"L{node.line} invalid JSON: {exc}")
+            return {}
+        return result if self.require(isinstance(result, dict), key, "expected object") else {}
+
+    def audit(self):
+        doc = self.doc
+        trail = self.sections["audit-trail"]
+        start = self.fails
+        for tr in doc.by_tag["tr"]:
+            if "data-audit-row" not in tr.attrs:
+                if tr.within(trail) and tr.ancestor("tbody"):
+                    self.log("FAIL", "AuditTrailRows", f"L{tr.line} unmarked tbody row")
+                continue
+            label = f"L{tr.line} {tr.get('id')}"
+
+            def check(ok, detail):
+                return self.require(ok, "AuditTrailCompliance", f"{label}: {detail}")
+
+            check(tr.within(trail) and tr.ancestor("tbody") and not tr.hidden(), "expected visible audit tbody row")
+            cells = [c for c in tr.children if isinstance(c, Element) and c.tag in {"td", "th"}]
+            if not check(len(cells) == 10 and all(c.get("colspan") in {"", "1"} and c.get("rowspan") in {"", "1"}
+                                                  for c in cells), "expected 10 unmerged audit cells"):
+                continue
+            key, economy, name, period, value, basis, state, agency, source, retrieved = [c.text() for c in cells]
+            status = tr.get("data-status")
+            metric = tr.get("data-metric")
+            unit = tr.get("data-unit")
+            check(IDENT.fullmatch(key) and tr.get("id") == "audit-" + key and key not in self.rows, "invalid or duplicate row key")
+            check(economy == tr.get("data-economy") and economy not in EMPTY, "economy mismatch")
+            check(name not in EMPTY and metric and basis not in EMPTY, "indicator, data-metric and basis/reason required")
+            check(status in STATUS and state == STATUS.get(status), "status attribute and status cell must agree")
+            released = timestamp(tr.get("data-released"))
+            number = numeric(value, unit)
+            if status == "missing":
+                check(value == "暂缺" and len(basis) >= 4 and not tr.get("data-released"),
+                      "missing rows require 暂缺 and a reason, no release")
+            else:
+                check(all(v not in EMPTY for v in [period, value, agency, source, retrieved]), "missing mandatory field")
+                check("暂缺" not in value and (number is not None if unit else not re.match(r"^[+−-]?\d", value)),
+                      "numeric values require matching data-unit and displayed unit")
+                checked = timestamp(retrieved)
+                check(checked, "invalid retrieval timestamp in cell 10")
+                check(released, "data-released must identify the version's release time")
+                if released:
+                    check(not checked or released <= checked, "retrieved before publication")
+                    check(not self.as_of or released <= self.as_of, "publication after report cutoff")
+                links = doc.cell_links[cells[8]]
+                if tr.get("data-source") == "derived":
+                    inputs = tr.get("data-inputs").split()
+                    check((metric in FORMULAS or tr.get("data-role") == "surprise") and inputs
+                          and [a.get("href") for a in links] == ["#audit-" + key for key in inputs]
+                          and all(a.text() and not a.hidden() for a in links),
+                          "derived source must link to each input row in order")
+                elif tr.get("data-source") == "private":
+                    file, locator = tr.get("data-file"), tr.get("data-locator")
+                    provided = timestamp(tr.get("data-provided"))
+                    check(file not in EMPTY and not re.search(r"[/\\]", file) and locator not in EMPTY
+                          and file in source and locator in source and "用户提供" in source
+                          and provided and checked and provided <= checked and not links,
+                          "private source requires visible file name, locator and valid provision time")
+                else:
+                    check(tr.get("data-source") in {"", "public", "secondary"}, "unknown source type")
+                    check(links, "no source link in cell 9")
+                    for a in links:
+                        ok, reason = is_valid_public_url(a.get("href"))
+                        check(ok and a.text() and not a.hidden(), f"invalid source link ({reason})")
+                        if metric == "US-TGA":
+                            check("WTREGEN" not in a.get("href").upper(), "weekly average TGA is not a Wednesday level")
+            self.rows[key] = Observation(key, tr, metric, status, period, unit, number, released, basis)
+
+        self.require(self.rows, "AuditTrailRows", "no audit entries")
+        missing = sum(row.status == "missing" for row in self.rows.values())
+        if self.fails == start:
+            self.log("PASS", "AuditTrailCompliance", f"{len(self.rows)} rows, {missing} missing")
+        if missing:
+            disclosures = [n for n in doc.nodes if "data-missing-disclosure" in n.attrs
+                           and n.within(trail) and not n.hidden()]
+            self.require(any(n.get("data-missing-count") == str(missing) and "置信度" in n.text()
+                             and "暂缺" in n.text() and len(n.text()) >= 12 for n in disclosures),
+                         "MissingDisclosure", f"disclose {missing} missing rows and confidence impact")
+
+    def coverage(self):
+        catalogue = read_catalogue()
+        plan = self.scope
+        mode = plan.get("mode")
+
+        def names(field, allowed):
+            items = plan.get(field, [])
+            if not isinstance(items, list) or not all(isinstance(i, str) and i in allowed for i in items):
+                self.log("FAIL", "ReportScope", f"invalid {field}")
+                return set()
+            self.require(len(items) == len(set(items)), "ReportScope", f"duplicate {field}")
+            return set(items)
+
+        regions = names("regions", ECONOMIES.keys() - {"XA"})
+        topics = names("metrics", catalogue)
+        self.require(self.as_of, "ReportScope", "asOf needs a timestamp and timezone")
+        expected = {k for k in catalogue if k.startswith("XA-")}
+        if mode == "global":
+            expected = set(catalogue)
+            self.require(not regions and not topics, "ReportScope", "global is not a subset")
+        elif mode == "region":
+            self.require(regions and not topics, "ReportScope", "region mode requires regions only")
+            expected.update(k for k in catalogue if k.split("-")[0] in regions)
+        elif mode == "topic":
+            self.require(topics and not regions, "ReportScope", "topic mode requires explicit metrics")
+            expected.update(topics)
+        else:
+            self.log("FAIL", "ReportScope", "mode must be global, region or topic")
+        critical = names("critical", expected)
+        flags = names("flags", {"conflict", "stale", "divergent", "offline-limited", "partial", "estimated"})
+        current = {}
+        seen = set()
+        for row in self.rows.values():
+            metric, node = row.metric, row.node
+            prefix = metric.split("-")[0]
+            role = node.get("data-role") or "current"
+            self.require(metric in catalogue and node.get("data-economy") == ECONOMIES.get(prefix),
+                         "MetricCoverage", f"{row.key}: unknown metric or wrong economy for {metric}")
+            self.require(role in {"current", "history", "input", "consensus", "surprise"},
+                         "MetricCoverage", f"{row.key}: unknown role {role}")
+            if role == "current":
+                self.require(metric in expected and metric not in current, "MetricCoverage",
+                             f"{row.key}: duplicate or out-of-scope current metric {metric}")
+                current[metric] = row
+            if role in {"current", "history"}:
+                identity = (metric, row.period, row.basis, row.released)
+                self.require(identity not in seen, "MetricCoverage", f"{row.key}: duplicate observation")
+                seen.add(identity)
+            if row.status != "missing":
+                self.derivation(row, role)
+        omitted = expected - current.keys()
+        self.require(not omitted, "MetricCoverage", f"unreported: {', '.join(sorted(omitted))}")
+        complete = {k for k in expected if k in current and current[k].status != "missing"}
+        for region in sorted({k.split("-")[0] for k in expected} | {"ALL"}):
+            keys = expected if region == "ALL" else {k for k in expected if k.startswith(region + "-")}
+            n, total = len(complete & keys), len(keys)
+            print(f"[INFO] MetricCoverage: {region} {n}/{total} ({n / total:.2%})")
+        n, total = len(complete), len(expected)
+        limited = any(r.status == "preliminary" or r.node.get("data-source") == "secondary"
+                      for r in self.rows.values() if r.status != "missing")
+        if n * 100 < total * 70 or critical - complete or flags & {"conflict", "stale", "divergent", "offline-limited"}:
+            maximum = 0
+        elif n * 100 < total * 90 or limited or flags:
+            maximum = 1
+        else:
+            maximum = 2
+        rating = plan.get("confidence")
+        self.require(rating in ["低", "中", "高"][:maximum + 1], "Confidence",
+                     f"rating cannot exceed {['低', '中', '高'][maximum]}")
+        abstract = self.sections["abstract"]
+        badge = [n for n in self.doc.nodes if n.within(abstract) and "data-confidence" in n.attrs]
+        self.require(len(badge) == 1 and badge[0].get("data-confidence") == rating
+                     and isinstance(rating, str) and rating in badge[0].text() and not badge[0].hidden(),
+                     "Confidence", "show the declared rating in the abstract")
+
+    def derivation(self, row, role):
+        def check(ok, detail):
+            return self.require(ok, "Derivation", f"{row.key}: {detail}")
+
+        keys = row.node.get("data-inputs").split()
+        sources = [self.rows.get(k) for k in keys]
+        if not check(all(s and s.status != "missing" and s is not row and s.released and row.released
+                         and s.released <= row.released for s in sources), "invalid or unavailable input"):
+            return
+        if role == "consensus":
+            actual = self.rows.get(row.node.get("data-for"))
+            check(actual and actual.node.get("data-role") in {"", "current", "history"}
+                  and actual.status not in {"revised", "missing"} and actual.released and row.released
+                  and row.released < actual.released and actual.number is not None and row.number is not None
+                  and (actual.metric, actual.period, actual.unit, actual.basis) == (row.metric, row.period, row.unit, row.basis),
+                  "consensus must precede a matching first release")
+            return
+        if role == "surprise":
+            if check(len(sources) == 2, "surprise requires actual and consensus"):
+                actual, survey = sources
+                check(survey.node.get("data-role") == "consensus" and survey.node.get("data-for") == actual.key
+                      and (row.metric, row.period) == (actual.metric, actual.period)
+                      and row.unit == ("百分点" if actual.unit == "%" else actual.unit)
+                      and actual.number is not None and survey.number is not None
+                      and row.number == actual.number - survey.number, "invalid surprise")
+            return
+        if row.metric not in FORMULAS:
+            return
+        metrics, in_unit, out_unit, factor = FORMULAS[row.metric]
+        if not check([s.metric for s in sources] == metrics and all(
+                s.period == row.period and s.number is not None and (s.unit == in_unit or
+                (row.metric == "US-NET" and s.metric == "US-RRP" and s.unit == "十亿美元"))
+                and s.node.get("data-role") in {"", "current", "history", "input"} for s in sources),
+                f"need matching period, ordered {' '.join(metrics)} in {in_unit}"):
+            return
+        if row.metric in DAILY:
+            try:
+                day = datetime.strptime(row.period, "%Y-%m-%d")
+                check(day.strftime("%Y-%m-%d") == row.period, "use YYYY-MM-DD")
+                if row.metric == "US-NET":
+                    check(day.weekday() == 2, "net liquidity must use Wednesday levels")
+                    check(all(s.node.get("data-series") == code for s, code in zip(sources, ["WALCL", "WDTGAL", "RRPONTSYD"])),
+                          "expected Wednesday levels and daily ON RRP, normalized to millions")
+            except ValueError:
+                check(False, "full observation date required")
+        elif row.metric == "CN-GDPGAP":
+            check(re.fullmatch(r"\d{4}Q[1-4]", row.period), "same quarter required")
+        else:
+            check(re.fullmatch(r"\d{4}-(?:0[1-9]|1[0-2])", row.period), "same month required")
+        result = (sources[0].number - sum(s.number * (1000 if s.unit == "十亿美元" else 1)
+                                          for s in sources[1:])) * factor
+        check(row.unit == out_unit and row.number == result, f"expected {result} {out_unit}")
+
+    def structure(self):
+        doc = self.doc
+        for message in doc.errors:
+            self.log("FAIL", "HTML", message)
+        html = doc.by_tag["html"]
+        viewport = [n for n in doc.by_tag["meta"] if n.get("name").lower() == "viewport"]
+        self.require(doc.doctype and len(html) == 1 and html[0].get("lang").lower() == "zh-cn"
+                     and len(doc.by_tag["body"]) == 1 and len(doc.by_tag["title"]) == 1
+                     and doc.by_tag["title"][0].text()
+                     and any(n.get("charset").lower() == "utf-8" for n in doc.by_tag["meta"])
+                     and len(viewport) == 1 and {"width=device-width", "initial-scale=1.0"}.issubset(
+                         re.sub(r"\s+", "", viewport[0].get("content").lower()).split(",")),
+                     "HTML5Basics", "check HTML5, zh-CN, UTF-8, title, viewport width and initial scale")
+        self.require(not doc.tokens, "Placeholders", repr(sorted(doc.tokens)[:5]))
+        sections = [n for n in doc.nodes if "data-section" in n.attrs]
+        if not self.require([n.get("data-section") for n in sections] == SECTIONS and all(
+                n.ancestor("body") and not n.hidden() and not any(n.within(m) for m in sections)
+                and not n.ancestor("template") for n in sections), "RequiredSections",
+                "need visible, unique, non-nested abstract → report-body → audit-trail in body"):
+            return False
+        self.sections = dict(zip(SECTIONS, sections))
+        self.require(any(n.tag == "footer" and "data-disclaimer" in n.attrs and "免责声明" in n.text()
+                         and len(n.text()) >= 15 and not n.hidden() for n in doc.nodes),
+                     "Disclaimer", "visible footer disclaimer required")
+        for key, tag in CONTROLS.items():
+            n = doc.ids.get(key)
+            self.require(n and n.tag == tag, "Interactions", f"expected {tag}#{key}")
+            if n and tag == "select":
+                values = {o.get("value") if "value" in o.attrs else o.text()
+                          for o in doc.by_tag["option"] if o.ancestor("select") is n}
+                attr = "data-status" if key == "auditStatusFilter" else "data-economy"
+                needed = {"all"} | {tr.get(attr) for tr in doc.by_tag["tr"] if "data-audit-row" in tr.attrs}
+                self.require(needed <= values, "Interactions", f"{key} missing options {sorted(needed - values)}")
+        runtime = doc.ids.get("report-runtime")
+        before_runtime = set(doc.nodes[:doc.nodes.index(runtime)]) if runtime else set()
+        dependencies = [n for n in doc.nodes if n.get("id") in CONTROLS or n.get("src") == CDN
+                        or n.get("id") in {"report-chart-data", "report-scope"} or "data-audit-row" in n.attrs]
+        self.require(runtime and runtime.tag == "script" and not runtime.get("src") and runtime.ancestor("body")
+                     and runtime.get("type") in {"", "text/javascript", "application/javascript"}
+                     and runtime.raw().strip() == (ROOT / "assets" / "report.js").read_text(encoding="utf-8").strip()
+                     and before_runtime.issuperset(dependencies),
+                     "Interactions", "inline assets/report.js at end of body after controls, data and ECharts")
+        return True
+
+    def quality_checks(self):
+        doc = self.doc
+        abstract, body = self.sections["abstract"], self.sections["report-body"]
+        items = [n for n in doc.nodes if n.within(abstract) and (n.tag == "li" or "data-conclusion-item" in n.attrs)
+                 and not n.ancestor("li") and n.text() and not n.hidden()]
+        self.quality(3 <= len(items) <= 5, "AbstractConclusions", f"{len(items)} conclusions (target 3–5)")
+        paragraphs = [n.text() for n in doc.by_tag["p"] if n.within(body) and n.text() and not n.hidden()
+                      and not n.ancestor("table") and not n.ancestor("figure")]
+        count = sum(len(re.sub(r"\s+", "", p)) for p in paragraphs)
+        headings = sum(n.within(body) and not n.ancestor("figure") and not n.ancestor("table") and not n.hidden()
+                       for n in doc.by_tag["h3"])
+        self.quality(len(paragraphs) >= 10 and count >= 2500 and headings >= 2, "AnalyticalDepth",
+                     f"{len(paragraphs)} paragraphs, {count} chars, {headings} subsections")
+        citations = [a.get("href")[7:] for a in doc.by_tag["a"] if (a.within(abstract) or a.within(body))
+                     and a.get("href").startswith("#audit-")]
+        broken = set(citations) - self.rows.keys()
+        self.require(not broken, "InBodyCitations", f"unresolved: {sorted(broken)}")
+        self.quality(citations, "InBodyCitations", f"{len(citations)} citations")
+        icons = doc.by_tag["svg"]
+        self.quality(icons and all(i.get("data-icon-source") == "kubai" for i in icons),
+                     "InlineIcons", f"{len(icons)} inline SVGs, check Kubai source")
+        self.quality(any(re.search(r"@media\s+print\b", n.raw(), re.I) for n in doc.by_tag["style"]),
+                     "PrintStyles", "check @media print")
+
+    def point(self, point, kind, location, axis_period=None):
+        """Every numeric observation must match exactly one audit cell, including scale."""
+        if not self.require(isinstance(point, dict), "ChartPoint", f"{location}: expected an object"):
+            return
+        values = [None] if point.get("value") is None else as_list(point["value"])
+        if kind == "heatmap":
+            if not self.require(len(values) == 3, "ChartPoint", f"{location}: need [column,row,value]"):
+                return
+            values = values[2:]
+        refs, periods, units = (as_list(point.get(k)) for k in ("audit", "period", "unit"))
+        if not self.require(values and len(values) == len(refs) == len(periods) == len(units),
+                            "ChartPoint", f"{location}: value/audit/period/unit dimensions differ"):
+            return
+        for value, ref, period, unit in zip(values, refs, periods, units):
+            row = self.rows.get(ref) if isinstance(ref, str) else None
+            ok = (row and period == row.period and (axis_period is None or period == axis_period)
+                  and ((row.status == "missing" and value is None and "value" in point)
+                       or (row.status != "missing" and isinstance(value, Decimal) and value == row.number and unit == row.unit)))
+            self.require(ok, "ChartPoint", f"{location}: {ref!r} unknown or mismatched value, period or unit")
+        if "children" in point:
+            if self.require(isinstance(point["children"], list), "ChartPoint", f"{location}: invalid children"):
+                for child in point["children"]:
+                    self.point(child, kind, location)
+
+    def series(self, option, cid):
+        for i, series in enumerate(as_list(option.get("series"))):
+            pos = f"{cid}.series[{i}]"
+            if not self.require(isinstance(series, dict) and isinstance(series.get("type"), str)
+                                and series["type"] in CHART_TYPES, "ChartSeries", f"{pos}: invalid type"):
+                continue
+            kind = series["type"]
+            data = series.get("links" if kind == "sankey" else "data")
+            if not self.require(isinstance(data, list) and data, "ChartSeries", f"{pos}: empty data"):
+                continue
+            self.require("encode" not in series and "dataset" not in option and "renderItem" not in series
+                         and not series.get("connectNulls")
+                         and not isinstance(series.get("symbolSize"), str), "ChartSeries",
+                         f"{pos}: use direct data and JSON-native settings")
+            if kind == "sankey":
+                nodes = series.get("data", series.get("nodes", []))
+                self.require(isinstance(nodes, list) and nodes and all(isinstance(n, dict) and n.get("name")
+                             and "value" not in n for n in nodes), "ChartSeries", f"{pos}: invalid nodes")
+            labels = None
+            if kind in {"line", "bar", "boxplot"}:
+                for dim in ("xAxis", "yAxis"):
+                    axes = as_list(option.get(dim))
+                    index = series.get(dim + "Index", 0)
+                    if not self.require(isinstance(index, (int, Decimal)) and 0 <= index < len(axes)
+                                        and index == int(index) and isinstance(axes[int(index)], dict),
+                                        "ChartSeries", f"{pos}: missing {dim}"):
+                        continue
+                    axis = axes[int(index)]
+                    if axis.get("type") == "category" or "data" in axis:
+                        categories = axis.get("data")
+                        if self.require(isinstance(categories, list) and len(categories) == len(data),
+                                        "ChartSeries", f"{pos}: category count mismatch"):
+                            if any(isinstance(v, str) and re.match(r"^\d{4}(?:$|[-Q年])", v) for v in categories):
+                                labels = categories
+            for j, point in enumerate(data):
+                self.point(point, kind, f"{pos}.data[{j}]", labels[j] if labels else None)
+            self.require(any(isinstance(p, dict) and p.get("value") is not None for p in data),
+                         "ChartSeries", f"{pos}: no observations")
+
+    def charts(self):
+        doc = self.doc
+        body = self.sections["report-body"]
+        payload = self.payload("report-chart-data")
+        charts = payload.get("charts")
+        if not self.require(isinstance(charts, list), "ChartDataJSON", "expected charts array"):
+            return
+        containers = [n for n in doc.nodes if "data-chart" in n.attrs]
+        libraries = [n for n in doc.by_tag["script"] if n.get("src")]
+        if not charts:
+            reason = payload.get("noChartReason")
+            numeric_count = sum(r.number is not None and r.status != "missing" for r in self.rows.values())
+            self.require(not containers and not libraries and isinstance(reason, str) and len(reason.strip()) >= 6
+                         and any(n.within(body) and "data-no-chart" in n.attrs and reason in n.text()
+                                 and not n.hidden() for n in doc.nodes)
+                         and self.scope.get("confidence") == "低"
+                         and (numeric_count < 2 or payload.get("notComparable") is True),
+                         "ChartDataJSON", "no-chart mode requires insufficient numeric evidence, visible reason and low confidence")
+            if numeric_count >= 2 and payload.get("notComparable") is True:
+                self.log("WARN", "ChartDataJSON", "review stated reason for excluding incomparable observations")
+            return
+        self.require(len(libraries) == 1 and libraries[0].get("src") == CDN
+                     and libraries[0].get("type") in {"", "text/javascript", "application/javascript"}
+                     and not {"async", "defer", "nomodule"}.intersection(libraries[0].attrs),
+                     "EChartsCDN", f"expected exactly one synchronous {CDN}")
+        start = self.fails
+        seen, panels = set(), defaultdict(list)
+        for index, spec in enumerate(charts):
+            if not self.require(isinstance(spec, dict) and all(isinstance(spec.get(k), str) and spec[k].strip()
+                                for k in ["id", "title", "fallbackSummary"]) and IDENT.fullmatch(spec["id"])
+                                and ("group" not in spec or isinstance(spec["group"], str) and spec["group"].strip()),
+                                "ChartDataJSON", f"charts[{index}] invalid id, title, group or fallbackSummary"):
+                continue
+            cid = spec["id"]
+            canvas, fallback = doc.ids.get(cid), doc.ids.get("fallback-" + cid)
+            fig = canvas.ancestor("figure") if canvas else None
+            if not self.require(cid not in seen and canvas in containers and fig and fig.within(body)
+                                and not canvas.hidden() and fallback and fallback.ancestor("figure") is fig
+                                and not fallback.within(canvas) and "hidden" in fallback.attrs
+                                and fallback.text() == " ".join(spec["fallbackSummary"].split()),
+                                "ChartDataJSON", f"{cid}: duplicate or missing figure, canvas or fallback"):
+                continue
+            seen.add(cid)
+            option = spec.get("option")
+            if not self.require(isinstance(option, dict) and option.get("series")
+                                and not any(k in option for k in ("baseOption", "options", "media", "dataset")),
+                                "ChartDataJSON", f"{cid}: direct series required"):
+                continue
+            self.series(option, cid)
+            panels[fig].append(classify_chart_archetype(option))
+        self.require(len(containers) == len(seen), "ChartDataJSON", "unbound chart containers")
+        if self.fails == start:
+            self.log("PASS", "ChartDataJSON", f"{len(charts)} bound charts in {len(panels)} figures")
+        signatures = []
+        for fig in doc.by_tag["figure"]:
+            if fig in panels:
+                parts = panels[fig]
+                signatures.append(parts[0] if len(parts) == 1 else (
+                    "small-multiples:" + ",".join(sorted({p[0] for p in parts})), False))
+        distinct = len({sig for sig, _ in signatures})
+        adjacent = any(a == b and a[1] for a, b in zip(signatures, signatures[1:]))
+        self.quality(distinct >= min(3, len(signatures)) and not adjacent, "ChartDiversity",
+                     f"{distinct} types over {len(signatures)} figures, adjacent repeats={adjacent}")
+
+    def run(self):
+        if self.structure():
+            self.scope = self.payload("report-scope")
+            self.as_of = timestamp(self.scope.get("asOf"))
+            self.audit()
+            self.coverage()
+            self.charts()
+            self.quality_checks()
+        print(f"Summary: {self.fails} FAIL, {self.warns} WARN")
+        return int(self.fails > 0)
+
+
+CONTROLS = dict(auditEconomyFilter="select", auditStatusFilter="select", auditSearchInput="input",
+                auditResetBtn="button", auditVisibleCount="output", printReportBtn="button")
+CHART_TYPES = set("bar line scatter heatmap radar sankey treemap boxplot pie".split())
+
+
+def as_list(value):
+    return value if isinstance(value, list) else ([] if value is None else [value])
+
+
+def classify_chart_archetype(option):
+    series = [s for s in as_list(option.get("series")) if isinstance(s, dict)]
+    types = sorted({str(s.get("type", "unknown")) for s in series})
+    modifiers = []
+    axes = as_list(option.get("yAxis"))
+    if len(as_list(option.get("grid"))) > 1:
+        modifiers.append("multi-grid")
+    elif len(axes) > 1:
+        modifiers.append("dual-axis")
+    if any(isinstance(a, dict) and a.get("type") == "category" for a in axes):
+        modifiers.append("horizontal")
+    if any(s.get("stack") for s in series):
+        modifiers.append("stacked")
+    if any("areaStyle" in s for s in series):
+        modifiers.append("area")
+    return "+".join(types + modifiers), len(types) == 1 and not modifiers
+
+
+def validate_report(html_path: Path) -> int:
+    try:
+        doc = MacroReportParser()
+        doc.feed(html_path.read_text(encoding="utf-8"))
+        doc.close()
+        return Validation(doc).run()
+    except (OSError, ValueError, ArithmeticError, RecursionError) as exc:
+        print(f"[FAIL] ReportRead: {exc}")
+        return 1
+
+
+def main():
+    if len(sys.argv) != 2:
+        print("Usage: python3 validate_report.py <report.html> | --catalog", file=sys.stderr)
+        return 2
+    if sys.argv[1] == "--catalog":
+        for code, title in read_catalogue().items():
+            print(code, ECONOMIES[code.split("-")[0]], title, sep="\t")
+        return 0
+    return validate_report(Path(sys.argv[1]))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
