@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts import review_record as rr
-from scripts.validate_report import CDN, inspect_html
+from scripts.validate_report import CDN, ECONOMIES, inspect_html
 
 ROOT = Path(__file__).resolve().parents[1]
 TASK = "T1"
@@ -75,7 +75,7 @@ def row(
     inputs="",
     released=None,
 ):
-    econ = "美国" if metric.startswith("US-") else "跨资产"
+    econ = ECONOMIES[metric.split("-")[0]]
     attrs = f'id="audit-{key}" data-audit-row data-metric="{metric}" data-role="{role}" data-status="{status}" data-economy="{econ}"'
     display = {"verified": "已核验", "revised": "修订值", "preliminary": "初值", "missing": "暂缺"}[status]
     org = "合成材料"
@@ -112,7 +112,7 @@ def make_rows(long=False, no_chart=False, wrong=False):
             source="A",
             released="2025-02-07 14:00 UTC",
         ),
-        row("Q", "US-NFP", "就业调查", "2025-01", None, "", "consensus", "missing"),
+        row("Q", "US-NFP", "就业调查", "2024-10" if wrong else "2025-01", None, "", "consensus", "missing"),
     ]
     if not no_chart:
         for k, month, n in [("Nov", "11", 16), ("Dec", "12", 17)]:
@@ -190,11 +190,29 @@ def make_rows(long=False, no_chart=False, wrong=False):
                     released=f"2025-02-{day} 22:00 UTC",
                 )
             )
+    for code, name, value, unit in [
+        ("SP500", "标普500", 6000, "点"),
+        ("NASDAQ", "纳斯达克综合", 19000, "点"),
+        ("CSI300", "沪深300", 3900, "点"),
+        ("HSI", "恒生指数", 21000, "点"),
+        ("NIKKEI", "日经225", 38000, "点"),
+        ("GOLD", "黄金", 2800, "美元/金衡盎司"),
+        ("SILVER", "白银", 30, "美元/金衡盎司"),
+        ("COPPER", "铜", 9300, "美元/公吨"),
+        ("OIL", "WTI", 70, "美元/桶"),
+        ("IRON", "铁矿石", 800, "元/吨"),
+        ("VIX", "VIX", 16, "点"),
+        ("MOVE", "MOVE", 90, "点"),
+        ("IGOAS", "投资级信用利差", 80, "bp"),
+        ("HYOAS", "高收益债利差", 300, "bp"),
+    ]:
+        rows.append(row(code, "XA-" + code, name, "2025-02-07", value, unit,
+                        status="missing" if no_chart else "verified", source="M2"))
     if long:
         for i, metric in enumerate(EXTRA):
             rows.append(row("F" + str(i), metric, "仅规模测试", "2024-09", i, "点", source="规模样本"))
-        for i in range(5):
-            rows.append(row("G" + str(i), "US-NFP", "缺失输入", "2024-06", 0, "", "input", "missing"))
+        for i, metric in enumerate(["US-GDP", "US-COREPCE", "US-CPI", "US-CORECPI", "US-UR"]):
+            rows.append(row("G" + str(i), metric, "公布前调查", "2024-09", 0, "", "consensus", "missing"))
         for i in range(299 - len(rows)):
             rows.append(
                 row(

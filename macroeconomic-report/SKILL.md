@@ -74,10 +74,10 @@ STEP 1 先问后做（范围/窗口/主题）
 
 执行要求：
 
-1. 执行 `python3 "<skill_dir>/scripts/validate_report.py" --catalog`，按已确认范围和 [HTML 契约](./references/html-report-contract.md) 冻结 `report-scope`、必需核验项和关键项，并**始终额外包含“跨资产指标”板块**（2Y/10Y 美债、10Y TIPS、美日 10Y 利差、USD/JPY、EUR/USD）用于交叉验证。取数前按照[审阅规范](./references/research-review.md#取数前冻结任务)执行 `review_record.py freeze`，在原任务保留范围、任务编号和摘要值。
+1. 执行 `python3 "<skill_dir>/scripts/validate_report.py" --catalog`，按已确认范围和 [HTML 契约](./references/html-report-contract.md) 冻结 `report-scope`、必需核验项和关键项。所有模式均纳入**全部 XA 编号**，覆盖利率、利差、汇率、股票、商品、波动率与信用风险。取数前按照[审阅规范](./references/research-review.md#取数前冻结任务)执行 `review_record.py freeze`，在原任务保留范围、任务编号和摘要值。
 2. 按混合取数优先级逐项采集：先梳理用户材料，再调用环境已有金融工具，最后针对官方一手源联网检索。
 3. 严格执行 [references/data-sources-guide.md](./references/data-sources-guide.md) 中的 **12 项特殊口径强制核验清单**，尤其是复合计算指标（如美国净流动性、PPI-CPI 剪刀差、M1-M2 剪刀差、主权利差、美日 10Y 同日利差）。
-4. 按数据源指南逐条记录十格台账和版本可得时间，复算派生项。实际值和公布前预期分别留档，无法核实预期快照时不得计算或声称超预期。
+4. 按数据源指南逐条记录十格台账和版本可得时间，复算派生项。依据目录标记逐项附[公布前一致预期](./references/data-sources-guide.md#公布前一致预期)，与 FedWatch、OIS 分列，无法核实调查快照时标暂缺，禁止计算或声称超预期。涉及[全球流动性合计](./references/data-sources-guide.md#全球流动性合计的输入)时列全同频同期分量、汇率及覆盖限制。
 5. 凡查不到或尚未公布的数据，在台账中登记 `状态 = 暂缺` 并注明原因（如“统计局尚未披露”或“官方页暂不可达”），严禁跳过或猜补。
 6. **图表历史序列纪律**：若计划绘制时间序列折线图/柱状图，必须确保序列中**每一个点**均来自已核验来源；若历史序列不足，改用截面对比图或象限散点图，并在审计说明中注明，严禁补齐虚拟曲线。
 

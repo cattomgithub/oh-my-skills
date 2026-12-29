@@ -9,8 +9,8 @@ import math
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -245,8 +245,25 @@ FORMULAS = {
     "CN-PRICEGAP": (["CN-PPI", "CN-CPI"], "%", "百分点", 1),
     "CN-MGAP": (["CN-M1", "CN-M2"], "%", "百分点", 1),
     "CN-GDPGAP": (["CN-NOMGDP", "CN-GDP"], "%", "百分点", 1),
+    "CN-OMO": (["CN-OMOIN", "CN-OMOOUT"], "亿元", "亿元", 1),
+    "CN-CREDIT": (["CN-MTN3", "CN-CGB3"], "%", "bp", 100),
+    "CN-USSPREAD": (["CN-CGB10", "XA-US10"], "%", "bp", 100),
 }
-DAILY = {k for k in FORMULAS if not k.startswith("CN-")}
+DAILY = FORMULAS.keys() - {"CN-GDPGAP", "CN-PRICEGAP", "CN-MGAP"}
+# Each basket needs its own levels. Regional growth rates and adjusted balances
+# are not interchangeable with these monthly inputs.
+BASKETS = {
+    "GL-CBASSETS": dict.fromkeys(["US-CB", "CN-CB", "EA-CB", "JP-CB"], "十亿美元"),
+    "GL-MONEY": {
+        "US-M2": "十亿美元", "CN-M2": "十亿元人民币", "EA-M3": "十亿欧元", "JP-M2": "十亿日元",
+        "CNY-PER-USD": "人民币/美元", "EUR-PER-USD": "欧元/美元", "JPY-PER-USD": "日元/美元",
+    },
+}
+SURVEY_METRICS = {
+    "US-GDP", "US-CPI", "US-CORECPI", "US-COREPCE", "US-NFP", "US-UR", "US-ISMMFG", "US-ISMSVC",
+    "CN-GDP", "CN-PMI", "CN-CPI", "CN-PPI", "CN-IP", "CN-RETAIL", "CN-EXPORT",
+    "EU-GDP", "EU-HICP", "EU-COREHICP", "UK-BANK", "JP-GDP", "JP-CORE", "JP-RATE",
+}
 
 
 def read_catalogue():
@@ -347,7 +364,7 @@ class Validation:
                 links = doc.cell_links[cells[8]]
                 if tr.get("data-source") == "derived":
                     inputs = tr.get("data-inputs").split()
-                    check((metric in FORMULAS or tr.get("data-role") == "surprise") and inputs
+                    check((metric in FORMULAS or metric in BASKETS or tr.get("data-role") == "surprise") and inputs
                           and [a.get("href") for a in links] == ["#audit-" + key for key in inputs]
                           and all(a.text() and not a.hidden() for a in links),
                           "derived source must link to each input row in order")
@@ -431,6 +448,8 @@ class Validation:
                 self.derivation(row, role)
         omitted = expected - current.keys()
         self.require(not omitted, "MetricCoverage", f"unreported: {', '.join(sorted(omitted))}")
+        self.market_pricing()
+        self.survey_coverage(current)
         complete = {k for k in expected if k in current and current[k].status != "missing"}
         for region in sorted({k.split("-")[0] for k in expected} | {"ALL"}):
             keys = expected if region == "ALL" else {k for k in expected if k.startswith(region + "-")}
@@ -453,6 +472,56 @@ class Validation:
         self.require(len(badge) == 1 and badge[0].get("data-confidence") == rating
                      and isinstance(rating, str) and rating in badge[0].text() and not badge[0].hidden(),
                      "Confidence", "show the declared rating in the abstract")
+
+    def survey_coverage(self, current):
+        required = {k for k in SURVEY_METRICS & current.keys() if current[k].status != "missing"}
+        for survey in self.rows.values():
+            if survey.node.get("data-role") != "consensus" or survey.metric not in required:
+                continue
+            release = current[survey.metric]
+            if survey.period != release.period:
+                continue
+            if survey.status == "missing":
+                required.remove(survey.metric)
+                continue
+            first = self.rows.get(survey.node.get("data-for"))
+            if not first or (survey.unit, survey.basis) != (release.unit, release.basis):
+                continue
+            if first is release or (release.status == "revised" and first.released and release.released
+                                    and first.released < release.released):
+                required.remove(survey.metric)
+        for code in sorted(required):
+            self.log("FAIL", "Consensus", f"{code} {current[code].period}: record the pre-release survey or why it is missing")
+
+    def market_pricing(self):
+        distributions = defaultdict(dict)
+        for r in self.rows.values():
+            if r.metric not in {"US-FEDWATCH", "US-OIS"} or r.status == "missing" or not r.released:
+                continue
+            if not self.require(r.unit == "%" and r.number is not None and
+                                r.node.get("data-role") in {"", "current", "history", "input"},
+                                "MarketPricing", f"{r.key}: expected pricing in %, separate from surveys"):
+                continue
+            series = r.node.get("data-series").strip()
+            if r.metric == "US-FEDWATCH":
+                meeting = r.node.get("data-meeting")
+                bins = distributions[r.released, meeting]
+                self.require(timestamp(meeting + " 00:00 UTC") and meeting >= r.released.date().isoformat()
+                             and series not in EMPTY and series not in bins and 0 <= r.number <= 100,
+                             "MarketPricing", f"{r.key}: check FedWatch meeting, target range and probability")
+                bins[series] = r.number
+            else:
+                try:
+                    start = date.fromisoformat(r.node.get("data-start"))
+                    end = date.fromisoformat(r.node.get("data-end"))
+                    valid = series not in EMPTY and r.released.date() < start < end
+                except ValueError:
+                    valid = False
+                self.require(valid, "MarketPricing", f"{r.key}: OIS needs a benchmark and forward dates")
+        for (snapshot, meeting), bins in distributions.items():
+            rounding = sum(Decimal("0.5").scaleb(p.as_tuple().exponent) for p in bins.values())
+            self.require(abs(sum(bins.values()) - 100) <= rounding, "MarketPricing",
+                         f"FedWatch {snapshot} for {meeting}: probabilities must sum to 100% within rounding")
 
     def derivation(self, row, role):
         def check(ok, detail):
@@ -480,6 +549,9 @@ class Validation:
                       and actual.number is not None and survey.number is not None
                       and row.number == actual.number - survey.number, "invalid surprise")
             return
+        if row.metric in BASKETS:
+            self.basket(row, role, sources, check)
+            return
         if row.metric not in FORMULAS:
             return
         metrics, in_unit, out_unit, factor = FORMULAS[row.metric]
@@ -489,6 +561,11 @@ class Validation:
                 and s.node.get("data-role") in {"", "current", "history", "input"} for s in sources),
                 f"need matching period, ordered {' '.join(metrics)} in {in_unit}"):
             return
+        if row.metric in {"CN-OMO", "CN-CREDIT", "CN-USSPREAD", "XA-SPREAD"}:
+            check(row.node.get("data-source") == "derived" and row.released == max(s.released for s in sources),
+                  "link the components and use their latest release time")
+        if row.metric == "CN-OMO":
+            check(all(s.number >= 0 for s in sources), "operation and maturity amounts must be nonnegative")
         if row.metric in DAILY:
             try:
                 day = datetime.strptime(row.period, "%Y-%m-%d")
@@ -506,6 +583,35 @@ class Validation:
         result = (sources[0].number - sum(s.number * (1000 if s.unit == "十亿美元" else 1)
                                           for s in sources[1:])) * factor
         check(row.unit == out_unit and row.number == result, f"expected {result} {out_unit}")
+
+    @staticmethod
+    def basket(row, role, sources, check):
+        units = BASKETS[row.metric]
+        monthly = re.fullmatch(r"\d{4}-(?:0[1-9]|1[0-2])", row.period)
+        quarterly = row.metric == "GL-CBASSETS" and re.fullmatch(r"\d{4}Q[1-4]", row.period)
+        check(monthly or quarterly, "use YYYY-MM or, for central bank assets only, YYYYQn")
+        if role == "input":
+            check(not sources and row.node.get("data-source") != "derived"
+                  and units.get(row.node.get("data-series")) == row.unit
+                  and row.number is not None and row.number > 0, "invalid basket series, unit or level")
+            return
+        if not check(row.node.get("data-source") == "derived"
+                     and [s.node.get("data-series") for s in sources] == list(units)
+                     and all(s.metric == row.metric and s.period == row.period
+                             and s.node.get("data-role") == "input" and s.number is not None and s.number > 0
+                             for s in sources), "need ordered same-period basket inputs"):
+            return
+        check(row.released == max(s.released for s in sources), "use latest basket input release")
+        values = [s.number for s in sources]
+        total = sum(values) if row.metric == "GL-CBASSETS" else (
+            values[0] + sum(level / fx for level, fx in zip(values[1:4], values[4:]))
+        )
+        try:
+            rounded = total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        except InvalidOperation:
+            check(False, "invalid basket magnitude")
+            return
+        check(row.unit == "十亿美元" and row.number == rounded, f"expected {rounded} 十亿美元")
 
     def structure(self):
         doc = self.doc
@@ -774,6 +880,8 @@ def main():
         if args.report or args.target:
             cli.error("--catalog must be used alone")
         for code, title in read_catalogue().items():
+            if code in SURVEY_METRICS:
+                title += "〔附公布前一致预期〕"
             print(code, ECONOMIES[code.split("-")[0]], title, sep="\t")
         return 0
     if not args.report:

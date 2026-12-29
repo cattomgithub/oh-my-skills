@@ -45,11 +45,11 @@ class SingleFileTests(ReviewCase):
         after = inspect_html(raw)
         self.assertEqual(len(after.rows), 299)
         self.assertEqual(sum(r.status == "missing" for r in after.rows.values()), 6)
-        self.assertEqual(sum(r.node.get("data-role") == "current" for r in after.rows.values()), 23)
+        self.assertEqual(sum(r.node.get("data-role") == "current" for r in after.rows.values()), 37)
         self.assertEqual(original.scope, after.scope)
         self.assertEqual(list(original.rows), list(after.rows))
         self.assertEqual(original.payload("report-chart-data"), after.payload("report-chart-data"))
-        self.validate(raw, "final", 0, "ALL 23/23")
+        self.validate(raw, "final", 0, "ALL 37/37")
 
     def test_H07_disclosure(self):
         for text in [

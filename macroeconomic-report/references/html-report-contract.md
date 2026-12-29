@@ -123,6 +123,7 @@ node "<kubai-icons-dir>/styles/line/export.mjs" \
 - `global` 覆盖 [metric.md](./metric.md) 末列的所有编号，不带子集；`region` 只填非空 `regions` 数组，取这些经济体全部编号；`topic` 只填非空 `metrics` 编号数组，按用户的专题确定。全部模式自动并入所有 XA 项。先运行 `python3 "<skill_dir>/scripts/validate_report.py" --catalog`，不可事后删掉难以取数的指标。跨时点的政策序列只在适用期记录数值，超出制度适用期的列保留并说明不适用。
 - `critical` 列出主判断依赖的关键编号，可为空，任何关键项缺失时全局上限为低。按[置信度规则](./analysis-framework.md)填 `flags`，冲突、严重滞后、明显背离、离线导致证据不足依次为 `conflict`、`stale`、`divergent`、`offline-limited`，部分背离、估算为 `partial`、`estimated`。无额外风险填空数组。统计覆盖率后写 `confidence`。摘要内放唯一 `<p data-confidence="中">全局置信度中，…</p>`，评级随报告变化。附录展示分母、实得数、缺失行数和降级依据。
 - 每个应覆盖编号**恰好一条**当期行。历史序列和初次公布快照另开 `data-role="history"` 行，额外计算分量用 `input`。调查与预期差用 `consensus`、`surprise`。附加行沿用指标编号，各有独立行编号，不增加覆盖率。具体时点与计算见[数据源指南](./data-sources-guide.md)。
+- 目录标记的主要发布项有当期值时，须附同编号同统计期的调查行，无可靠调查也要登记暂缺。FedWatch 取下一次会议的一个目标区间概率作当期行，其余区间用 `input`，写明同一快照的会议日期及区间。OIS 的远期节点同样分行。跨市场利差、净投放及[全球流动性合计](./data-sources-guide.md#全球流动性合计的输入)须用 `data-source="derived"` 并按公式顺序链接全部分量。
 
 ### 3.3 台账与交互控件
 
