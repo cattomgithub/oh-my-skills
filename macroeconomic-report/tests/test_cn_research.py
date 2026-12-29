@@ -3,7 +3,7 @@ import json
 import unittest
 
 from review_samples import row, scope
-from scripts import cn_calculate, cn_housing, cn_rules
+from scripts import cn_calculate, cn_housing, cn_markets, cn_rules, cn_sources, cn_tma
 import test_macro_metrics as metrics
 from test_macro_metrics import extended_sample
 
@@ -54,19 +54,92 @@ class ChinaAudit(unittest.TestCase):
         self.check_html(raw)
         self.check_html(raw.replace("16:30", "16:29"), "16:30 onshore")
 
-    def test_tma_delay_and_non_systematic_use(self):
-        r = attrs(grant("CN-USDCNH", "https://benchmark.tma.org.hk/benchmark/marketdata",
-                        unit="人民币/美元"), quoted="2025-02-06 11:00 UTC+8",
-                  published="2025-02-06 11:15 UTC+8", use="one-off")
-        html = personal(["CN-USDCNH"], [r])
+    def test_routes_and_calculation_modes(self):
+        routes = cn_sources.catalog()
+        self.assertEqual(routes["CN-FIX"]["public_pages"][0], cn_markets.SAFE_URL)
+        self.assertEqual(routes["CN-FIX"]["access"], "free-anonymous")
+        self.assertEqual(routes["CN-FIX"]["fallback_source"], "cfets")
+        self.assertEqual(routes["CN-USDCNH"]["handler"], "cn_tma.py")
+        self.assertEqual(routes["CN-USDCNH"]["public_pages"][0], cn_tma.PAGE)
+        self.assertEqual(sum(r.get("calculation_mode") == "required" for r in routes.values()), 14)
+        self.assertEqual(sum(r.get("calculation_mode") == "if-needed" for r in routes.values()), 6)
+        self.assertEqual({key for key, value in routes.items() if "降权" in value.get("research_use", "")},
+                         {"CN-TSFSTOCK", "CN-LOANBAL", "CN-HHBAL", "CN-CORPBAL", "CN-CGB5"})
+        for metric in cn_markets.PUBLIC_BOND_METRICS:
+            self.assertEqual(routes[metric]["anonymous_fallback"], cn_markets.BOND_PUBLIC)
+        self.assertNotIn("anonymous_fallback", routes["CN-NCD"])
+        self.assertEqual(routes["CN-CGB2"]["anonymous_fallback"], cn_markets.MOF_CURVE)
+
+    def test_public_curve_limits(self):
+        def check(metric, url, error=None):
+            rate = row("Bond", metric, metric, "2025-02-07", 1.25, "%", public_url=url)
+            self.check_html(extended_sample([metric], [rate]), error)
+        check("CN-CGB2", cn_markets.MOF_CURVE)
+        check("CN-CGB2", cn_markets.mof_curve_url("2025-02-07"))
+        check("CN-CGB2", cn_markets.MOF_CURVE + "?nameType=2", "China source")
+        check("CN-CGB2", cn_markets.BOND_PUBLIC, "China source")
+        check("CN-MTN3", cn_markets.BOND_PUBLIC)
+        for bad in (cn_markets.MOF_CURVE, cn_markets.BOND_PUBLIC, cn_markets.public_bond_url("2025-02-07")):
+            check("CN-NCD", bad, "China source")
+
+    def test_public_pmi_repost_must_be_attributed_and_headline_only(self):
+        for metric in cn_rules.PMI:
+            item = row("PMI", metric, "民间调查", "2025-01", 50, "点",
+                       public_url="https://www.cnfin.com/news/china-pmi.html")
+            self.check_html(extended_sample([metric], [item]), "China source")
+            repost = attrs(item, source="secondary")
+            self.check_html(extended_sample([metric], [repost]))
+            self.check_html(extended_sample([], [repost.replace('"current"', '"input"')]), "China source")
+
+    def test_tma_authorized_history_and_chart(self):
+        def fixing(key, day, role):
+            dt = "2025-02-" + day
+            r = row(key, "CN-USDCNH", "香港定盘", dt, 7.1, "人民币/美元", role,
+                    series="CNHFIX", public_url=cn_tma.PAGE, released=dt+" 11:31 UTC+8")
+            return attrs(r.replace("free-anonymous", "personal-authorized"),
+                         quoted=dt+" 11:00 UTC+8", published=dt+" 11:30 UTC+8")
+        old, now = fixing("HK0", "03", "history"), fixing("HK", "07", "current")
+        html = personal(["CN-USDCNH"], [old, now])
+        for day, k, n in [("03", "0", 20), ("07", "", 40)]:
+            original = dict(value=n, audit="S"+k, period="2025-02-"+day, unit="bp")
+            updated = dict(original, value=7.1, audit="HK"+k, unit="人民币/美元")
+            self.assertIn(json.dumps(original), html)
+            html = html.replace(json.dumps(original), json.dumps(updated, ensure_ascii=False))
+        self.assertIn("CN 1/1", self.check_html(html))
+        self.check_html(extended_sample(["CN-USDCNH"], [now]), "personal authorization")
+        self.check_html(html.replace("11:30 UTC+8", "11:32 UTC+8"), "dated HK quote")
+        self.check_html(html.replace("02-07 11:00", "02-06 11:00"), "dated HK quote")
+        self.check_html(html.replace("11:30 UTC+8", "10:55 UTC+8"), "dated HK quote")
+        self.check_html(html.replace(cn_tma.PAGE, cn_tma.PAGE + "/other"), "China source")
+
+    def test_public_offshore_repost_and_spot(self):
+        r = attrs(row("HK", "CN-USDCNH", "香港定盘", "2025-02-06", 7, "人民币/美元",
+                      public_url="https://www.hkex.com.hk/markets/rmb", series="CNHFIX"),
+                  source="secondary", quoted="2025-02-06 11:00 UTC+8", published="2025-02-06 11:30 UTC+8")
+        html = extended_sample(["CN-USDCNH"], [r])
         self.check_html(html)
-        for invalid in [r.replace('data-use="one-off"', ''), r.replace("11:15", "11:16").replace(
-                "2025-02-07 22:00 UTC", "2025-02-07 11:15 UTC+8"),
-                        r.replace("02-06 11:00", "02-05 11:00"), r.replace("11:15", "10:59")]:
-            self.check_html(html.replace(r, invalid), "TMA needs")
-        history = r.replace("audit-C", "audit-HK2").replace(">C<", ">HK2<").replace(
-            'data-role="current"', 'data-role="history"')
-        self.check_html(html.replace(r, r + history), "occasional delayed")
+        self.check_html(html.replace('data-source="secondary"', ''), "China source")
+        self.check_html(html.replace("CNHFIX", "CNH-SPOT"), "supplemental only")
+        for url in [cn_tma.SPOT_PAGE, cn_tma.SPOT_PAGE + "/?lang=en", "https://finance.yahoo.com/quote/CNH%3DX/"]:
+            self.check_html(html.replace("https://www.hkex.com.hk/markets/rmb", url), "China source")
+        supplement = r.replace("https://www.hkex.com.hk/markets/rmb", cn_tma.SPOT_PAGE).replace(
+            "CNHFIX", "CNH-SPOT").replace('data-role="current"', 'data-role="input"')
+        self.check_html(extended_sample([], [supplement]))
+        self.check_html(extended_sample(["CN-USDCNH"], [supplement]), "unreported: CN-USDCNH")
+
+    def test_fixed_rate_regime_at_beijing_midnight(self):
+        repo = row("Repo", "CN-REPO7", "固定利率", "2025-02-05", 2, "%")
+        history = repo.replace('data-role="current"', 'data-role="history"')
+        overnight = row("ON", "CN-ON", "隔夜", "2026-11-02", 1.5, "%", released="2026-11-02 09:00 UTC+8")
+        def at(rows, cutoff="2026-11-02 10:00 UTC+8"):
+            return extended_sample(["CN-ON", "CN-REPO7"], rows).replace(scope()["asOf"], cutoff)
+        self.assertIn("CN 1/1", self.check_html(at([history, overnight])))
+        self.check_html(at([repo, overnight]), "out-of-scope current metric CN-REPO7")
+        self.check_html(at([overnight]), "requested history")
+        self.check_html(at([history], "2026-11-01 16:00 UTC"), "unreported: CN-ON")
+        self.check_html(at([repo], "2026-11-01 15:59 UTC"), "requested history")
+        self.check_html(at([history, overnight]).replace('"critical": ["US-NFP"]',
+                        '"critical": ["US-NFP", "CN-REPO7"]'), "invalid critical")
 
     def test_all_seven_public_surveys(self):
         self.assertEqual(len(cn_rules.SURVEYS), 7)

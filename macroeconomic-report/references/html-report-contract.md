@@ -120,11 +120,12 @@ node "<kubai-icons-dir>/styles/line/export.mjs" \
 {"mode":"region","regions":["US","CN"],"asOf":"2026-12-28 18:00 UTC+8","critical":["US-COREPCE","CN-CPI"],"flags":["partial"],"confidence":"中"}
 ```
 
-- `global` 覆盖 [metric.md](./metric.md) 末列的所有编号，不带子集；`region` 只填非空 `regions` 数组，取这些经济体全部编号；`topic` 只填非空 `metrics` 编号数组，按用户的专题确定。全部模式自动检索所有 XA 项。先运行 `python3 "<skill_dir>/scripts/validate_report.py" --catalog`，不可事后删掉难以取数的指标。跨时点的政策序列只在适用期记录数值，超出制度适用期的列保留并说明不适用。
+- `global` 覆盖 [metric.md](./metric.md) 末列的所有编号，不带子集。区域模式 `region` 只填非空 `regions` 数组，取这些经济体全部编号。专题模式 `topic` 只填非空 `metrics` 编号数组，按用户的专题确定。全部模式自动检索所有 XA 项。先运行 `python3 "<skill_dir>/scripts/validate_report.py" --catalog`，不可事后删掉难以取数的指标。
+- 冻结时按 `asOf` 对应的北京日期划分固定利率制度。2026-11-02 以前 `CN-ON` 不计当期，自该日起 `CN-REPO7` 不计当期。适用的利率仍须核验。非适用的编号不填当期行、不标为当期关键项、不使用 `data-excluded-metric`，在附录说明制度切换。若专题明确选择非当期编号，须以 `history` 行列出对应历史或缺证原因。
 - 仅 `US-OIS` 和 `XA-MOVE` 可因公开渠道未取到当期值而剔除。保留冻结计划，附录表外逐项写可见说明，例如 `<p data-excluded-metric="US-OIS">US-OIS 已查公开曲线，仅有平价报价，剔除当期远期路径。</p>`。按实际查询记录来源、时间、原因，不写当期行，不计入分母。保留查到的历史行。有一个有效当期点即保留该项，注明覆盖限制，不能同时声明剔除。被指定为关键项时，缺证仍限制评级。
 - `critical` 列出主判断依赖的关键编号，可为空，任何关键项缺失时全局上限为低。按[置信度规则](./analysis-framework.md)填 `flags`，冲突、严重滞后、明显背离、离线导致证据不足依次为 `conflict`、`stale`、`divergent`、`offline-limited`，部分背离、估算为 `partial`、`estimated`。无额外风险填空数组。统计覆盖率后写 `confidence`。摘要内放唯一 `<p data-confidence="中">全局置信度中，…</p>`，评级随报告变化。附录展示分母、实得数、缺失行数和降级依据。
 - 每个未剔除的应覆盖编号**恰好一条**当期行。历史序列和初次公布快照另开 `data-role="history"` 行，额外计算分量用 `input`。调查与预期差用 `consensus`、`surprise`。附加行沿用指标编号，各有独立行编号，不增加覆盖率。具体时点与计算见[数据源指南](./data-sources-guide.md)。
-- 中国按[专用契约](./cn-research.md)绑定授权、调查冻结、分部门口径、合并期及逐笔分量。CN-NEW、CN-USED 各用 70 城等权环比作当期行，同比另作附加行。TMA 限偶发延迟引用，不入自动采集或图表。中国同比及月度汇总按具体公式允许跨期输入。
+- 中国按[专用契约](./cn-research.md)绑定授权、调查冻结、分部门口径、合并期及逐笔分量。CN-NEW、CN-USED 各用 70 城等权环比作当期行，同比另作附加行。CN-USDCNH 按个人授权采集 TMA 香港定盘，可用当期、历史行及逐点有据的图表。公开转引标 `secondary`，定盘用 `data-series="CNHFIX"`，普通离岸即期只能用 `data-role="input" data-series="CNH-SPOT"`，分列时点和来源。中国同比及月度汇总按具体公式允许跨期输入。
 - 目录标记的主要发布项有当期值时，须附同编号同统计期的一条或多条调查行，无可靠调查也要登记暂缺。SME、SMA 是独立调查，不占用这些行。[FedWatch 和 OIS](./us-research.md) 分档、分节点入账。FedWatch 采集需要个人用途、授权标记、报价时间、会议日和完整档位清单。OIS 有节点时附录写可见 `data-ois-coverage` 说明实取与缺口。美元净流动性、零售控制组、收益率曲线斜率、跨市场及资金利差、净投放及[全球流动性合计](./data-sources-guide.md#全球流动性合计的输入)须用 `data-source="derived"` 并按公式顺序链接全部分量。
 - 按[政策数据契约](./policy-data.md)冻结 `supplements` 和用途。例如 `"supplements":["XA-US5","XA-US30","XA-RVOL"]`。这些编号只可作为 input 或 history，逐项披露，不计核心分母。MPT 还需明确个人或教育用途和可见使用声明。原任务未选的专题不得事后加入。
 

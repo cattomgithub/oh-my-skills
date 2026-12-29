@@ -14,12 +14,13 @@ from unicodedata import normalize
 from urllib.parse import urljoin, urlsplit
 
 if __package__:
-    from . import cn_calculate as calc, cn_rules as rules, cn_markets as markets
+    from . import cn_calculate as calc, cn_rules as rules, cn_markets as markets, cn_tma
     from .policy_data import fetch
 else:
     import cn_calculate as calc
     import cn_rules as rules
     import cn_markets as markets
+    import cn_tma
     from policy_data import fetch
 
 
@@ -29,7 +30,6 @@ MOF = "https://www.mof.gov.cn/zhengwuxinxi/caizhengshuju/"
 GACC = "https://www.customs.gov.cn/customs/302249/zfxxgk/fdzdgknr/302274/"
 XLS_LIMIT = 8_000_000
 BJT = timezone(timedelta(hours=8))
-DELAYED = "非系统性单次延迟引用，原发布满 24 小时后人工核对，禁止自动访问"
 # Markers locate evidence, not a series ID or an assertion about the unit.
 GROUPS = {
     NBS: {
@@ -44,26 +44,27 @@ GROUPS = {
         "CPI": "居民消费价格|CPI", "CORECPI": "核心CPI|扣除食品和能源",
         "PPI": "工业生产者出厂价格|PPI", "RETAIL": "社会消费品零售总额", "UR": "城镇调查失业率",
     },
-    "https://data.stats.gov.cn/": {"YOUTH": "16[-—至~]24岁"},
+    "https://data.stats.gov.cn/": {"YOUTH": "16[-—–至~]24岁"},
     "https://www.gov.cn/gongbao/": {"TARGET": "经济增长|国内生产总值增长"},
     PBC + "diaochatongjisi/116219/index.html": {
         "M1": "M1|狭义货币", "M2": "M2|广义货币", "TSF": "社会融资规模增量",
-        "TSFYTD": "社会融资规模增量", "TSFSTOCK": "社会融资规模存量",
+        "TSFSTOCK": "社会融资规模存量",
         "TSFYOY": "社会融资规模存量", "GOV": "政府债券",
         "LOANS": "人民币贷款增加|人民币贷款减少", "HH": "住户贷款|居民贷款",
         "CORP": "企(?:\\(事\\))?业(?:单位)?贷款", "LOANBAL": "各项贷款|人民币贷款余额",
         "HHBAL": "住户贷款", "CORPBAL": "企(?:\\(事\\))?业单位贷款",
     },
-    PBC + "zhengcehuobisi/": {
-        "LPR1": "1年期LPR", "LPR5": "5年期以上LPR", "RRR": "存款准备金率",
+    PBC + "zhengcehuobisi/125207/125213/125440/3876551/index.html": {
+        "LPR1": "1年期LPR", "LPR5": "5年期以上LPR",
     },
+    PBC + "zhengcehuobisi/125207/125213/125434/index.html": {"RRR": "存款准备金率"},
     PBC + "zhengcehuobisi/125207/125213/125431/125475/index.html": {
         "REPO7": "7天期逆回购", "ON": "隔夜逆回购", "OMOIN": "逆回购", "OMOOUT": "逆回购",
     },
     MOF: {"REVENUE": "全国一般公共预算收入", "SPEND": "全国一般公共预算支出", "LAND": "国有土地使用权出让收入"},
-    "https://yss.mof.gov.cn/": {"DEFICIT": "财政赤字|全国赤字"},
+    "https://yss.mof.gov.cn/": {"DEFICIT": "赤字"},
     "https://zwgls.mof.gov.cn/tjsj/": {"SPECIAL": "专项债券"},
-    "https://zwgls.mof.gov.cn/ywgg/": {"TREASURY": "实际发行面值|实际发行额|实际发行金额"},
+    "https://zwgls.mof.gov.cn/ywgg/": {"TREASURY": "国债发行|实际发行面值|实际发行额|实际发行金额"},
     "https://www.safe.gov.cn/safe/whcb/index.html": {"FXRES": "外汇储备"},
     GACC: {"EXPORT": "出口", "IMPORT": "进口", "US": "美国", "EU": "欧洲联盟|欧盟",
            "ASEAN": "东南亚国家联盟|东盟"},
@@ -82,6 +83,21 @@ SURVEYS = {
 }
 POLL_HOSTS = ("www.yicai.com", "m.yicai.com", "cbnri.yicai.com", "www.reuters.com", "www.chinanews.com.cn",
               "www.cnfin.com", "www.cs.com.cn", "www.stcn.com", "www.chinadaily.com.cn", "www.xinhuanet.com")
+TRADE_HOSTS = ("www.mofcom.gov.cn", "data.mofcom.gov.cn", "www.gov.cn", "www.news.cn",
+               "www.xinhuanet.com", "www.chinanews.com.cn", "www.yicai.com", "www.cnfin.com",
+               "www.cs.com.cn", "www.stcn.com")
+FLOW_REPOSTS = {
+    **{metric: ("www.ndrc.gov.cn", "jrj.sh.gov.cn") for metric in calc.LOANS},
+    "CN-TREASURY": ("jrj.sh.gov.cn",),
+}
+WEB_FALLBACK = {
+    "CN-YOUTH": "查国家数据或统计局原文，核实当月全国城镇不含在校生的 16 至 24 岁调查失业率",
+    "CN-RRR": "查央行准备金率公告，核对机构范围、各次实际生效日及调整幅度，不把公告日当生效日",
+    "CN-DEFICIT": "查财政部全国一般公共预算报告，分列年度预算、执行与决算，核对全国赤字金额",
+    "CN-TREASURY": "查央行月报中的国债毛发行额，未列时按实际发行日汇总财政部国债公告，不能代入政府债券净融资",
+    **{k: "查当月新增原值或同口径公开转引。仅在两期累计新增同版、精确且可比时做差，不能用余额差"
+       for k in calc.LOANS},
+}
 OFFICIAL = {
     "stats.gov.cn": ("stats.gov.cn",), "pbc.gov.cn": ("pbc.gov.cn",),
     "mof.gov.cn": ("mof.gov.cn", "www.gov.cn"), "safe.gov.cn": ("safe.gov.cn",),
@@ -99,29 +115,59 @@ def catalog():
                                   calculation=metric in rules.CALCULATED, consensus=metric in rules.SURVEYS)
             if metric in SURVEYS:
                 routes[metric].update(survey_keywords=SURVEYS[metric], survey_hosts=POLL_HOSTS)
+            if metric in WEB_FALLBACK:
+                routes[metric]["web_fallback"] = WEB_FALLBACK[metric]
+            if metric in FLOW_REPOSTS:
+                routes[metric]["secondary_hosts"] = FLOW_REPOSTS[metric]
+            if page == GACC:
+                routes[metric].update(secondary_hosts=TRADE_HOSTS, web_fallback=(
+                    "先查海关公开表，直连失败导入海关原始 XLS，再查同口径具名公开转引。"
+                    "分地区出口取两年同月美元金额，核对范围后计算同比。"))
+            if metric in rules.CALCULATED:
+                routes[metric]["calculation_mode"] = "required" if metric in rules.RECOMPUTE else "if-needed"
     for source, (keys, page) in MARKET.items():
         for metric in sorted(keys):
             link = markets.CFETS+markets.FEEDS[metric][0] if source == "cfets" else page
             routes[metric] = dict(handler="cn_markets.py", source=source, public_pages=[link],
                                   access="personal-authorized", calculation=False, consensus=False)
-    routes["CN-FIX"]["anonymous_fallback"] = "https://www.safe.gov.cn/safe/rmbhlzjj/index.html"
-    routes[rules.TMA] = dict(handler="manual", guidance=DELAYED, public_pages=["https://benchmark.tma.org.hk/benchmark/marketdata"],
+    fix = routes["CN-FIX"]
+    fix.update(source="safe", access="free-anonymous", public_pages=[markets.SAFE_URL, *fix["public_pages"]],
+               fallback_source="cfets", fallback_access="personal-authorized")
+    for metric in markets.PUBLIC_BOND_METRICS | {"CN-CGB2"}:
+        fallback = markets.MOF_CURVE if metric == "CN-CGB2" else markets.BOND_PUBLIC
+        routes[metric]["anonymous_fallback"] = fallback
+        routes[metric]["public_pages"].append(fallback)
+    routes["CN-NCD"]["guidance"] = "仅用商业银行同业存单 AAA 到期曲线 1 年点。普通债曲线同时包含其他银行债券，不能代替。"
+    for metric in rules.PMI:
+        routes[metric]["web_fallback"] = "直连失败逐份核验当月公开网页。同一原稿可传入纯文本，具名转引仅核实值并标 secondary。"
+    routes["CN-TREASURY"]["public_pages"].insert(0, PBC + "jinrongshichangsi/147160/147173/index.html")
+    routes[rules.TMA] = dict(handler="cn_tma.py", source="tma",
+                             public_pages=[cn_tma.PAGE, cn_tma.HISTORY], supplemental_page=cn_tma.SPOT_PAGE,
+                             web_fallback="浏览器按本人授权确认 TMA 公开行情页使用条款，核对当期或历史表。仍缺时查具名转引，普通离岸即期仅作补充。",
                              access="personal-authorized", calculation=False, consensus=False)
+    routes["CN-REPO7"]["valid_before"] = rules.POLICY_SWITCH.isoformat()
+    routes["CN-ON"]["valid_from"] = rules.POLICY_SWITCH.isoformat()
     for metric, (inputs, _, _, _) in calc.FORMULAS.items():
         pages = [p for k in inputs for p in routes.get(k, {}).get("public_pages", [])]
         if "XA-US10" in inputs:
             pages.append("https://home.treasury.gov/resource-center/data-chart-center/interest-rates")
         routes[metric] = dict(handler="cn_calculate.py", inputs=inputs, public_pages=list(dict.fromkeys(pages)),
-                              access="derived", calculation=True, consensus=False)
+                              access="derived", calculation=True, calculation_mode="required", consensus=False)
+    for metric, note in rules.CONTEXT.items():
+        routes[metric]["research_use"] = note
     return routes
 
 
-def public_url(url, page, survey=False):
+def public_url(url, page, survey=False, metric=None):
     u = urlsplit(url)
     host = urlsplit(page).hostname
     domains = next(domains for domain, domains in OFFICIAL.items() if host == domain or host.endswith("." + domain))
     allowed = u.hostname in POLL_HOSTS if survey else any(
         u.hostname == d or (u.hostname or "").endswith("." + d) for d in domains)
+    if page == GACC and not survey and u.hostname in TRADE_HOSTS:
+        allowed = True
+    if not survey and u.hostname in FLOW_REPOSTS.get(metric, ()):
+        allowed = True
     if (not allowed or u.scheme != "https" or u.netloc != u.hostname or u.fragment
             or re.search(r"[\s\\\x00-\x1f]", url)
             or u.query and not re.fullmatch(r"id=\d+|jump=true", u.query)):
@@ -131,6 +177,10 @@ def public_url(url, page, survey=False):
 
 def compact(text):
     return "".join(normalize("NFKC", text).split())
+
+
+def customs_url(url):
+    return ("." + (urlsplit(url).hostname or "")).endswith(".customs.gov.cn")
 
 
 class Release(HTMLParser):
@@ -389,6 +439,102 @@ def pmi_table(rows, metric, period):
     return dict(value=hits.pop(), unit="点", original_unit="%", basis=title+"·"+label+"，季调，按指数点读取原数值")
 
 
+def youth_rate(rows, text, period):
+    """Only the monthly 16–24 rate excluding students, with a matching period in the same row/paragraph."""
+    if period < "2023-12":
+        return dict(missing=["不含在校生的青年失业率自 2023 年 12 月起单列，勿用旧口径拼接"])
+    ages = MARKERS["CN-YOUTH"]
+    label = rf"(?:不包?含在校生的?{ages}|{ages}\(不包?含在校生\))"
+    measure = r"(?:城镇)?(?:青年)?(?:劳动力)?(?:调查)?失业率"
+    values = set()
+    # Official prose gives the three age groups in one ordered sentence in some releases.
+    pattern = (label + r"(?:、25[-—–至~]29岁、30[-—–至~]59岁)?" + measure
+               + r"(?:分别)?(?:为|:)(\d+(?:\.\d+)?)%")
+    # In the NBS annual release the national monthly total is followed by
+    # household-registration breakdowns and then the age breakdown. Only that
+    # uninterrupted sequence may carry its month and scope across sentences.
+    annual = text.startswith(period[:4]+"年国民经济")
+    for line in text.splitlines():
+        in_scope = False
+        for sentence in re.split(r"[。;！？]", line):
+            anchor = re.search(r"(?:^|,)(?:(\d{4})年)?(\d{1,2})月份?,?全国城镇", sentence)
+            if anchor:
+                year = anchor[1] or (period[:4] if annual else "")
+                in_scope = f"{year}-{int(anchor[2]):02d}" == period
+                sentence = sentence[anchor.end():]
+            if not in_scope:
+                continue
+            if anchor and re.fullmatch(r"调查失业率为[\d.]+%", sentence):
+                continue
+            if re.fullmatch(r"(?:本地|外来)户籍劳动力调查失业率为[\d.]+%"
+                            r"(?:,其中外来农业户籍劳动力调查失业率为[\d.]+%)?", sentence):
+                continue
+            hit = re.match(r"(?:其中,?)?"+pattern, sentence)
+            if hit:
+                values.add(numeric(hit[1]))
+            in_scope = False
+    columns = []
+    for row in rows:
+        if len(row) > 1 and row[0] in {"指标", "指标名称"}:
+            month = rf"{period[:4]}年0?{int(period[5:])}月份?|{period[:4]}[.-]{period[5:]}"
+            columns = [j for j, tag in enumerate(row) if re.fullmatch(month, tag)]
+        if len(columns) == 1 and columns[0] < len(row) and re.fullmatch(
+                rf"全国城镇{label}{measure}\(%\)", row[0]):
+            values.add(numeric(row[columns[0]]))
+    if len(values) != 1 or not 0 <= float(next(iter(values))) <= 100:
+        return dict(missing=[WEB_FALLBACK["CN-YOUTH"]])
+    return dict(observation=dict(value=values.pop(), unit="%", basis="全国城镇16至24岁劳动力调查失业率，不含在校生"))
+
+
+def reserve_change(text, period):
+    """Parse a single effective adjustment, not a weighted level, interest rate or announcement date."""
+    effective = rf"(?:自|从|于)(?:{period_pattern(period)})起?,?"
+    pattern = (effective + r"(下调|降低|提高|上调)([^,;。\n]{1,100}?)(?:人民币)?存款准备金率"
+               r"(\d+(?:\.\d+)?)个百分点(\([^)\n]+\))?")
+    hits = set(re.findall(pattern, text))
+    if len(hits) != 1:
+        return dict(missing=[WEB_FALLBACK["CN-RRR"]])
+    direction, sector, magnitude, exclusions = hits.pop()
+    if "外汇" in sector or not re.search("银行|金融机构|信用社|公司", sector):
+        return dict(missing=[WEB_FALLBACK["CN-RRR"]])
+    value = ("-" if direction in {"下调", "降低"} else "") + magnitude
+    return dict(observation=dict(value=value, unit="个百分点", effective=period, institutions=sector+exclusions,
+                                 basis="人民币存款准备金率调整幅度，上调为正、下调为负"))
+
+
+def fiscal_deficit(text, period):
+    """Budget reports combine two years, central/local breakdowns and deficit ratios."""
+    year, stage = None, None
+    hits = set()
+    for line in text.splitlines():
+        heading = re.fullmatch(r"(?:[一二三四五六七八九十]+、)?(\d{4})年(?:中央和地方|全国)"
+                               r"(预算执行情况|预算草案|决算|预算)(?:报告)?。?", line)
+        if heading:
+            year, stage = heading.groups()
+            continue
+        explicit = re.match(r"(\d{4})年(?:全国)?(?:财政)?(?:预算|决算|赤字)", line)
+        if explicit and explicit[1] != period:
+            continue
+        if year != period and not explicit:
+            continue
+        kind = stage if year == period else None
+        if explicit:
+            phase = re.search(r"决算|预算执行|预算草案|预算|安排", line)
+            if phase:
+                kind = "预算安排" if phase[0] == "安排" else phase[0]
+        if not kind:
+            continue
+        national = r"全国(?:财政)?赤字(?:规模)?(?:安排|为|是|:)?"
+        if re.match(r"(?:\d+\.)?全国一般公共预算", line) and "全国一般公共预算支出" in line:
+            national += r"|(?:收支总量相抵,|。)赤字"
+        for amount, unit in re.findall(r"(?:"+national+r")(\d+(?:\.\d+)?)(万?亿元)", line):
+            hits.add((amount, unit, kind))
+    if len(hits) != 1:
+        return dict(missing=[WEB_FALLBACK["CN-DEFICIT"]])
+    amount, unit, kind = hits.pop()
+    return dict(observation=dict(value=amount, unit=unit, basis="全国财政赤字金额，"+kind))
+
+
 def official_sentence(text, metric, period):
     if metric == "CN-TARGET":
         target = re.search(r"今年[^\n。]{0,12}主要预期目标是:(?:国内生产总值|经济)增长([^,;。\n]+)", text)
@@ -404,9 +550,20 @@ def official_sentence(text, metric, period):
         if value:
             return dict(observation=dict(value=numeric(value[1]), unit="%", basis="当季产能利用率"))
     if metric in {"CN-LPR1", "CN-LPR5"}:
-        value = re.search(r"(?<!\d)"+MARKERS[metric]+r"为([\d.]+)%", text)
-        if value:
-            return dict(observation=dict(value=numeric(value[1]), unit="%", basis=MARKERS[metric]))
+        # The date in a PBC LPR release is the observation date, unlike the posting
+        # dates of monthly statistics. Never relax the period guard for other data.
+        dates = re.findall(r"(\d{4})年(\d{1,2})月(?:(\d{1,2})日)?(?=[^。\n]{0,48}(?:LPR|贷款市场报价利率))", text)
+        for year, month, day in dates:
+            if datetime(int(year), int(month), int(day or 1)).strftime("%Y-%m") != period:
+                raise ValueError("LPR 公告月份与统计期不符或混有多期报价")
+        values = set(re.findall(r"(?<!\d)"+MARKERS[metric]+r"为([\d.]+)%", text))
+        if dates and len(values) == 1:
+            return dict(observation=dict(value=numeric(values.pop()), unit="%", basis=MARKERS[metric]))
+        return dict(missing=["核对当月 LPR 公告日期、对应期限与报价"])
+    if metric == "CN-RRR":
+        return reserve_change(text, period)
+    if metric == "CN-DEFICIT":
+        return fiscal_deficit(text, period)
     growth = {
         "CN-CORECPI": ("核心CPI同比", "当月同比"),
         "CN-FAI": (r"全国固定资产投资\(不含农户\)[\d.]+亿元,同比", "累计同比"),
@@ -425,13 +582,110 @@ def official_sentence(text, metric, period):
     return {}
 
 
-def observations(lines, metric, period, vintage):
+def export_component(metric, period, amount, unit, text, region):
+    members = re.search(re.escape(region)+r"包括:([^。\n]+)", text)
+    basis = "当月货物出口美元金额" + ("，成员为"+members[1] if members else "")
+    data = dict(component=dict(series=calc.LEVELS[metric], value=numeric(amount), period=period,
+                               unit=unit, basis=basis), review="同比需上年同月同口径金额，核对区域成员")
+    if metric != "CN-US" and not members:
+        data["missing"] = ["缺少区域成员表注，先核实同口径"]
+    return data
+
+
+def trade_period(period, posted):
+    tag = rf"{period[:4]}年0?{int(period[5:])}月份?(?!\d+日)"
+    if posted:
+        local = posted.astimezone(BJT)
+        if (local.year - int(period[:4]))*12 + local.month - int(period[5:]) == 1:
+            # "按美元计价，11月份我国..." is attributable only in a dated December release.
+            tag += rf"|(?<=[按以]美元计价,)0?{int(period[5:])}月份?(?!\d+日)"
+    return "(?:"+tag+")"
+
+
+def trade_sentence(text, metric, period, posted):
+    """Conservative fallback for public reports quoting Customs. Never take regional YoY as amount."""
+    tag = trade_period(period, posted)
+    hits = []
+    for sentence in re.split(r"[。\n]", text.replace("。其中,", ",其中,")):
+        if not re.search(tag, sentence) or re.search(
+                r"预期|预测|预计|前值|累计|人民币|季调|服务贸易|前\d+个月|去年[按以]美元", sentence):
+            continue
+        if len(re.findall(r"\d+月份?", sentence)) != 1:
+            continue
+        # The country and currency must refer to the observation, not an unrelated headline.
+        match = re.search(tag+r",?(?:[按以]美元计[价值]?,?)?(?:我国|中国|全国)(?:货物贸易)?(.+)", sentence)
+        if not match:
+            continue
+        body = match[1]
+        if metric in rules.TRADE:
+            amount = re.match(r"对("+MARKERS[metric]+r")出口(?:金额|额|总值)?(?:为)?"
+                              r"([\d,.]+)(千美元|万美元|百万美元|亿美元|美元)", body)
+            if amount:
+                hits.append(export_component(metric, period, amount[2], amount[3], text, amount[1]))
+            continue
+        if not body.startswith(("进出口", "出口", "进口")):
+            continue
+        pattern = (r"(?:^|[,;])(?:其中,?)?" + MARKERS[metric] + r"(?:金额|额|总值)?(?:为)?"
+                   r"(?:[\d,.]+(亿美元|万美元|美元),?)?同比(增长|增加|下降|减少|下跌|上涨)([\d.]+)%")
+        for hit in re.finditer(pattern, body):
+            # An unlabeled "出口" after a partner/subgroup total belongs to that
+            # subgroup, even when the sentence starts with China's national total.
+            prefix = body[:hit.start()].removeprefix("进出口")
+            if re.search(r"进出口|(?:对|与|向|从)[^,;]+(?:进口|出口|贸易)|分地区|分国别", prefix):
+                break
+            unit, direction, value = hit.groups()
+            if unit or re.search(r"[按以]美元计", sentence):
+                signed = ("-" if direction in {"下降", "减少", "下跌"} else "") + numeric(value)
+                hits.append(dict(observation=dict(value=signed, basis="美元当月同比", unit="%")))
+    if hits and all(item == hits[0] for item in hits):
+        return hits[0]
+    return dict(missing=["未确认唯一的当月美元口径，请回查海关原表或具名同口径公开网页"])
+
+
+def monthly_flow(text, metric, period):
+    """Prefer an explicit national monthly release. Do not reuse a YTD or stock figure."""
+    month = rf"0?{int(period[5:])}月份?"
+    title = r"金融市场运行情况" if metric == "CN-TREASURY" else r"(?:金融统计数据报告|新增人民币贷款情况)"
+    if not re.search(period[:4] + "年" + month + title, text):
+        return None
+    prefix = rf"(?:^|。)(?:{period[:4]}年)?{month},?"
+    if metric == "CN-TREASURY":
+        hits = set(re.findall(prefix + r"债券市场共发行各类债券[\d.]+万?亿元[。,]\s*"
+                              r"(?:其中,?)?国债发行([\d.]+)(万?亿元)", text, re.M))
+        if len(hits) == 1:
+            amount, unit = hits.pop()
+            return dict(value=numeric(amount), unit=unit, basis="国债当月发行额",
+                        review="核实月报统计范围与所需国债类别一致")
+        return None
+    amount = r"(增加|减少)([\d.]+)(万?亿元)"
+    start = prefix + r"人民币贷款" + amount
+    if metric != "CN-LOANS":
+        sector = "住户" if metric == "CN-HH" else r"企\(事\)业单位"
+        start += (r"(?:,同比[^。\n]+)?。\s*分部门看,?(?:[^。\n]*?;)?"
+                  + sector + r"贷款[^;。\n]*?中长期贷款" + amount)
+    hits = {m.groups()[-3:] for m in re.finditer(start, text, re.M)}
+    if len(hits) == 1:
+        direction, value, unit = hits.pop()
+        result = dict(value=("-" if direction == "减少" else "") + numeric(value),
+                      unit=unit, basis="人民币贷款当月新增")
+        if metric == "CN-CORP":
+            result["sector"] = "enterprise-institution"
+        return result
+
+
+def observations(lines, metric, period, vintage, posted=None):
     rows = [list(map(compact, line.split("\t"))) for line in lines]
     text = "\n".join(compact(line) for line in lines)
+    if metric in FLOW_REPOSTS:
+        direct = monthly_flow(text, metric, period)
+        if direct:
+            return dict(observation=direct)
     if metric in calc.HOUSING:
         return dict(calculator_inputs=city_inputs(lines, metric, period, vintage))
     if metric in PMI_COLUMNS:
         return dict(observation=pmi_table(rows, metric, period))
+    if metric == "CN-YOUTH":
+        return youth_rate(rows, text, period)
     if metric in NBS_MONTH:
         item = monthly_table(rows, metric, period)
         if item:
@@ -500,7 +754,7 @@ def observations(lines, metric, period, vintage):
                 result["missing"] = ["仅见交易记录，实际到期日未核对"]
             return result
         tenor = "隔夜" if metric == "CN-ON" else "7天"
-        if (period >= "2026-11-02") != (metric == "CN-ON") or "固定利率" not in text:
+        if (period >= rules.POLICY_SWITCH.isoformat()) != (metric == "CN-ON") or "固定利率" not in text:
             raise ValueError("固定利率制度或期限不符")
         for i, row in enumerate(rows):
             if i and row[0] == tenor and "操作利率" in rows[i-1]:
@@ -519,6 +773,8 @@ def observations(lines, metric, period, vintage):
     if metric in rules.TRADE | {"CN-IMPORT", "CN-EXPORT"}:
         if "美元" not in text:
             raise ValueError("海关总表必须为美元值")
+        if not any("进出口" in r and "出口" in r and "进口" in r for r in rows):
+            return trade_sentence(text, metric, period, posted)
         if metric in rules.TRADE:
             region, = [r for r in rows if any(re.fullmatch(MARKERS[metric], c) for c in r[:2])]
             name = next(i for i, c in enumerate(region[:2]) if re.fullmatch(MARKERS[metric], c))
@@ -534,13 +790,7 @@ def observations(lines, metric, period, vintage):
                     or not all(labels[i] == f"{m}月" and re.fullmatch(rf"1[至—-]{m}月(?:累计)?", labels[i+1])
                                for i in (0, 2, 4))):
                 raise ValueError("缺少海关分国别月度金额列或币种单位")
-            members = re.search(region[name]+r"包括:([^。\n]+)", text)
-            basis = "当月货物出口美元金额" + ("，成员为"+members[1] if members else "")
-            data = dict(component=dict(series=calc.LEVELS[metric], value=numeric(region[name+3]), period=period,
-                                       unit=unit[1], basis=basis), review="同比需上年同月同口径金额，核对区域成员")
-            if metric != "CN-US" and not members:
-                data["missing"] = ["缺少区域成员表注，先核实同口径"]
-            return data
+            return export_component(metric, period, region[name+3], unit[1], text, region[name])
         for i, row in enumerate(rows):
             if period.replace("-", ".") in row and "第二行数字为与去年同期比" in text:
                 start = row.index(period.replace("-", ".")) + 1
@@ -655,14 +905,18 @@ def validate_request(metric, period, released):
 
 
 def read_release(metric, period, url, directory, released=None, xls_file=None, retrieved=None):
-    page = catalog()[metric]["public_pages"][0]
-    public_url(url, page, released is not None)
+    pages = catalog()[metric]["public_pages"]
+    host = urlsplit(url).hostname or ""
+    page = MOF if metric == "CN-TREASURY" and not host.endswith(".pbc.gov.cn") else pages[0]
+    public_url(url, page, released is not None, metric)
     source = dict(url=url)
+    if host in FLOW_REPOSTS.get(metric, ()):
+        source.update(source="secondary", original_publisher="中国人民银行")
     if xls_file is not None:
         parsed = urlsplit(url)
-        if (page != GACC or released or parsed.hostname != "www.customs.gov.cn"
-                or not parsed.path.startswith("/customs/") or not parsed.path.lower().endswith((".xls",".htm",".html"))
-                or parsed.path.lower().endswith("/index.html") or not retrieved or not retrieved.tzinfo):
+        if (page != GACC or released or not customs_url(url)
+                or not parsed.path.lower().endswith((".xls",".htm",".html"))
+                or re.search(r"/index\w*\.html?$", parsed.path, re.I) or not retrieved or not retrieved.tzinfo):
             raise ValueError("本地 XLS 只接受海关总署公开附件或具体原文网址，需原始检索时间和时区")
         imported = datetime.now(timezone.utc)
         if retrieved > imported or retrieved.astimezone(BJT).strftime("%Y-%m") < period:
@@ -679,11 +933,20 @@ def read_release(metric, period, url, directory, released=None, xls_file=None, r
         raw = fetch(url)
         source["retrieved"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         article = Release(raw) if not raw.startswith(b"\xd0\xcf") else None
+    if page == GACC and not released and not customs_url(url):
+        if not article or not re.search(r"海关总署|据海关统计", compact("".join(article.lines))):
+            raise ValueError("须明确转引海关总署的公开原文")
+        source.update(source="secondary", original_publisher="海关总署")
     lines = article.lines if article else trade_sheet(raw)
     if page == GACC and not released and article and article.attachments:
         link, = set(public_url(urljoin(url, link), page) for link in article.attachments)
+        if not customs_url(link):
+            raise ValueError("只自动读取海关原始附件，其他公开来源须人工核查")
         source["attachment"] = link
-        lines = lines + trade_sheet(fetch(link))
+        # The sheet itself must establish the requested period and units.
+        sheet = fetch(link)
+        lines = trade_sheet(sheet)
+        source["xls_sha256"] = sha256(sheet).hexdigest()
         source["retrieved"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     if not lines or not re.search(r"\d", "\n".join(lines)):
         raise ValueError("无可核验正文或表格，可能为动态页面")
@@ -692,8 +955,8 @@ def read_release(metric, period, url, directory, released=None, xls_file=None, r
         china = urlsplit(url).hostname not in {"www.reuters.com", "www.chinadaily.com.cn"}
         dates = [published(x, china) for x in article.dates]
         if not any(dates) or not any(":" in x for x in article.dates):
-            for line in lines[:25]:
-                if re.search(r"发布时间|发布日期|文章来源|第一财经\s*20\d\d|^20\d\d[-/]\d+[-/]\d+\s+\d\d:\d\d", line):
+            for line in article.lines[:25]:
+                if re.search(r"发布时间|发布日期|文章来源|(?:第一财经|海关总署)\s*20\d\d|^20\d\d[-/]\d+[-/]\d+\s+\d\d:\d\d", line):
                     stamp = published(line, china)
                     if stamp and re.search(r"\d\d:\d\d", line):
                         dates = [d for d in dates if d and d.date() != stamp.date()]
@@ -715,6 +978,12 @@ def read_release(metric, period, url, directory, released=None, xls_file=None, r
                 pat += rf"|(?<!\d)0?{m}月(?!\d+日)"
         if metric == "CN-TREASURY":
             pat += rf"|{period[:4]}年0?{int(period[-2:])}月\d+日(?:开始计息|发行)"
+        if page == GACC:
+            pat += "|" + trade_period(period, posted)
+        if metric in {"CN-LPR1", "CN-LPR5"}:
+            pat += rf"|{period[:4]}年0?{int(period[5:])}月\d{{1,2}}日(?=[^。\n]{{0,48}}(?:LPR|贷款市场报价利率))"
+        if metric == "CN-YOUTH" and compact(lines[0]).startswith(period[:4]+"年国民经济"):
+            pat += rf"|(?<!\d)0?{int(period[5:])}月份"
         if len(period) == 7:
             title = compact(lines[0])
             if (re.search(r"20\d\d年(?:1[-—至~])?\d{1,2}月(?!\d+日)", title)
@@ -725,7 +994,7 @@ def read_release(metric, period, url, directory, released=None, xls_file=None, r
                 raise ValueError("季度标题与指定统计期不符")
         if not any(re.search(pat, compact(cell)) for line in lines for cell in line.split("\t")):
             raise ValueError("未找到指定统计期，不能用当前版替代")
-        source.update(observations(lines, metric, period, digest))
+        source.update(observations(lines, metric, period, digest, posted))
         hits = list(dict.fromkeys(line for line in lines if re.search(MARKERS[metric], compact(line), re.I)))
         source["evidence"] = [line[:450] for line in hits[:6]]
         if not any(k in source for k in ("observation", "component", "operations", "calculator_inputs",
@@ -744,7 +1013,7 @@ def read_release(metric, period, url, directory, released=None, xls_file=None, r
 
 
 def collect(metric, period, urls, directory, released=None, *, xls_file=None, retrieved=None):
-    route = catalog()[metric]
+    route = catalog().get(metric, {})
     report = dict(metric=metric, period=period, candidate_only=True, route=route, sources=[], errors=[])
     try:
         validate_request(metric, period, released)
@@ -764,9 +1033,16 @@ def collect(metric, period, urls, directory, released=None, *, xls_file=None, re
         report["first_release"] = released.isoformat()
         report["survey_status"] = "candidate" if any(not s.get("missing") for s in report["sources"]) else "暂缺"
     if report["needs_web_check"]:
-        report["fallback"] = route.get("guidance") or (
-            "逐源核查公开具名调查、统计口径、样本、冻结时间和发布时间，缺证标暂缺，不计算预期差" if released
-            else "查官方发布页和统计表，核对版本、统计期和单位；没有同口径证据则标暂缺")
+        if released:
+            report["fallback"] = "逐源核查公开具名调查、统计口径、样本、冻结时间和发布时间，缺证标暂缺，不计算预期差"
+        elif metric in rules.TRADE | {"CN-IMPORT", "CN-EXPORT"}:
+            report["fallback"] = ("先查海关公开数据，直连失败可用 --xls-file、--retrieved 和海关原始 --url 导入原表。"
+                                  "仍缺则用 --url 查具名转引海关的公开网页。"
+                                  + ("分地区出口取两年同月美元金额，核实成员后复算。" if metric in rules.TRADE
+                                     else "全国总表取美元当月同比。"))
+        else:
+            report["fallback"] = route.get("guidance") or route.get(
+                "web_fallback", "查官方发布页和统计表，核对版本、统计期和单位；没有同口径证据则标暂缺")
     return report
 
 

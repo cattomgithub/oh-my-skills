@@ -414,7 +414,7 @@ class Validation:
                     access = tr.get("data-access")
                     if valid_source and metric.startswith("CN-"):
                         check(cn_rules.access_ok(metric, tr.get("data-role"), access,
-                                                 tr.get("data-source"), urls),
+                                                 tr.get("data-source"), urls, tr.get("data-series")),
                               "China source, indicator and authorization must match")
                     personal = self.scope.get("purpose") == "personal-education"
                     if access == "personal-authorized" or metric == "US-FEDWATCH":
@@ -477,6 +477,17 @@ class Validation:
             expected.update(topics)
         else:
             self.log("FAIL", "ReportScope", "mode must be global, region or topic")
+        # Applicability is known at freeze time. An obsolete policy instrument
+        # cannot inflate either missing counts or coverage with a stale quote.
+        if self.as_of:
+            inactive = cn_rules.inactive_policy(self.as_of)
+            if inactive in expected:
+                expected.remove(inactive)
+                print(f"[INFO] ChinaPolicyRegime: {inactive} outside current coverage")
+                if inactive in topics:
+                    self.require(any(r.metric == inactive and r.node.get("data-role") == "history"
+                                     for r in self.rows.values()), "ReportScope",
+                                 f"{inactive}: include the requested history or disclose its absence")
         critical = names("critical", expected)
         flags = names("flags", {"conflict", "stale", "divergent", "offline-limited", "partial", "estimated"})
         current = {}
@@ -963,8 +974,6 @@ class Validation:
                   and ((row.status == "missing" and value is None and "value" in point)
                        or (row.status != "missing" and isinstance(value, Decimal) and value == row.number and unit == row.unit)))
             self.require(ok, "ChartPoint", f"{location}: {ref!r} unknown or mismatched value, period or unit")
-            if row and row.metric == cn_rules.TMA:
-                self.require(False, "ChartPoint", "TMA is for a one-off delayed citation only")
             if row and (row.metric in policy_rules.PATHS or row.metric in policy_rules.DISTS or row.metric in policy_rules.MPT or row.metric == "US-DOTS"):
                 self.require(point.get("horizon") == row.node.get("data-horizon") and point.get("horizon"),
                              "ChartPoint", f"{location}: wrong forecast horizon")
@@ -1162,6 +1171,8 @@ def main():
         for code, title in read_catalogue().items():
             if code in US_CONTEXT:
                 title += f"〔美国常规研报 · {US_CONTEXT[code]}〕"
+            if code in cn_rules.CONTEXT:
+                title += f"〔中国常规研报 · {cn_rules.CONTEXT[code]}〕"
             if code in SURVEY_METRICS:
                 title += "〔附公布前一致预期〕"
             if code in PUBLIC_OPTIONAL:

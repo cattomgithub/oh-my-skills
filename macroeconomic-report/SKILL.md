@@ -22,7 +22,7 @@ description: 生成或续审全球、美国、中国、欧元区、英国、日�
 
 ## 🧭 核心原则（极严审计红线）
 
-1. **区分公开来源与个人研究授权**。按[来源指南](./references/data-sources-guide.md)使用免费免登录原件或指定的同口径转引。当前用户已明确个人非商业学习用途和部分数据授权，按[中国](./references/cn-research.md)和[美国](./references/us-research.md)取数约定冻结用途，限本人私人研究、采集和报告使用。TMA 只作偶发、少量、延迟至少 24 小时的引用，不能自动采集。其他用户、用途变更和对外发布不能继承这些授权。不给出密钥、会话或私有链接，不使用付费、登录、注册、试用、私有终端或绕过访问限制的方式。分别记录报价、可得、检索时间。
+1. **区分公开来源与个人研究授权**。按[来源指南](./references/data-sources-guide.md)使用免费免登录原件或指定的同口径转引。当前用户已明确个人非商业学习用途和部分数据授权，包括 TMA 香港离岸人民币定盘的自动采集。按[中国](./references/cn-research.md)和[美国](./references/us-research.md)取数约定冻结用途，限本人私人研究、采集和报告使用。其他用户、用途变更和对外发布不能继承这些授权。不给出密钥、会话或私有链接，不使用付费、登录、注册、试用、私有终端或绕过访问限制的方式。分别记录报价、可得、检索时间。
 2. **零编造纪律**：严禁编造、插值、猜补任何历史或最新数值。仅 US-OIS、XA-MOVE 按公开可得性保留或说明后剔除，其余无法查实或尚未发布的指标须标 `暂缺`。
 3. **完整审计元数据**：每一条已核验数据均须记录以下字段，并写入文末审计溯源清单：
    - **统计期**（如 `2026Q3`、`2026-11`、`2026-12-23`）
@@ -75,7 +75,7 @@ STEP 1 先问后做（范围/窗口/主题）
 
 1. 执行 `python3 "<skill_dir>/scripts/validate_report.py" --catalog`，按已确认范围和 [HTML 契约](./references/html-report-contract.md) 冻结 `report-scope`、必需核验项和关键项。所有模式均检索全部 XA 编号，覆盖利率、利差、汇率、股票、商品、波动率与信用风险。取数前按照[审阅规范](./references/research-review.md#取数前冻结任务)执行 `review_record.py freeze`，在原任务保留范围、任务编号和摘要值。
 2. 政策类数据遵循[政策规范](./references/policy-data.md)，使用 [policy_data.py](./scripts/policy_data.py)。美国研究先读[美国取数流程](./references/us-research.md)，运行 [us_sources.py](./scripts/us_sources.py)，脚本失败转公开网页。按授权采集 [FedWatch](./scripts/fedwatch.py)、ISM 和房贷数据，按需使用 MPT。八项公布前预期尽可能查机构报告和其他公开网页，逐源列示。
-   - 中国研究用 [cn_sources.py](./scripts/cn_sources.py) 的 `--catalog` 定位 82 项，读取官方发布及七项公布前调查。个人研究用 [cn_markets.py](./scripts/cn_markets.py) 采集中国货币网、中债和标普全球公开新闻稿，失败逐项转对应公开原文。用 [cn_calculate.py](./scripts/cn_calculate.py) 复算同比、融资、逆回购和利差，用 [cn_housing.py](./scripts/cn_housing.py) 生成新房和二手房逐城分量及 70 城等权涨幅。缺项按中国研究流程处理，保持原分母。
+   - 中国研究用 [cn_sources.py](./scripts/cn_sources.py) 的 `--catalog` 定位 80 个编号，按截止日选用适用的逆回购固定利率，常规中国当期 79 项。核查官方原文和七项公布前调查。海关直连失败先查原始 XLS，再查具名公开转引。用 [cn_markets.py](./scripts/cn_markets.py) 采集中间价（外汇局优先）、中国货币网、中债和标普全球公开稿。用 [cn_tma.py](./scripts/cn_tma.py) 优先采集 TMA 香港定盘，直连失败按[离岸人民币流程](./references/cn-research.md#离岸人民币)用浏览器核验官网，允许在本人授权范围内代为确认该公开行情页使用条款。按[中国研究流程](./references/cn-research.md)逐项回退，用 [cn_calculate.py](./scripts/cn_calculate.py) 复算同比、融资、逆回购和利差，用 [cn_housing.py](./scripts/cn_housing.py) 生成逐城分量及 70 城等权涨幅。降权不改变当期分母。
 3. 严格执行 [references/data-sources-guide.md](./references/data-sources-guide.md) 中的 **12 项特殊口径强制核验清单**，尤其是复合计算指标（如美国净流动性、零售销售控制组、PPI-CPI 剪刀差、M1-M2 剪刀差、主权利差、美日 10Y 同日利差）。
 4. 按数据源指南逐条记录十格台账和版本可得时间。美国派生项用 [us_calculate.py](./scripts/us_calculate.py) 计算，校验器按原始分量复核。依据目录标记逐项附[公布前一致预期](./references/data-sources-guide.md#公布前一致预期)，与 FedWatch、OIS 分列，无法核实调查快照时标暂缺，禁止计算或声称超预期。涉及[全球流动性合计](./references/data-sources-guide.md#全球流动性合计的输入)时列全同频同期分量、汇率及覆盖限制。
 5. US-OIS 和 XA-MOVE 保留已核验的节点或日期，展示实取范围与缺口，未取得当期值时按[HTML 契约](./references/html-report-contract.md#32-取数前锁定范围)在附录说明剔除原因，不改原任务。其余缺项在台账中登记 `暂缺` 并注明原因。

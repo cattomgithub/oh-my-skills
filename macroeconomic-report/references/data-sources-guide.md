@@ -35,14 +35,14 @@
 
 ### 2. 中国
 
-按[中国研究流程](./cn-research.md)匹配来源、期次和发布制度。运行 `python3 scripts/cn_sources.py --catalog` 查每个编号的入口与处理方式。月报、余额表和增量表分开读取。按任务年份进入统计目录。
+按[中国研究流程](./cn-research.md)匹配来源、期次和发布制度。该流程指定的来源顺序优先于通用规则。运行 `python3 scripts/cn_sources.py --catalog` 查每个编号的入口与处理方式。月报、余额表和增量表分开读取。按任务年份进入统计目录。
 
 | 指标类别 | 官方发布机构 | 推荐站点 / 检索入口 |
 | --- | --- | --- |
 | GDP、PMI、工业增加值、固投、房地产、社零、CPI/PPI | 国家统计局 (NBS) | `https://www.stats.gov.cn/sj/` |
 | M1/M2、社融、人民币贷款、LPR、逆回购、降准 | 中国人民银行 (PBOC) | [调查统计司](https://www.pbc.gov.cn/diaochatongjisi/116219/index.html)、[2026 年统计表](https://www.pbc.gov.cn/diaochatongjisi/116219/116319/2026ntjsj/index.html)、[公开市场公告](https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125431/125475/index.html) |
 | 财政收支、赤字预算与决算、国债与专项债发行、土地出让 | 财政部 (MOF) | `https://www.mof.gov.cn/zhengwuxinxi/caizhengshuju/` |
-| 美元计价进出口及分国别/地区拆分 | 海关总署 (GACC) | [海关月报示例目录](https://www.customs.gov.cn/customs/302249/zfxxgk/fdzdgknr/302274/302277/2026/index.html)，全国总表取当月同比，地区表取两年同月出口额 |
+| 美元计价进出口及分国别/地区拆分 | 海关总署 (GACC) | [海关月报示例目录](https://www.customs.gov.cn/customs/302249/zfxxgk/fdzdgknr/302274/302277/2026/index.html)，五项先查海关公开表，失败可导入原始 XLS，再查具名公开转引。全国用美元总表当月同比，地区用两年同月美元出口额复算 |
 
 ### 3. 欧元区及英国
 
@@ -116,24 +116,23 @@ OIS 保留来源时区和纽约日期，单位 `%`。按[美国取数流程](./u
 
 #### 中国
 
-本用户确认标普全球两份中国 PMI 公开月报及新闻稿、中国货币网和中债指定指标的个人学习研究许可。依赖授权的采集、历史及私人制图按[中国研究流程](./cn-research.md)标识。TMA 另限延迟引用，不能加入自动化任务。
+本用户确认标普全球两份中国 PMI 公开稿、中国货币网和中债指定指标、TMA 香港离岸人民币定盘的个人学习研究许可，含 TMA 自动采集。按[中国研究流程](./cn-research.md)逐条标记实际使用的来源及权限。公开备选与授权原件分开记录，转引须核实原始发布方和口径。
 
 | 核验项 | 发布方与检索入口 | 取数定位 |
 | --- | --- | --- |
-| CN-TARGET | [国务院公报](https://www.gov.cn/gongbao/)、[政府工作报告全文转载示例](https://www.moe.gov.cn/jyb_xwfb/xw_zt/moe_357/2026/2026_zt03/baogao/202603/t20260314_1430876.html) | 查对应年度《政府工作报告》主要预期目标，保留“左右”或区间原文，使用转载时注明原发布方 |
+| CN-TARGET | [国务院公报](https://www.gov.cn/gongbao/)、[政府工作报告全文转载示例](https://www.ln.gov.cn/web/zwgkx/zfgzbg/zyzfgzbg/2026031609022955591/index.shtml) | 查对应年度《政府工作报告》主要预期目标，保留“左右”或区间原文，使用转载时注明原发布方 |
 | CN-UR CN-YOUTH | [国家数据](https://data.stats.gov.cn/)、[国家统计局分年龄口径说明](https://www.stats.gov.cn/sj/zxfb/202401/t20240117_1946641.html) | 月度城镇调查失业率与不含在校生的 16 至 24 岁失业率，按制度适用期记录 |
-| CN-PRIVMFG CN-PRIVSVC | [S&P Global PMI](https://www.spglobal.com/market-intelligence/en/solutions/products/pmi) | China General Manufacturing / Services 月报。按原公告写财新或 RatingDog 等当期名称，核对更名时的序列连续性 |
+| CN-PRIVMFG CN-PRIVSVC | [S&P Global PMI](https://www.spglobal.com/market-intelligence/en/solutions/products/pmi) | 优先脚本直连 China General Manufacturing / Services 两份公开稿，失败逐份回原网页核验，必要时以具名公开转引复核同一总指数。按原公告写财新或 RatingDog 等当期名称，核对更名时的序列连续性 |
 | CN-PROFIT CN-INVENTORY CN-CAPACITY | [国家统计局发布库](https://www.stats.gov.cn/sj/zxfb/) | 查“全国规模以上工业企业利润”的利润总额、产成品存货及季度“全国规模以上工业产能利用率”。保留 1 至 2 月合并口径 |
 | CN-DR007 CN-R007 | [全国银行间同业拆借中心（中国货币网）](https://www.chinamoney.com.cn/chinese/) | 货币市场 → 质押式回购行情，分别取存款类机构和全市场 7 天加权平均利率。禁止用定盘 FDR007、FR007 代替 |
-| CN-SHIBOR | [中国货币网 Shibor](https://www.chinamoney.com.cn/chinese/bkshibor/) | 表中 3M 报价，年化 % |
-| CN-NCD | [中债收益率曲线](https://yield.chinabond.com.cn/cbweb-mn/yield_main) | 商业银行同业存单到期收益率曲线（AAA）1 年点，记录曲线全称 |
+| CN-NCD | [中债收益率曲线](https://yield.chinabond.com.cn/cbweb-mn/yield_main) | 商业银行同业存单到期收益率曲线（AAA）1 年点，记录曲线全称。公开表中的 AAA 商业银行普通债曲线同时包含其他银行债券，不能代替纯同业存单 |
 | CN-OMOIN CN-OMOOUT CN-OMO | [人民银行公开市场业务交易公告](https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125431/125475/index.html) | 按当日及前期每笔公告核对实际交割和到期日，考虑节假日顺延。同日常规逆回购跨期限汇总，不含买断式逆回购、MLF、国债买卖。附各笔定位，无公告不推定为零 |
-| CN-CGB1 CN-CGB2 CN-CGB3 CN-CGB5 CN-CGB10 CN-CGB30 | [中债国债收益率曲线](https://yield.chinabond.com.cn/cbweb-mn/yield_main) | 到期收益率，同一估值日 1、2、3、5、10、30 年，不能混用即期、远期或单券成交价 |
-| CN-MTN3 CN-CREDIT | [中债中短期票据与国债曲线](https://yield.chinabond.com.cn/cbweb-mn/yield_main) | 取 AAA 中短期票据与国债 3 年点，保持估值机构一致 |
+| CN-CGB1 CN-CGB2 CN-CGB3 CN-CGB5 CN-CGB10 CN-CGB30 | [中债国债收益率曲线](https://yield.chinabond.com.cn/cbweb-mn/yield_main) | 先用中债脚本。1、3、5、10、30 年点缺失时可查同日[中债公开表](https://yield.chinabond.com.cn/cbweb-cbrc-web/cbrc/showCbrc)，2 年可查[财政部国债曲线](https://yield.chinabond.com.cn/cbweb-czb-web/czb/czbIndex)，注明曲线定义及原始精度。不能用单券成交价代替 |
+| CN-MTN3 CN-CREDIT | [中债中短期票据与国债曲线](https://yield.chinabond.com.cn/cbweb-mn/yield_main) | 优先中债脚本。AAA 中短期票据与国债 3 年点可回查同日中债公开表，保持估值机构一致 |
 | CN-USSPREAD | [中债](https://yield.chinabond.com.cn/cbweb-mn/yield_main)与[美国财政部每日国债利率](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve) | 人民币国债 10 年减美元国债 10 年，双方均有报价的同日计算 |
 | CN-FXRES | [国家外汇管理局外汇储备](https://www.safe.gov.cn/safe/whcb/index.html) | 查月末外汇储备规模，注明估值与交易变动的区别 |
-| CN-FIX CN-USDCNY | 中国外汇交易中心[中间价](https://www.chinamoney.com.cn/chinese/bkccpr/)与[银行间外汇行情](https://www.chinamoney.com.cn/english/mdtqapspt/)、[外汇局中间价日表](https://www.safe.gov.cn/AppStructured/hlw/RMBQuery.do) | 分别取美元中间价、在岸 USD/CNY 即期 16:30 北京时间收盘价，区别于夜盘。外汇局每 100 美元报价须除以 100 |
-| CN-USDCNH | [香港财资市场公会 TMA](https://benchmark.tma.org.hk/benchmark/marketdata) | Spot USD/CNY (HK) Fixing，离岸定盘，限个人非商业研究，原始发布满 24 小时后仅人工、少量、非系统引用，记录香港报价和实际可得时间 |
+| CN-FIX CN-USDCNY | [外汇局中间价日表](https://www.safe.gov.cn/AppStructured/hlw/RMBQuery.do)、中国货币网[中间价](https://www.chinamoney.com.cn/chinese/bkccpr/)及[银行间外汇行情](https://www.chinamoney.com.cn/english/mdtqapspt/) | 美元中间价首选外汇局日表，每 100 美元报价除以 100。缺时用中国货币网每美元报价，不重复换算。在岸 USD/CNY 取北京 16:30 收盘 |
+| CN-USDCNH | [香港财资市场公会 TMA](https://benchmark.tma.org.hk/benchmark/marketdata)、[基准定义](https://benchmark-api.tma.org.hk/listing/6/listing_file1/Specifications%20of%20Spot%20USDCNY%28HK%29%20Rate.pdf) | 本人授权下先自动采集 USD/CNY(HK) Spot Rate（CNHFIX），失败再查公开网页或行情页。留存报价和实际可得时间。普通 USD/CNH 即期只作补充 |
 | CN-CFETS | [中国外汇交易中心人民币汇率指数](https://www.chinamoney.com.cn/chinese/bkrmbidx/) | 取 CFETS 篮子，保留基期和权重版本，区别于 BIS、SDR 篮子 |
 
 #### 欧元区、日本及全球
@@ -207,7 +206,7 @@ OIS 保留来源时区和纽约日期，单位 `%`。按[美国取数流程](./u
 | 4 | **中国固投与住宅** | 把不同基建口径接为一条序列，或用部分城市代替 70 城 | 含与不含电热气水的基建分别追踪，缺项仅在两年可比金额齐备时重建。住宅按新房、二手房分别计算 70 城等权环比及同比 |
 | 5 | **中国 M1 / M2 剪刀差** | 直接与 2024 年及以前旧口径 M1 简单拼接不加说明 | 计算 `M1 同比 − M2 同比`；并**强制注明：2025 年 1 月起，M1 纳入个人活期存款和非银行支付机构客户备付金** |
 | 6 | **中国逆回购利率与降准** | 把 7 天期与隔夜固定利率混写成同一条政策利率序列 | **7 天期固定利率历史**与 **2026 年 11 月 2 日起的隔夜固定利率**必须**分列展示**；降准按适用机构类别记录幅度，并结合银行净息差观察贷款定价 |
-| 7 | **中国社融与人民币贷款** | 月末余额差冒充当月新增贷款 | 社融分列单月增量、累计、月末存量与同比。人民币各项贷款、住户及企（事）业单位中长期贷款分别跟踪新增和余额，缺直接披露时仅对可比、精确的年内累计新增做差 |
+| 7 | **中国社融与人民币贷款** | 月末余额差冒充当月新增贷款 | 社融分列单月增量、月末存量与存量同比，单独核对政府债券净融资。人民币各项贷款、住户及企（事）业单位中长期贷款分别跟踪新增和余额，缺直接披露时仅对可比、精确的年内累计新增做差 |
 | 8 | **欧元区 GDP、HICP 与 ECB 走廊** | 把欧元区季环比当成美式折年率；混用初值/终值 | GDP 注明季调及日历调整后的**非折年环比**；HICP 标明**初值/终值**并拆分能源基数与服务价格；比较**同一生效日**的 `MRO − DFR` 差值 |
 | 9 | **欧洲主权利差** | 仅列各国绝对收益率而不算利差 | 分别计算**同日**意债 (BTP) 与法债 (OAT) 相对德债 (Bund) 的 10Y 利差（bp） |
 | 10 | **日本 CPI、工资与春斗** | 混淆东京/全国、核心/核心核心，或混用春斗轮次 | 明确区分东京都区部 vs 全国、核心（剔生鲜）vs 核心核心（再剔能源）；工资区分名义与实际；春斗区分基本工资与总薪资，并标注初值/修订值/终值 |

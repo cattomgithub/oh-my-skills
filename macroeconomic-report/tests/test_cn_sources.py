@@ -37,10 +37,15 @@ class ChinaSources(TestCase):
         self.assertTrue((ROOT/"references/metric.md").exists())
         catalog = cn.catalog()
         self.assertEqual(set(catalog), {key for key in read_catalogue() if key.startswith("CN-")})
-        self.assertEqual(len(catalog), 82)
+        self.assertEqual(len(catalog), 80)
+        self.assertFalse({"CN-TSFYTD", "CN-SHIBOR"} & catalog.keys())
         self.assertEqual(set(cn.SURVEYS), {k for k in SURVEY_METRICS if k.startswith("CN-")})
         self.assertEqual(catalog["CN-OMO"]["inputs"], ["CN-OMOIN", "CN-OMOOUT"])
         with TemporaryDirectory() as tmp, patch.object(cn, "fetch") as fetch:
+            for removed in ("CN-SHIBOR", "CN-TSFYTD"):
+                self.assertNotIn(removed, catalog)
+                result = cn.collect(removed, "2026-11", [cn.NBS], tmp)
+                self.assertTrue(result["errors"] and result["needs_web_check"])
             for key in ("CN-USDCNH", "CN-PRIVMFG", "CN-OMO", "CN-CGB1", "CN-DR007"):
                 report = cn.collect(key, "2026-12-10", catalog[key]["public_pages"], tmp)
                 self.assertTrue(report["needs_web_check"])
@@ -188,6 +193,34 @@ class ChinaSources(TestCase):
         src = self.example("CN-IP", early, "2026-02")["sources"][0]
         self.assertEqual((src["window"],src["observation"]["value"]), ("jan-feb","6.3"))
 
+    def test_monthly_loan_originals_precede_cumulative_components(self):
+        article = ("<title>2026年11月金融统计数据报告</title>"
+                   "<p>前十一个月人民币贷款增加3万亿元。分部门看，住户贷款增加150亿元，其中，中长期贷款增加90亿元。</p>"
+                   "<p>11月份人民币贷款增加150亿元，同比少增30亿元。分部门看，住户贷款增加10亿元，其中，"
+                   "中长期贷款减少2亿元；企（事）业单位贷款增加130亿元，其中，中长期贷款增加105亿元。</p>")
+        for metric, value in (("CN-LOANS", "150"), ("CN-HH", "-2"), ("CN-CORP", "105")):
+            data = self.example(metric, article, url="https://www.ndrc.gov.cn/finance/2026.html")["sources"][0]
+            self.assertEqual(data["source"], "secondary")
+            self.assertEqual(data["observation"]["value"], value)
+            if metric == "CN-CORP":
+                self.assertEqual(data["observation"]["sector"], "enterprise-institution")
+            for invalid in ("1—11月", "10月份", "11月份对实体经济发放的"):
+                res = self.example(metric, article.replace("11月份", invalid))
+                self.assertNotIn("observation", res["sources"][0])
+
+    def test_monthly_treasury_cannot_be_replaced_by_an_issue_or_ytd(self):
+        article = ("<title>2026年11月份金融市场运行情况</title>"
+                   "<p>11月份，债券市场共发行各类债券300亿元。国债发行125.1亿元，地方政府债券发行60亿元。</p>")
+        res = self.example("CN-TREASURY", article)
+        self.assertEqual(res["sources"][0]["observation"]["value"], "125.1")
+        for invalid in ("1—11月", "10月"):
+            res = self.example("CN-TREASURY", article.replace("<p>11月份", "<p>"+invalid))
+            self.assertTrue(res["needs_web_check"])
+        issue = "<p>2026年11月20日发行国债，实际发行金额32亿元。</p>"
+        res = self.example("CN-TREASURY", issue, url="https://zwgls.mof.gov.cn/ywgg/202611/issue.htm")
+        self.assertEqual(res["sources"][0]["issue_amount"]["value"], "32")
+        self.assertNotIn("observation", res["sources"][0])
+
     def test_government_sources_and_period_guard(self):
         fx = "<p>截至2026年11月末，我国外汇储备规模为33000亿美元，较10月末下降120亿美元。</p>"
         self.assertEqual(self.example("CN-FXRES",fx)["sources"][0]["observation"]["value"], "33000")
@@ -205,6 +238,101 @@ class ChinaSources(TestCase):
         self.assertEqual(self.example("CN-TARGET",target,"2026")["sources"][0]["target_text"], "4.1%—5%")
         wrong = "<title>2026年10月金融统计数据报告</title><p>2026年11月，(M2)余额200万亿元，同比增长7%。</p>"
         self.assertTrue(self.example("CN-M2",wrong)["errors"])
+
+    def test_lpr_month_uses_the_rate_announcement_day_only(self):
+        body = ("<h1>2026年11月20日全国银行间同业拆借中心受权公布贷款市场报价利率（LPR）公告</h1>"
+                "<p>中国人民银行授权全国银行间同业拆借中心公布，2026年11月20日贷款市场报价利率（LPR）为："
+                "1年期LPR为3.10%，5年期以上LPR为3.60%。</p>")
+        for key, value in [("CN-LPR1", "3.10"), ("CN-LPR5", "3.60")]:
+            result = self.example(key, body)
+            self.assertFalse(result["needs_web_check"], result["errors"])
+            self.assertEqual(result["sources"][0]["observation"]["value"], value)
+            self.assertTrue(self.example(key, body, "2026-01")["needs_web_check"])
+            for bad in [body.replace("11月", "10月", 1), body.replace("20日", "31日"),
+                        body + body.replace("3.10", "2.80").replace("3.60", "2.90")]:
+                self.assertTrue(self.example(key, bad)["needs_web_check"])
+        # Publication day alone is still insufficient for monthly macro releases.
+        self.assertTrue(self.example("CN-M2", "<p>2026年11月20日(M2)余额2万亿元,同比增长5%。</p>")["errors"])
+
+    def test_youth_age_group_scope_month_and_series_start(self):
+        release = ("<title>2023年国民经济回升向好</title><p>12月份，全国城镇调查失业率为5.1%。"
+                   "不包含在校生的16—24岁、25—29岁、30—59岁劳动力调查失业率分别为14.3%、6.1%、3.9%。</p>")
+        self.assertEqual(self.example("CN-YOUTH", release, "2023-12")["sources"][0]["observation"]["value"], "14.3")
+        rows = [["指标", "2026年11月", "2026年10月"], ["全国城镇不包含在校生的16—24岁劳动力失业率(%)", "15.4", "15.7"]]
+        self.assertEqual(self.example("CN-YOUTH", table(rows))["sources"][0]["observation"]["value"], "15.4")
+        for bad in [release.replace("不包含在校生的", ""), release.replace("16—24岁", "25—29岁"),
+                    release.replace("12月份", "11月份")]:
+            self.assertTrue(self.example("CN-YOUTH", bad, "2023-12")["needs_web_check"])
+        early = self.example("CN-YOUTH", release.replace("12月份", "7月份"), "2023-07")
+        self.assertTrue(early["needs_web_check"])
+        self.assertIn("在校生", early["fallback"])
+
+    def test_youth_national_month_does_not_carry_to_other_periods_or_places(self):
+        scope = "2026年11月全国城镇调查失业率为5%。"
+        rate = "不包含在校生的16—24岁劳动力失业率为13.3%。"
+        breakdown = ("本地户籍劳动力调查失业率为5.2%；外来户籍劳动力调查失业率为4.7%，"
+                     "其中外来农业户籍劳动力调查失业率为4.3%。")
+        good = self.example("CN-YOUTH", f"<p>{scope}{breakdown}{rate}</p>")
+        self.assertEqual(good["sources"][0]["observation"]["value"], "13.3")
+        for changed in ("上月", "去年同期", "北京", "其中，北京", "上月。", "北京。", "2026年10月全国城镇"):
+            result = self.example("CN-YOUTH", f"<p>{scope}{changed}{rate}</p>")
+            self.assertTrue(result["needs_web_check"], changed)
+            self.assertNotIn("observation", result["sources"][0])
+
+    def test_rrr_effective_date_scope_and_change_not_interest_rate(self):
+        body = ("<p>2026年11月1日，中国人民银行决定，自2026年11月15日起，"
+                "下调金融机构存款准备金率0.5个百分点（不含已执行5%存款准备金率的金融机构）。</p>")
+        item = self.example("CN-RRR", body, "2026-11-15")["sources"][0]["observation"]
+        self.assertEqual((item["value"], item["unit"], item["effective"]), ("-0.5", "个百分点", "2026-11-15"))
+        self.assertIn("不含", item["institutions"])
+        self.assertTrue(self.example("CN-RRR", body, "2026-11-01")["needs_web_check"])
+        for bad in [body.replace("存款准备金率", "超额存款准备金利率"), body.replace("下调", "下调外汇"),
+                    body.replace("0.5个百分点", "至0.5%"), body + body.replace("0.5个百分点", "0.25个百分点")]:
+            self.assertTrue(self.example("CN-RRR", bad, "2026-11-15")["needs_web_check"])
+
+    def test_deficit_separates_fiscal_year_stage_ratio_and_sector(self):
+        body = ("<h1>关于2025年预算执行情况与2026年预算草案的报告</h1>"
+                "<h2>一、2025年中央和地方预算执行情况</h2>"
+                "<p>全国一般公共预算收入8亿元。全国一般公共预算支出10亿元。收支总量相抵，赤字2亿元。</p>"
+                "<h2>二、2026年中央和地方预算草案</h2>"
+                "<p>2026年继续实施积极的财政政策。赤字率按照4%左右安排，全国财政赤字规模3亿元，其中中央财政赤字2亿元。</p>")
+        for year, stage, value in [("2025", "预算执行", "2"), ("2026", "预算草案", "3")]:
+            item = self.example("CN-DEFICIT", body, year)["sources"][0]["observation"]
+            self.assertEqual((item["value"], item["unit"]), (value, "亿元"))
+            self.assertIn(stage, item["basis"])
+        for bad in [body.replace("全国财政赤字", "中央财政赤字"), body.replace("全国财政赤字规模3亿元", "全国财政赤字率3%")]:
+            self.assertTrue(self.example("CN-DEFICIT", bad, "2026")["needs_web_check"])
+
+    def test_trade_repost_requires_named_source_month_currency_and_direction(self):
+        url = "https://www.news.cn/finance/20261208/article.htm"
+        body = "<p>据海关总署数据，按美元计价，2026年11月，我国出口10亿美元，同比增长2.0%，进口9亿美元，同比下降1.1%。</p>"
+        for metric, value in [("CN-IMPORT", "-1.1"), ("CN-EXPORT", "2.0")]:
+            src = self.example(metric, body, url=url)["sources"][0]
+            self.assertEqual(src["source"], "secondary")
+            self.assertEqual(src["observation"]["value"], value)
+            for bad in [body.replace("海关总署", "机构"), body.replace("美元", "人民币"),
+                        body.replace("11月", "1—11月"), body.replace("同比", "环比"), body.replace("我国", "我国对美国")]:
+                self.assertTrue(self.example(metric, bad, url=url)["needs_web_check"])
+        self.assertTrue(self.example("CN-EXPORT", body, url="https://www.news.cn.example.com/x")["errors"])
+        self.assertTrue(self.example("CN-CPI", body, url=url)["errors"])
+        for key, region in [("CN-US", "美国"), ("CN-EU", "欧盟"), ("CN-ASEAN", "东盟")]:
+            text = f"<p>海关总署公布，2026年11月，我国对{region}出口100亿美元，同比增长3.2%。</p>"
+            result = self.example(key, text, url=url)
+            self.assertEqual(result["needs_web_check"], key != "CN-US")
+            src = result["sources"][0]
+            self.assertEqual(src["component"]["value"], "100")
+            self.assertNotIn("observation", src)
+            self.assertTrue(self.example(key, text.replace("100亿美元", ""), url=url)["needs_web_check"])
+
+    def test_national_trade_does_not_use_regional_subtotals(self):
+        url = "https://www.news.cn/finance/20261208/article.htm"
+        for metric, label in [("CN-EXPORT", "出口"), ("CN-IMPORT", "进口")]:
+            for subtotal in ("对美国进出口", "欧盟进出口", "对东盟贸易总值"):
+                mixed = (f"<p>据海关总署，2026年11月我国进出口总值200亿美元，其中{subtotal}10亿美元，"
+                         f"{label}7亿美元，同比下降50%。</p>")
+                result = self.example(metric, mixed, url=url)
+                self.assertTrue(result["needs_web_check"])
+                self.assertNotIn("observation", result["sources"][0])
 
     def test_trade_amount_not_cumulative_growth(self):
         rows = [["2026年11月进出口商品国别（地区）总值表（美元值）"],["单位：千美元"],
@@ -228,6 +356,40 @@ class ChinaSources(TestCase):
         new = member_result("东南亚国家联盟包括：泰国、越南、东帝汶。")
         self.assertNotEqual(old["basis"], new["basis"])
         self.assertIn("东帝汶",new["basis"])
+
+    def test_trade_repost_month_without_year_needs_next_month_publication(self):
+        url = "https://www.yicai.com/news/1.html"
+        lines = ("<p>海关总署 2026-12-07 11:09:05</p>"
+                 "<p>按美元计价，前11个月我国进出口总值123亿美元。其中，出口90亿美元，同比增长15%。</p>"
+                 "<p>按美元计价，11月份我国进出口总值12亿美元，同比增长9%，环比增长8%。"
+                 "其中，出口7亿美元，同比增长8%，环比增长4%；进口5亿美元，同比下降7%，环比增长4%。</p>")
+        for m, expected in [("CN-IMPORT", "-7"), ("CN-EXPORT", "8")]:
+            good = self.example(m, lines, url=url)["sources"][0]
+            self.assertEqual(good["observation"]["value"], expected)
+            self.assertEqual(good["published"], "2026-12-07T11:09:05+08:00")
+            for bad in [lines.replace("2026-12", "2025-12"), lines.replace("11月份", "1—11月份"),
+                        lines.replace("2026-12-07 11:09:05", ""), lines.replace("同比", "环比")]:
+                self.assertTrue(self.example(m, bad, url=url)["needs_web_check"])
+
+    def test_local_regional_export_pair_keeps_official_urls_and_times(self):
+        with TemporaryDirectory() as tmp, patch.object(cn, "fetch") as fetch:
+            path = Path(tmp)/"downloaded.xls"
+            path.write_bytes(b"mock attachment")
+            reports = []
+            for year, amount in [(2025, "110"), (2024, "100")]:
+                rows = [f"{year}年11月进出口商品国别（地区）总值表（美元值）", "单位：千美元",
+                        "国别\t进出口\t出口\t进口\t累计比去年同期±％",
+                        "\t11月\t1至11月\t11月\t1至11月\t11月\t1至11月",
+                        f"美国\t400\t900\t{amount}\t700\t100\t200\t2.0\t3.1\t4.5"]
+                url = f"https://www.customs.gov.cn/customs/{year}/report.xls"
+                stamp = datetime.fromisoformat(f"{year}-12-15T12:00:00+08:00")
+                with patch.object(cn, "trade_sheet", return_value=rows):
+                    reports.append(cn.collect("CN-US", f"{year}-11", [url], tmp, xls_file=path, retrieved=stamp))
+            pair = calc.pair(*reports, "reviewed")
+            self.assertEqual(str(calc.calculate(pair)["value"]), "10.00")
+            self.assertEqual(pair["inputs"][1]["retrieved"], stamp.isoformat())
+            self.assertEqual(pair["inputs"][1]["url"], url)
+            fetch.assert_not_called()
 
     def test_local_customs_data_is_not_a_download(self):
         rows = ["进出口商品总值表（美元值）","年月\t进出口\t出口\t进口\t贸易差额\t1至当月累计",

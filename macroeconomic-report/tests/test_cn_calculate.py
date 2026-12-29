@@ -29,8 +29,13 @@ class ChinaCalculations(unittest.TestCase):
                                       retrieved="2025-04-22T14:00:00+08:00")])
 
         now, base = release("2025-03", "123"), release("2024-03", "100")
+        now["sources"][0].update(local_import=True, xls_sha256="a" * 64)
+        base["sources"][0].update(source="secondary", url="https://www.news.cn/202404/exports.html")
         record = cn.pair(now, base, "reviewed")
         self.result(record, "23.00", "%")
+        self.assertTrue(record["inputs"][0]["local_import"])
+        self.assertEqual(record["inputs"][0]["xls_sha256"], "a" * 64)
+        self.assertEqual(record["inputs"][1]["source"], "secondary")
         self.assertEqual(record["inputs"][1]["url"], base["sources"][0]["url"])
         for bad in (dict(base, metric="CN-US"), dict(base, period="2025-03"),
                     dict(base, needs_web_check=True), dict(base, sources=base["sources"]*2)):

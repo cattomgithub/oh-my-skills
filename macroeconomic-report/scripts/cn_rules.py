@@ -1,28 +1,52 @@
 """China-specific evidence and calculation checks for the offline report validator."""
 from __future__ import annotations
 
-from datetime import date, timedelta
-from urllib.parse import unquote, urlsplit
+from datetime import date
+from urllib.parse import parse_qsl, unquote, urlsplit
 from zoneinfo import ZoneInfo
 
 if __package__:
-    from . import cn_calculate, cn_markets
+    from . import cn_calculate, cn_markets, cn_tma
 else:
     import cn_calculate
     import cn_markets
+    import cn_tma
 
 
 SURVEYS = {"CN-GDP", "CN-PMI", "CN-CPI", "CN-PPI", "CN-IP", "CN-RETAIL", "CN-EXPORT"}
 PMI = {metric for metric, _ in cn_markets.SECTORS.values()}
 CFETS = set(cn_markets.FEEDS)
-CHINABOND = {metric for _, terms in cn_markets.CURVES.values() for metric in terms.values()}
-TMA = "CN-USDCNH"
+CHINABOND = cn_markets.BOND_METRICS
+TMA = cn_tma.METRIC
 PERSONAL_GRANTS = PMI | CFETS | CHINABOND | {TMA}
 TRADE = cn_calculate.LEVELS.keys() - {"CN-NOMGDP"}
 RECOMPUTE = cn_calculate.HOUSING | cn_calculate.LEVELS.keys() | cn_calculate.OPERATIONS.keys()
 CALCULATED = RECOMPUTE | cn_calculate.LOANS.keys() | cn_calculate.INFRA.keys() | {"CN-TREASURY"}
 COMBINED = cn_calculate.INFRA.keys() | {"CN-IP", "CN-PROFIT", "CN-FAI", "CN-MFG", "CN-REINV",
                                       "CN-AREA", "CN-SALES", "CN-RETAIL"}
+POLICY_SWITCH = date(2026, 11, 2)
+CONTEXT = {
+    "CN-REPO7": "仅在 2026-11-02 之前适用，此后仅留历史",
+    "CN-ON": "自 2026-11-02 起使用隔夜固定利率",
+    "CN-TARGET": "年度目标发布或变更时更新，保留原文",
+    "CN-DEFICIT": "年度预算、调整、执行与决算分别核实",
+    "CN-RRR": "按政策事件更新，注明适用机构和生效日",
+    "CN-CAPACITY": "按季度更新，供给约束或产能过剩时展开",
+    "CN-YOUTH": "月度核对，就业、消费或居民信心专题展开",
+    "CN-FXRES": "月度核对，汇率、跨境资金或国际收支专题展开",
+    "CN-TREASURY": "月度核对，集中发行和利率债供给压力时展开",
+    "CN-CGB5": "常规降权，曲线中段或久期专题展开",
+    **{k: "余额降权，放附录，杠杆和部门资产负债表专题展开"
+       for k in ("CN-TSFSTOCK", "CN-LOANBAL", "CN-HHBAL", "CN-CORPBAL")},
+    **{k: "逐笔复算净投放，到期、跨季或操作异常时展开"
+       for k in ("CN-OMOIN", "CN-OMOOUT")},
+}
+
+
+def inactive_policy(as_of):
+    """Only the fixed-rate instrument in force belongs in current coverage."""
+    day = as_of.astimezone(ZoneInfo("Asia/Shanghai")).date()
+    return "CN-REPO7" if day >= POLICY_SWITCH else "CN-ON"
 
 
 def combined_period(metric, period):
@@ -48,33 +72,58 @@ def authorized_url(metric, url):
         return host in {"www.chinamoney.com.cn", "chinamoney.com.cn"} and path.startswith(
             ("/chinese/", "/english/", "/ags/", "/dqs/", "/fe/"))
     if metric in CHINABOND:
-        return host in {"yield.chinabond.com.cn", "valuation.chinabond.com.cn"} and path.startswith("/cbweb-")
+        return host in {"yield.chinabond.com.cn", "valuation.chinabond.com.cn"} and path.startswith("/cbweb-mn/")
     if metric in PMI:
         return bool(cn_markets.PRESS.fullmatch(url.split("#", 1)[0]))
     if metric == TMA:
-        return host == "benchmark.tma.org.hk" and path == "/benchmark/marketdata"
+        return cn_tma.is_primary(url)
     return False
 
 
-def access_ok(metric, role, access, source, urls):
-    if not urls:
+def access_ok(metric, role, access, source, urls, series=""):
+    if not urls or access not in {"personal-authorized", "free-anonymous"}:
         return False
     if access == "personal-authorized":
         return role != "consensus" and source != "secondary" and all(authorized_url(metric, url) for url in urls)
     if metric in CHINABOND:
-        return all(urlsplit(url).hostname == "yield.chinabond.com.cn"
-                   and urlsplit(url).path.startswith(("/cbweb-pbc-web/", "/cbweb-cbrc-web/"))
-                   for url in urls)
+        # The public bank-bond composite is not a pure NCD curve. Only the
+        # Ministry of Finance fallback supplies a separate 2Y point here.
+        return all(public_curve_url(metric, url) for url in urls)
     if any(("." + (urlsplit(url).hostname or "").rstrip(".")).endswith(
             (".chinamoney.com.cn", ".tma.org.hk", ".pmi.spglobal.com", ".chinabond.com.cn")) for url in urls):
         return False
     if role == "consensus":
         return metric in SURVEYS and access == "free-anonymous"
+    if metric in PMI:
+        # Independently accessible reporting of the headline, never the vendor
+        # database or a reconstruction of undisclosed subindices.
+        return (source == "secondary" and role in {"", "current", "history"}
+                and all(u.scheme == "https" and u.path.strip("/")
+                        and not ("." + (u.hostname or "").rstrip(".")).endswith(".spglobal.com")
+                        for u in map(urlsplit, urls)))
+    if metric == TMA:
+        return (source == "secondary" and all(cn_tma.is_secondary(url) for url in urls)
+                and (not any(cn_tma.is_spot_url(url) for url in urls)
+                     or series == "CNH-SPOT" and role == "input"))
     # Ordinary government releases (e.g. SAFE's fixing table) stay anonymous.
     if metric == "CN-FIX":
         return all((urlsplit(url).hostname or "").endswith((".safe.gov.cn", ".pbc.gov.cn"))
                    for url in urls)
-    return metric not in CFETS | PMI | {TMA}
+    return metric not in CFETS
+
+
+def public_curve_url(metric, url):
+    u = urlsplit(url)
+    path = unquote(u.path).lower()
+    if u.scheme != "https" or u.port not in (None, 443) or u.username is not None or ".." in path:
+        return False
+    if metric == "CN-CGB2":
+        if any(k.lower() in {"qxmc", "nametype"} and v == "2" for k, v in parse_qsl(u.query)):
+            return False  # Ministry of Finance local-government curve
+        return ((u.hostname == "yield.chinabond.com.cn" and path.startswith("/cbweb-czb-web/czb/"))
+                or (u.hostname or "").endswith(".mof.gov.cn") and bool(path.strip("/")))
+    return (metric in cn_markets.PUBLIC_BOND_METRICS and u.hostname == "yield.chinabond.com.cn"
+            and path.startswith(("/cbweb-pbc-web/", "/cbweb-cbrc-web/")))
 
 
 def derived(row, sources, check):
@@ -109,7 +158,6 @@ def derived(row, sources, check):
 
 
 def audit(report, timestamp):
-    quotes = []
     housing = {}
     shanghai = ZoneInfo("Asia/Shanghai")
     for r in report.rows.values():
@@ -147,13 +195,20 @@ def audit(report, timestamp):
             check(m in SURVEYS, "unexpected China survey target")
             continue
         if m == TMA:
-            quotes.append(r)
             quote, published = timestamp(n.get("data-quoted")), timestamp(n.get("data-published"))
-            check(role == "current" and n.get("data-use") == "one-off" and quote and published
-                  and r.released and quote <= published and r.released - published >= timedelta(days=1)
-                  and quote.astimezone(ZoneInfo("Asia/Hong_Kong")).date().isoformat() == r.period
+            series = n.get("data-series")
+            secondary = n.get("data-source") == "secondary"
+            check(quote and r.released and quote <= r.released
+                  and (series == "CNH-SPOT" and not n.get("data-published")
+                       or published and quote <= published <= r.released)
+                  and quote.astimezone(cn_tma.HK).date().isoformat() == r.period
                   and r.number is not None and r.number > 0 and r.unit == "人民币/美元",
-                  "TMA needs a one-off HK fixing available at least 24 hours after original publication")
+                  "CN-USDCNH needs a dated HK quote and verified availability")
+            if series == "CNH-SPOT":
+                check(secondary and role == "input", "ordinary offshore spot is supplemental only")
+            else:
+                check(role in {"current", "history"} and (series == cn_tma.SERIES or
+                      not secondary and not series), "require a matching TMA fixing, label public reposts CNHFIX")
         if m in cn_calculate.OPERATIONS and n.get("data-source") == "derived" and report.as_of:
             check(r.period <= report.as_of.astimezone(shanghai).date().isoformat(),
                   "future reverse repo operation or maturity")
@@ -170,6 +225,14 @@ def audit(report, timestamp):
                       and r.number is not None and r.unit == expected, "check market date, rate and quote units")
             except ValueError:
                 check(False, "invalid China market observation date")
+        if m in {"CN-ON", "CN-REPO7"}:
+            try:
+                day = date.fromisoformat(r.period)
+                check(day.isoformat() == r.period and (day >= POLICY_SWITCH) == (m == "CN-ON")
+                      and r.released and day <= r.released.astimezone(shanghai).date()
+                      and r.number is not None and r.unit == "%", "wrong fixed-rate regime for reverse repo")
+            except ValueError:
+                check(False, "invalid reverse repo date")
         if role == "input":
             continue
         if m in RECOMPUTE:
@@ -179,14 +242,6 @@ def audit(report, timestamp):
         if m in {"CN-CORP", "CN-CORPBAL"}:
             check(n.get("data-sector") in {"enterprise", "enterprise-institution"},
                   "state the enterprise loan sector")
-        if m in {"CN-ON", "CN-REPO7"}:
-            try:
-                day = date.fromisoformat(r.period)
-                check(day.isoformat() == r.period and (day >= date(2026, 11, 2)) == (m == "CN-ON")
-                      and r.released and day <= r.released.astimezone(shanghai).date()
-                      and r.number is not None and r.unit == "%", "wrong fixed-rate regime for reverse repo")
-            except ValueError:
-                check(False, "invalid reverse repo date")
     for (metric, period), group in housing.items():
         current, companion = group.get("current"), group.get("input")
         if current and current.status != "missing":
@@ -197,4 +252,3 @@ def audit(report, timestamp):
                 vintages = {report.rows[k].node.get("data-vintage") for r in (current, companion)
                             for k in r.node.get("data-inputs").split() if k in report.rows}
                 report.require(len(vintages) == 1, "ChinaData", f"{metric} {period}: mixed housing vintages")
-    report.require(len(quotes) <= 1, "ChinaData", "TMA only permits an occasional delayed citation here")

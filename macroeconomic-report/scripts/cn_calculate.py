@@ -230,8 +230,10 @@ def pair(current, prior, vintage):
         part = source["component"]
         if part["period"] != report["period"] or part.get("vintage", vintage) != vintage:
             raise ValueError("inconsistent period or vintage")
+        provenance = {k: source[k] for k in ("source", "attachment", "local_import", "xls_sha256")
+                      if k in source}
         inputs.append(dict(part, vintage=vintage, url=source["url"],
-                           published=source.get("published"), retrieved=source["retrieved"]))
+                           published=source.get("published"), retrieved=source["retrieved"], **provenance))
     return dict(metric=metric, period=current["period"], inputs=inputs)
 
 
