@@ -1,6 +1,6 @@
 ---
 name: macroeconomic-report
-description: 生成或续审全球、美国、中国、欧元区、英国、日本、全球先行和跨资产宏观深度研报。支持中美数据采集、公布前调查和历史复算，研究中国信用、70 城房价、资金市场、政策利率路径、通胀、国债、套息交易和关税。按用途区分公开与个人研究授权来源，核验数据版本，委派同模型独立 Agent 复核，必要时仲裁。输出含交互图表、审阅记录及核验附录的单文件 HTML，支持待审稿恢复。
+description: 生成或续审全球、美国、中国、欧元区、英国、日本、全球先行和跨资产宏观深度研报。STEP 2 数据采集、复算与定量预处理默认委派给本机 gpt-6.3-astra (xhigh)（经 Codex CLI 或 ChatGPT Desktop 人工交接），支持中美数据采集、公布前调查和历史复算，研究中国信用、70 城房价、资金市场、政策利率路径、通胀、国债、套息交易和关税。按用途区分公开与个人研究授权来源，核验数据版本，由宿主完成深度分析、单文件 HTML 成稿与同模型独立 Agent 复核（必要时仲裁），支持待审稿恢复。
 ---
 
 # 🌐 宏观经济分析 Skill (`macroeconomic-report`)
@@ -44,7 +44,7 @@ description: 生成或续审全球、美国、中国、欧元区、英国、日�
 
 ```text
 STEP 1 先问后做（范围/窗口/主题）
-  → STEP 2 混合取数与全量审计台账（metric.md + data-sources-guide.md）
+  → STEP 2 混合取数、复算与定量预处理（委派本机 gpt-6.3-astra xhigh via codex_collect.py，产出经核验台账与预处理摘要）
   → STEP 3 深度分析与命题提炼（analysis-framework.md：核心矛盾 + 四层论证 + 反数据堆砌）
   → STEP 4 生成三段式单文件 HTML 研报（html-report-contract.md + frontend-design + design-taste-frontend + kubai-icons）
   → STEP 5 初次静态检查、独立研究审阅、修订与复审（必要时仲裁和用户裁决）
@@ -62,10 +62,13 @@ STEP 1 先问后做（范围/窗口/主题）
 - 若用户在首轮指令中**已明确全部 3 项**，只需简短复述确认后直接进入 STEP 2，避免冗余追问。
 - 若缺少任一项关键参数，使用简洁直接的提问一次补齐，获得确认后再开始取数。
 
-### 📥 STEP 2: 通用混合取数与审计台账构建
+### 📥 STEP 2: 通用混合取数、复算与定量预处理（委派 `gpt-6.3-astra xhigh`）
+
+宿主完成 STEP 1 范围确认与冻结后，**整个 STEP 2（混合取数、官方/派生脚本执行、Chrome/Playwright 浏览器回退、10 列台账构建与面向 STEP 3 的定量预处理摘要）默认委派给本机 `gpt-6.3-astra (xhigh)` 执行**，操作规程详见 [references/codex-data-pipeline.md](./references/codex-data-pipeline.md)（若当前宿主本身已是 Codex 下的 `gpt-6.3-astra xhigh`，按该手册防递归约定直接本地执行并过检）。
 
 开始取数前，必须读取以下参考文档：
 
+- [references/codex-data-pipeline.md](./references/codex-data-pipeline.md)
 - [references/metric.md](./references/metric.md)
 - [references/data-sources-guide.md](./references/data-sources-guide.md)
 - 涉及中国时读[中国研究流程](./references/cn-research.md)，包括全球报告和引用中国数据的专题。
@@ -73,8 +76,8 @@ STEP 1 先问后做（范围/窗口/主题）
 
 执行要求：
 
-1. 执行 `python3 "<skill_dir>/scripts/validate_report.py" --catalog`，按已确认范围和 [HTML 契约](./references/html-report-contract.md) 冻结 `report-scope`、必需核验项和关键项。所有模式均检索全部 XA 编号，覆盖利率、利差、汇率、股票、商品、波动率与信用风险。取数前按照[审阅规范](./references/research-review.md#取数前冻结任务)执行 `review_record.py freeze`，在原任务保留范围、任务编号和摘要值。
-2. 政策类数据遵循[政策规范](./references/policy-data.md)，使用 [policy_data.py](./scripts/policy_data.py)。美国研究先读[美国取数流程](./references/us-research.md)，运行 [us_sources.py](./scripts/us_sources.py)，脚本失败转公开网页。按授权采集 [FedWatch](./scripts/fedwatch.py)、ISM 和房贷数据，按需使用 MPT。八项公布前预期尽可能查机构报告和其他公开网页，逐源列示。
+1. 宿主先执行 `python3 "<skill_dir>/scripts/validate_report.py" --catalog`，按已确认范围和 [HTML 契约](./references/html-report-contract.md) 冻结 `report-scope`、必需核验项和关键项。所有模式均检索全部 XA 编号，覆盖利率、利差、汇率、股票、商品、波动率与信用风险。取数前按照[审阅规范](./references/research-review.md#取数前冻结任务)执行 `review_record.py freeze`，在原任务保留范围、任务编号和摘要值。随后调用 `python3 "<skill_dir>/scripts/codex_collect.py" run --task "$task" --question "$question" --scope "$scope" --lock "$lock" --work-dir "$tmp"` 启动本机 `gpt-6.3-astra (xhigh)` 采集与定量预处理，并在通过本地 `validate_report.py` 规则复验后接收 `$tmp/codex-handoff/{audit-rows.html, audit-disclosures.html, preprocessing.md}`。若返回退出码 `3`，按[委托规程](./references/codex-data-pipeline.md#4-退出码-3-与-chatgpt-desktop-人工交接-sop)暂停并走 ChatGPT Desktop 人工交接或征求用户显式降级授权，严禁静默回退。
+2. 以下第 2–6 条为 `gpt-6.3-astra (xhigh)` 在 STEP 2 必须严格执行的取数与复算准则：政策类数据遵循[政策规范](./references/policy-data.md)，使用 [policy_data.py](./scripts/policy_data.py)。美国研究先读[美国取数流程](./references/us-research.md)，运行 [us_sources.py](./scripts/us_sources.py)，脚本失败转公开网页。按授权采集 [FedWatch](./scripts/fedwatch.py)、ISM 和房贷数据，按需使用 MPT。八项公布前预期尽可能查机构报告和其他公开网页，逐源列示。
    - 中国研究用 [cn_sources.py](./scripts/cn_sources.py) 的 `--catalog` 定位 80 个编号，按截止日选用适用的逆回购固定利率，常规中国当期 79 项。核查官方原文和七项公布前调查。海关直连失败先查原始 XLS，再查具名公开转引。用 [cn_markets.py](./scripts/cn_markets.py) 采集中间价（外汇局优先）、中国货币网、中债和标普全球公开稿。用 [cn_tma.py](./scripts/cn_tma.py) 优先采集 TMA 香港定盘，直连失败按[离岸人民币流程](./references/cn-research.md#离岸人民币)用浏览器核验官网，允许在本人授权范围内代为确认该公开行情页使用条款。按[中国研究流程](./references/cn-research.md)逐项回退，用 [cn_calculate.py](./scripts/cn_calculate.py) 复算同比、融资、逆回购和利差，用 [cn_housing.py](./scripts/cn_housing.py) 生成逐城分量及 70 城等权涨幅。降权不改变当期分母。
 3. 严格执行 [references/data-sources-guide.md](./references/data-sources-guide.md) 中的 **12 项特殊口径强制核验清单**，尤其是复合计算指标（如美国净流动性、零售销售控制组、PPI-CPI 剪刀差、M1-M2 剪刀差、主权利差、美日 10Y 同日利差）。
 4. 按数据源指南逐条记录十格台账和版本可得时间。美国派生项用 [us_calculate.py](./scripts/us_calculate.py) 计算，校验器按原始分量复核。依据目录标记逐项附[公布前一致预期](./references/data-sources-guide.md#公布前一致预期)，与 FedWatch、OIS 分列，无法核实调查快照时标暂缺，禁止计算或声称超预期。涉及[全球流动性合计](./references/data-sources-guide.md#全球流动性合计的输入)时列全同频同期分量、汇率及覆盖限制。
@@ -85,8 +88,11 @@ STEP 1 先问后做（范围/窗口/主题）
 
 开始分析前，必须完整读取：
 
+- `$tmp/codex-handoff/preprocessing.md`（STEP 2 `gpt-6.3-astra xhigh` 产出的定量预处理摘要与图表候选绑定）
 - [references/analysis-framework.md](./references/analysis-framework.md)
 - [references/chart-playbook.md](./references/chart-playbook.md)
+
+若分析过程中发现缺证或需要补充采集、复算，调用 `python3 "<skill_dir>/scripts/codex_collect.py" supplement --work-dir "$tmp" --instructions "..."` 交回 `gpt-6.3-astra (xhigh)` 更新台账与预处理摘要。
 
 严禁照指标清单逐条报流水账，按以下要求形成机构级深度研报骨架：
 
@@ -119,7 +125,7 @@ STEP 1 先问后做（范围/窗口/主题）
    - 严格落实 [references/html-report-contract.md](./references/html-report-contract.md) 的全部强约束契约：HTML5 基础、零占位符/零 `TBD`/`TODO`，以及全部 3 个顶层 `data-section`：
      - `abstract`（核心结论式摘要：1 句加粗总判断 + 3～5 条结构化 `<li>` 核心结论 + 末尾 1 行置信度与缺失提示）
      - `report-body`（深度研报正文：`<h2>` + 2～3 个 `<h3>` 递进层次 + 饱满 `<p>` 论证段落 + 少量 `<blockquote>` 论点提炼框 + **全部多样式/复合 ECharts 图表直接嵌入其内部**，复杂复合/多 `grid` 图高度推荐 `340–460px`，支持 `"group"` 联动小型多图 + 可点击引用角标 `<a href="#audit-US-01">[US-01]</a>`）
-     - `audit-trail`（文末指标数据与出处核验附录：**默认展开**，每行 `<tr id="audit-US-01" data-audit-row data-status="verified" data-economy="美国" data-metric="US-CPI" data-unit="%" data-released="…">` 含完整 10 字段、可核验出处与检索时间戳，支持经济体/状态/关键词三重筛选与计数对账）
+     - `audit-trail`（文末指标数据与出处核验附录：**默认展开**，优先直接嵌入经 `codex_collect.py` 确定性渲染并通过核验的 `$tmp/codex-handoff/audit-rows.html` 与 `audit-disclosures.html`，避免手工转录台账出错；每行 `<tr id="audit-US-01" data-audit-row data-status="verified" data-economy="美国" data-metric="US-CPI" data-unit="%" data-released="…">` 含完整 10 字段、可核验出处与检索时间戳，支持经济体/状态/关键词三重筛选与计数对账）
    - 有可比数据时加载 ECharts 5 CDN。按契约原样内联 [assets/report.js](./assets/report.js)，始终包含范围 JSON `report-scope` 和合法 `<script id="report-chart-data" type="application/json">`（每个数据点绑定行编号、统计期、数值与单位，按需用 [policy_charts.py](./scripts/policy_charts.py) 从台账生成带预测期限、事件窗口或档位的配置，每张图含 `fallbackSummary` 及独立 HTML 降级容器；含 `group` 时自动 `echarts.connect`）、正文角标点击跳转与对应审计行高亮、`beforeprint` 自动取消筛选打印全量核验表并重绘图表、`@media print` 白底深字打印样式、缺失披露 `[data-missing-disclosure]` 与免责声明 `[data-disclaimer]`。
 4. **文件命名、落盘与清理**：
    - 报告默认命名为 `{范围}-宏观经济分析报告-{YYYY-MM-DD}.html`（例如：`全球-宏观经济分析报告-2026-12-29.html`、`美国-宏观经济分析报告-2026-12-29.html`、`中美-宏观经济分析报告-2026-12-29.html`）。
@@ -130,8 +136,8 @@ STEP 1 先问后做（范围/窗口/主题）
 先完整读取 [research-review.md](./references/research-review.md)。以下各步对应其中的操作命令与回执格式。
 
 1. 对原始工作稿运行 `validate_report.py`，修正失败项，用 `review_record.py start` 核对原任务并创建待审稿。草稿目标通过后才发起审阅。
-2. 使用宿主的独立任务工具，明确委派**同模型、全新上下文**的 B 只读审阅全部核心判断，独立回查和复算决定性证据。禁止假扮另一位审阅者或伪造回执。若独立任务无法建立、身份不符、超时或仅部分返回，保存已查和待查内容，标记未执行或未完成。
-3. 主笔逐项回应。P0 事实错误、P1 推理缺陷必须修正或补证。撤回或收窄无依据判断后，保留原分母和缺口，只有其余判断均有独立支持且仍能回答原问题才可通过。重要 P2 解释分歧经回应仍未解决时委派独立 C，未决时按规则提交用户。P3 表达建议记录处理理由。
+2. 使用宿主的独立任务工具，明确委派**与主笔 A 同模型、全新上下文**的宿主 B 只读审阅全部核心判断，独立回查和复算决定性证据（B 与仲裁 C 均保持宿主同模型独立任务，不得共享或复用 STEP 2 的 Codex 采集会话）。禁止假扮另一位审阅者或伪造回执。若独立任务无法建立、身份不符、超时或仅部分返回，保存已查和待查内容，标记未执行或未完成。
+3. 主笔逐项回应。P0 事实错误、P1 推理缺陷必须修正或补证；凡涉及重新抓数、补采或复算，先调用 `python3 "<skill_dir>/scripts/codex_collect.py" supplement --work-dir "$tmp" --instructions "..."`（优先 `resume` 原采集会话）更新并校验台账包后再修订 HTML。撤回或收窄无依据判断后，保留原分母和缺口，只有其余判断均有独立支持且仍能回答原问题才可通过。重要 P2 解释分歧经回应仍未解决时委派独立 C，未决时按规则提交用户。P3 表达建议记录处理理由。
 4. 修改研究内容须保留历史，重跑静态检查并交 B 复审本版。初审后最多两轮修订复审，未解决或无进展则留待审稿。追加核验、修订、仲裁和必要的用户答复，全部随同一份 HTML 保存。B 的批准仅适用于当前内容版本。
 
 ### STEP 6 技术验收与交付
@@ -168,9 +174,11 @@ STEP 1 先问后做（范围/窗口/主题）
    - 链接旁明确区分待审稿和正式版。待审稿说明原因、已审范围、未决问题和恢复条件，不把受质疑判断当成正式结论。正式报告注明本版独立复核结果与剩余限制。
    - 提供 HTML 报告的可点击文件链接，提示可直接在浏览器打开顺畅通读、点击正文 `[编号]` 角标直达核验出处，或打印导出 PDF（打印时自动白底深字并呈现全量核验附录）。
    - 正式版附 3～5 条精炼核心结论与主要矛盾摘要、全局置信度评级，以及重要数据缺失或市场背离提示。
-   - 简要说明本次采用的视觉方向与核心色板、Kubai 图标启用情况（或降级原因）及静态、交互、视觉三项验收结果（或各自未运行原因）。
+   - 简要说明本次采用的视觉方向与核心色板、Kubai 图标启用情况（或降级原因）、STEP 2 数据采集与定量预处理执行模型及通道（如 `gpt-6.3-astra (xhigh) via codex-cli`、`chatgpt-desktop` 人工交接或经用户明示授权的降级，不向 HTML 写入本机路径或会话 ID），以及静态、交互、视觉三项验收结果（或各自未运行原因）。
 
 ## ⚠️ 错误处理与降级规则
+
+- **Codex CLI 不可用或 STEP 2 执行失败**：严格按 [codex-data-pipeline.md](./references/codex-data-pipeline.md) 执行委托链（`PATH codex` → ChatGPT Desktop 内置 `codex-cli` → 瞬时故障或校验失败自动 `resume` 一次）。若仍失败或返回退出码 `3`，必须暂停并向用户提供 `prompt-desktop.md` 走 ChatGPT Desktop 人工交接回导；**未经用户明示同意，严禁静默回退由宿主模型直接采集**。
 
 - **前端/图标外部 Skill 或运行环境缺失**：
   - 缺 `kubai-icons` 或 Node 18+：降级为纯排版/语义文字，禁止手搓伪造 SVG 或用 Emoji 充数，并在交付说明中显式披露。

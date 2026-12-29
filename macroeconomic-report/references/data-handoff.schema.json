@@ -1,0 +1,491 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Macroeconomic Report STEP 2 Data Handoff",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "task_id",
+    "scope_snapshot",
+    "collector",
+    "rows",
+    "housing_imports",
+    "disclosures",
+    "preprocessing"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "enum": ["1.0"]
+    },
+    "task_id": {
+      "type": "string"
+    },
+    "scope_snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "asOf",
+        "purpose",
+        "regions",
+        "metrics",
+        "critical",
+        "supplements",
+        "flags",
+        "confidence"
+      ],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["global", "region", "topic"]
+        },
+        "asOf": {
+          "type": "string"
+        },
+        "purpose": {
+          "type": ["string", "null"],
+          "enum": ["personal-education", "general", null]
+        },
+        "regions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "metrics": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "critical": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "supplements": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "conflict",
+              "stale",
+              "divergent",
+              "offline-limited",
+              "partial",
+              "estimated"
+            ]
+          }
+        },
+        "confidence": {
+          "type": "string",
+          "enum": ["高", "中", "低"]
+        }
+      }
+    },
+    "collector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model", "effort", "channel", "collected_at"],
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["codex-cli", "chatgpt-desktop"]
+        },
+        "collected_at": {
+          "type": "string"
+        }
+      }
+    },
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "economy",
+          "metric",
+          "name",
+          "period",
+          "value",
+          "unit",
+          "basis",
+          "status",
+          "role",
+          "agency",
+          "source_type",
+          "access",
+          "released",
+          "quoted",
+          "retrieved",
+          "links",
+          "inputs",
+          "extra_attrs"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "economy": {
+            "type": "string",
+            "enum": ["美国", "中国", "欧元区", "英国", "日本", "全球先行", "跨资产"]
+          },
+          "metric": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "period": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "unit": {
+            "type": ["string", "null"]
+          },
+          "basis": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["verified", "preliminary", "revised", "missing"]
+          },
+          "role": {
+            "type": "string",
+            "enum": ["current", "history", "input", "consensus", "surprise"]
+          },
+          "agency": {
+            "type": "string"
+          },
+          "source_type": {
+            "type": ["string", "null"],
+            "enum": ["public", "secondary", "derived", null]
+          },
+          "access": {
+            "type": ["string", "null"],
+            "enum": ["free-anonymous", "personal-authorized", null]
+          },
+          "released": {
+            "type": ["string", "null"]
+          },
+          "quoted": {
+            "type": ["string", "null"]
+          },
+          "retrieved": {
+            "type": "string"
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["label", "href"],
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "href": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "extra_attrs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "value"],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "housing_imports": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["file", "status", "history", "released"],
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["verified", "preliminary", "revised"]
+          },
+          "history": {
+            "type": "boolean"
+          },
+          "released": {
+            "type": ["string", "null"]
+          }
+        }
+      }
+    },
+    "disclosures": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "missing_summary",
+        "excluded_metrics",
+        "ois_coverage",
+        "mpt_notice",
+        "policy_regime_notes"
+      ],
+      "properties": {
+        "missing_summary": {
+          "type": "string"
+        },
+        "excluded_metrics": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["metric", "reason"],
+            "properties": {
+              "metric": {
+                "type": "string",
+                "enum": ["US-OIS", "XA-MOVE"]
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "ois_coverage": {
+          "type": ["string", "null"]
+        },
+        "mpt_notice": {
+          "type": ["string", "null"]
+        },
+        "policy_regime_notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "preprocessing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "coverage_notes",
+        "marginal_changes",
+        "spreads_and_divergences",
+        "chart_candidates",
+        "data_risks"
+      ],
+      "properties": {
+        "coverage_notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "marginal_changes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "metric",
+              "row_id",
+              "compare_row_id",
+              "latest",
+              "prior",
+              "change",
+              "direction",
+              "note"
+            ],
+            "properties": {
+              "metric": {
+                "type": "string"
+              },
+              "row_id": {
+                "type": "string"
+              },
+              "compare_row_id": {
+                "type": ["string", "null"]
+              },
+              "latest": {
+                "type": "string"
+              },
+              "prior": {
+                "type": ["string", "null"]
+              },
+              "change": {
+                "type": "string"
+              },
+              "direction": {
+                "type": "string",
+                "enum": ["up", "down", "flat", "mixed"]
+              },
+              "note": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "spreads_and_divergences": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "row_ids", "category", "summary"],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "row_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "category": {
+                "type": "string",
+                "enum": [
+                  "scissor",
+                  "yield-spread",
+                  "revision",
+                  "surprise",
+                  "cross-asset-divergence",
+                  "liquidity"
+                ]
+              },
+              "summary": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "chart_candidates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "suggested_kind",
+              "title_hint",
+              "axis",
+              "unit",
+              "series",
+              "note"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "suggested_kind": {
+                "type": "string"
+              },
+              "title_hint": {
+                "type": "string"
+              },
+              "axis": {
+                "type": "string",
+                "enum": ["period", "horizon", "window", "bin", "category"]
+              },
+              "unit": {
+                "type": "string"
+              },
+              "series": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["name", "row_ids"],
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "row_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              },
+              "note": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "data_risks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["severity", "flag", "row_ids", "detail"],
+            "properties": {
+              "severity": {
+                "type": "string",
+                "enum": ["high", "medium", "low"]
+              },
+              "flag": {
+                "type": "string",
+                "enum": [
+                  "conflict",
+                  "stale",
+                  "divergent",
+                  "offline-limited",
+                  "partial",
+                  "estimated",
+                  "other"
+                ]
+              },
+              "row_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "detail": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
