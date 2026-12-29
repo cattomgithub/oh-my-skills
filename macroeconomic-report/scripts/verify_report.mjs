@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Operate a trusted, generated report in the same isolated Chrome used by look.mjs.
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -10,7 +10,13 @@ function operate() {
   const fields = ["auditEconomyFilter", "auditStatusFilter", "auditSearchInput"].map(byId);
   const visible = el => !!el?.getClientRects().length && getComputedStyle(el).visibility !== "hidden";
   const require = (ok, label) => { if (!ok) throw Error(label); };
+  const trail = byId("review-trail");
+  const badge = byId("review-status");
+  const records = [...(trail?.querySelectorAll("[data-review-event]") || [])];
+  const reviewVisible = () => !trail || (visible(trail) && visible(badge) &&
+    records.length > 0 && records.every(visible));
   function check(predicate, label) {
+    require(reviewVisible(), label + " review hidden");
     const expected = rows.filter(predicate);
     require(rows.every(row => visible(row) === expected.includes(row)), label);
     require(byId("auditVisibleCount").textContent.includes(expected.length + " / " + rows.length), label + " count");
@@ -41,16 +47,32 @@ function operate() {
       link.click();
       require(visible(target) && target.classList.contains("is-highlighted"), "citation reveal/highlight");
     }
+    let reviewCitation = false;
+    if (trail) {
+      require(badge.querySelector('a[href="#review-trail"]') && badge.textContent.includes(
+        document.title.includes("【待审稿") ? "待审稿" : "正式报告"), "review status");
+      require(!trail.querySelector("[data-audit-row]"), "review polluted audit rows");
+      const a = trail.querySelector('a[href^="#audit-"]');
+      if (a) {
+        set(2, "__hidden_review__");
+        check(() => false, "hide review evidence");
+        const row = byId(a.hash.slice(1));
+        a.click();
+        require(visible(row) && row.classList.contains("is-highlighted"), "review evidence link");
+        reviewCitation = true;
+      }
+      require(trail.scrollWidth <= trail.clientWidth + 2, "review overflow");
+    }
     set(0, rows[0].dataset.economy);
     set(1, rows[0].dataset.status);
     set(2, "__print_no_match__");
     check(() => false, "pre-print filters");
     const before = fields.map(f => f.value);
-    const snapshot = () => ({ shown: rows.filter(visible).length, values: fields.map(f => f.value) });
+    const snapshot = () => ({ review: reviewVisible(), shown: rows.filter(visible).length, values: fields.map(f => f.value) });
     window.printChecks = { before, count: rows.length };
     window.addEventListener("beforeprint", () => { window.printChecks.during = snapshot(); });
     window.addEventListener("afterprint", () => { window.printChecks.after = snapshot(); });
-    return { citation: !!link };
+    return { citation: !!link, reviewCitation, records: records.length, rows: rows.length };
   } catch (err) {
     return { error: err.message };
   }
@@ -61,7 +83,7 @@ async function inspect(browser, openTab, html, width, offline) {
   try {
     await tab.call("Page.enable");
     await tab.call("Network.enable");
-    if (offline) await tab.call("Network.setBlockedURLs", { urls: ["*"] });
+    if (offline || blockCDN) await tab.call("Network.setBlockedURLs", { urls: ["*"] });
     await tab.call("Emulation.setDeviceMetricsOverride", {
       width, height: 900, deviceScaleFactor: 1, mobile: width < 600
     });
@@ -96,21 +118,38 @@ async function inspect(browser, openTab, html, width, offline) {
     if (flow.error) throw Error(flow.error);
     if (!flow.citation) console.warn("[WARN] No citation to exercise");
     const { stream } = await tab.call("Page.printToPDF", { transferMode: "ReturnAsStream" });
-    if (stream) await tab.call("IO.close", { handle: stream });
+    if (stream) {
+      try {
+        if (proofDir) {
+          const chunks = [];
+          while (true) {
+            const part = await tab.call("IO.read", { handle: stream });
+            chunks.push(Buffer.from(part.data, part.base64Encoded ? "base64" : "utf8"));
+            if (part.eof) break;
+          }
+          writeFileSync(resolve(proofDir, width + ".pdf"), Buffer.concat(chunks), { flag: "wx" });
+        }
+      } finally {
+        await tab.call("IO.close", { handle: stream });
+      }
+    }
     const state = await tab.evaluate(() => window.printChecks);
-    if (state.during?.shown !== state.count || state.after?.shown !== 0 ||
+    if (!state.during?.review || !state.after?.review || state.during?.shown !== state.count || state.after?.shown !== 0 ||
         JSON.stringify(state.before) !== JSON.stringify(state.after?.values)) {
       throw Error("print visibility/restoration: " + JSON.stringify(state));
     }
     console.log("[PASS]", width, offline ? "offline" : "normal", result.count, "charts, filters, print",
-                flow.citation ? "and citation" : "");
+                flow.citation ? "and citation" : "", flow.rows, "data rows,", flow.records,
+                "review events", flow.reviewCitation ? "and review evidence link" : "");
   } finally {
     await tab.close();
   }
 }
 
-const [file, skill] = process.argv.slice(2);
-if (!file || !skill) throw Error("Usage: verify_report.mjs report.html <design-taste-frontend directory>");
+const args = process.argv.slice(2);
+const blockCDN = args.includes('--block-cdn');
+const [file, skill, proofDir] = args.filter(arg => arg !== '--block-cdn');
+if (!file || !skill) throw Error("Usage: verify_report.mjs report.html <design-taste-frontend directory> [proof-directory] [--block-cdn]");
 const html = readFileSync(file, "utf8");
 const { startChrome, openTab } = await import(pathToFileURL(resolve(skill, "scripts/lib/browser.mjs")));
 const browser = startChrome({ args: ["--disable-extensions", "--disable-background-networking"] });

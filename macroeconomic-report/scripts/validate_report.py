@@ -2,11 +2,11 @@
 """Validate a macroeconomic report offline against the bundled metric catalogue."""
 from __future__ import annotations
 
+import argparse
 import ipaddress
 import json
 import math
 import re
-import sys
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -14,6 +14,11 @@ from decimal import Decimal
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
+
+if __package__:
+    from . import review_record
+else:
+    import review_record
 
 ROOT = Path(__file__).resolve().parents[1]
 SECTIONS = ["abstract", "report-body", "audit-trail"]
@@ -106,6 +111,7 @@ class MacroReportParser(HTMLParser):
         if len(attrs) != len(pairs):
             self.errors.append(f"L{line} duplicate HTML attributes")
         node = Element(tag, attrs, line, self.stack[-1])
+        node.source_pos = (*self.getpos(), self.get_starttag_text())
         self.stack[-1].children.append(node)
         self.nodes.append(node)
         self.by_tag[tag].append(node)
@@ -540,7 +546,7 @@ class Validation:
                         or n.get("id") in {"report-chart-data", "report-scope"} or "data-audit-row" in n.attrs]
         self.require(runtime and runtime.tag == "script" and not runtime.get("src") and runtime.ancestor("body")
                      and runtime.get("type") in {"", "text/javascript", "application/javascript"}
-                     and runtime.raw().strip() == (ROOT / "assets" / "report.js").read_text(encoding="utf-8").strip()
+                     and runtime.raw().replace("\r\n", "\n").strip() == (ROOT / "assets" / "report.js").read_text(encoding="utf-8").strip()
                      and before_runtime.issuperset(dependencies),
                      "Interactions", "inline assets/report.js at end of body after controls, data and ECharts")
         return True
@@ -696,7 +702,7 @@ class Validation:
         self.quality(distinct >= min(3, len(signatures)) and not adjacent, "ChartDiversity",
                      f"{distinct} types over {len(signatures)} figures, adjacent repeats={adjacent}")
 
-    def run(self):
+    def inspect(self):
         if self.structure():
             self.scope = self.payload("report-scope")
             self.as_of = timestamp(self.scope.get("asOf"))
@@ -704,8 +710,6 @@ class Validation:
             self.coverage()
             self.charts()
             self.quality_checks()
-        print(f"Summary: {self.fails} FAIL, {self.warns} WARN")
-        return int(self.fails > 0)
 
 
 CONTROLS = dict(auditEconomyFilter="select", auditStatusFilter="select", auditSearchInput="input",
@@ -735,26 +739,46 @@ def classify_chart_archetype(option):
     return "+".join(types + modifiers), len(types) == 1 and not modifiers
 
 
-def validate_report(html_path: Path) -> int:
+def inspect_html(raw: bytes):
+    doc = MacroReportParser()
+    doc.feed(raw.decode("utf-8"))
+    doc.close()
+    validation = Validation(doc)
+    validation.inspect()
+    return validation
+
+
+def validate_report(html_path: Path, target=None) -> int:
     try:
-        doc = MacroReportParser()
-        doc.feed(html_path.read_text(encoding="utf-8"))
-        doc.close()
-        return Validation(doc).run()
-    except (OSError, ValueError, ArithmeticError, RecursionError) as exc:
+        raw = html_path.read_bytes()
+        v = inspect_html(raw)
+        if not v.fails:
+            try:
+                review_record.check(raw, v, target)
+            except ValueError as exc:
+                v.log("FAIL", "ResearchReview", str(exc))
+        print(f"Summary: {v.fails} FAIL, {v.warns} WARN")
+        return int(v.fails > 0)
+    except (OSError, ValueError, ArithmeticError, RecursionError, KeyError, TypeError) as exc:
         print(f"[FAIL] ReportRead: {exc}")
         return 1
 
 
 def main():
-    if len(sys.argv) != 2:
-        print("Usage: python3 validate_report.py <report.html> | --catalog", file=sys.stderr)
-        return 2
-    if sys.argv[1] == "--catalog":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("report", type=Path, nargs="?")
+    cli.add_argument("--catalog", action="store_true")
+    cli.add_argument("--target", choices=("draft", "final"))
+    args = cli.parse_args()
+    if args.catalog:
+        if args.report or args.target:
+            cli.error("--catalog must be used alone")
         for code, title in read_catalogue().items():
             print(code, ECONOMIES[code.split("-")[0]], title, sep="\t")
         return 0
-    return validate_report(Path(sys.argv[1]))
+    if not args.report:
+        cli.error("expected report path")
+    return validate_report(args.report, args.target)
 
 
 if __name__ == "__main__":
