@@ -136,12 +136,19 @@ class MetricTests(unittest.TestCase):
 
     def test_daily_differences(self):
         day = "2025-02-07"
+        chart = "https://yield.chinabond.com.cn/cbweb-pbc-web/pbc/more?locale=cn_ZH"
         rows = [
-            row("C", "CN-CGB10", "中债", day, 2, "%", "input"),
-            row("B", "CN-CGB3", "国债", day, 1.5, "%", "input"),
-            row("A", "CN-MTN3", "票据", day, 1.8, "%", "input"),
-            row("I", "CN-OMOIN", "操作", day, 10, "亿元", "input"),
-            row("O", "CN-OMOOUT", "到期", day, 30, "亿元", "input"),
+            row("C", "CN-CGB10", "中债", day, 2, "%", "input", public_url=chart),
+            row("B", "CN-CGB3", "国债", day, 1.5, "%", "input", public_url=chart),
+            row("A", "CN-MTN3", "票据", day, 1.8, "%", "input", public_url=chart),
+            row("Incoming", "CN-OMOIN", "逆回购", day, 10, "亿元", "input", series="REVERSE-REPO").replace(
+                "<tr ", '<tr data-id="in" data-start="2025-02-07" data-maturity="2025-02-14" '),
+            row("Maturing", "CN-OMOOUT", "逆回购", "2025-01-31", 30, "亿元", "input", series="REVERSE-REPO").replace(
+                "<tr ", '<tr data-id="out" data-start="2025-01-31" data-maturity="2025-02-07" '),
+            row("I", "CN-OMOIN", "操作", day, 10, "亿元", "input", inputs="Incoming").replace(
+                "<tr ", '<tr data-complete="true" '),
+            row("O", "CN-OMOOUT", "到期", day, 30, "亿元", "input", inputs="Maturing").replace(
+                "<tr ", '<tr data-complete="true" '),
             row("Z", "CN-USSPREAD", "中美", day, -240, "bp", inputs="C U10"),
             row("K", "CN-CREDIT", "信用", day, 30, "bp", inputs="A B"),
             row("T", "CN-OMO", "净投放", day, -20, "亿元", inputs="I O"),

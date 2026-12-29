@@ -17,8 +17,10 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 if __package__:
-    from . import review_record, policy_rules, us_calculate
+    from . import review_record, policy_rules, us_calculate, cn_calculate, cn_rules
 else:
+    import cn_calculate
+    import cn_rules
     import review_record
     import policy_rules
     import us_calculate
@@ -246,12 +248,7 @@ FORMULAS = {
     "EU-ITSPREAD": (["EU-IT10", "EU-DE10"], "%", "bp", 100),
     "EU-FRSPREAD": (["EU-FR10", "EU-DE10"], "%", "bp", 100),
     "EU-CORRIDOR": (["EU-MRO", "EU-DFR"], "%", "bp", 100),
-    "CN-PRICEGAP": (["CN-PPI", "CN-CPI"], "%", "百分点", 1),
-    "CN-MGAP": (["CN-M1", "CN-M2"], "%", "百分点", 1),
-    "CN-GDPGAP": (["CN-NOMGDP", "CN-GDP"], "%", "百分点", 1),
-    "CN-OMO": (["CN-OMOIN", "CN-OMOOUT"], "亿元", "亿元", 1),
-    "CN-CREDIT": (["CN-MTN3", "CN-CGB3"], "%", "bp", 100),
-    "CN-USSPREAD": (["CN-CGB10", "XA-US10"], "%", "bp", 100),
+    **cn_calculate.FORMULAS,
 }
 DAILY = FORMULAS.keys() - {"CN-GDPGAP", "CN-PRICEGAP", "CN-MGAP"}
 # Each basket needs its own levels. Regional growth rates and adjusted balances
@@ -282,8 +279,7 @@ US_CONTEXT = {
 US_SURVEYS = {
     "US-GDP", "US-CPI", "US-CORECPI", "US-COREPCE", "US-NFP", "US-UR", "US-ISMMFG", "US-ISMSVC",
 }
-SURVEY_METRICS = US_SURVEYS | {
-    "CN-GDP", "CN-PMI", "CN-CPI", "CN-PPI", "CN-IP", "CN-RETAIL", "CN-EXPORT",
+SURVEY_METRICS = US_SURVEYS | cn_rules.SURVEYS | {
     "EU-GDP", "EU-HICP", "EU-COREHICP", "UK-BANK", "JP-GDP", "JP-CORE", "JP-RATE",
 }
 
@@ -294,6 +290,8 @@ def public_source(metric, role, source_type, urls):
         return metric not in PUBLIC_OPTIONAL | {"US-FEDWATCH"}
     if source_type not in {"", "public", "secondary"} or not urls or not all(
             is_valid_public_url(url)[0] and policy_rules.public_route(metric, url) for url in urls):
+        return False
+    if metric != cn_rules.TMA and any(cn_rules.tma_url(url) for url in urls):
         return False
     if metric == "US-FEDWATCH":
         return source_type != "secondary"
@@ -399,21 +397,25 @@ class Validation:
                     check(not checked or released <= checked, "retrieved before publication")
                     check(not self.as_of or released <= self.as_of, "publication after report cutoff")
                 links = doc.cell_links[cells[8]]
-                check(public_source(metric, tr.get("data-role"), tr.get("data-source"),
-                                    [a.get("href") for a in links]),
-                      f"{metric} requires its specified public source")
+                urls = [a.get("href") for a in links]
+                valid_source = public_source(metric, tr.get("data-role"), tr.get("data-source"), urls)
+                check(valid_source, f"{metric} requires its specified public source")
                 if tr.get("data-source") == "derived":
                     inputs = tr.get("data-inputs").split()
                     check((metric in FORMULAS or metric in BASKETS or metric == "US-RETAIL"
                            or (metric == "US-ISSUE" and tr.get("data-role") == "input")
                            or (metric in {"US-REV1", "US-REV2", "XA-USDJPY"} and tr.get("data-role") != "input")
-                           or metric in policy_rules.CALCULATED
+                           or metric in policy_rules.CALCULATED or metric in cn_rules.CALCULATED
                            or tr.get("data-role") == "surprise") and inputs
                           and [a.get("href") for a in links] == ["#audit-" + key for key in inputs]
                           and all(a.text() and not a.hidden() for a in links),
                           "derived source must link to each input row in order")
                 else:
                     access = tr.get("data-access")
+                    if valid_source and metric.startswith("CN-"):
+                        check(cn_rules.access_ok(metric, tr.get("data-role"), access,
+                                                 tr.get("data-source"), urls),
+                              "China source, indicator and authorization must match")
                     personal = self.scope.get("purpose") == "personal-education"
                     if access == "personal-authorized" or metric == "US-FEDWATCH":
                         check(personal and access == "personal-authorized"
@@ -522,6 +524,7 @@ class Validation:
         self.market_pricing()
         self.require(supplements <= {r.metric for r in self.rows.values()}, "ReportScope", "unreported supplement")
         policy_rules.audit(self, timestamp)
+        cn_rules.audit(self, timestamp)
         self.us_observations()
         self.survey_coverage(current)
         complete = {k for k in expected if k in current and current[k].status != "missing"}
@@ -677,7 +680,7 @@ class Validation:
             return
         if role == "consensus":
             actual = self.rows.get(row.node.get("data-for"))
-            if actual and actual.status == "missing" and row.metric in US_SURVEYS:
+            if actual and actual.status == "missing" and row.metric in US_SURVEYS | cn_rules.SURVEYS:
                 scheduled = timestamp(row.node.get("data-scheduled"))
                 check(actual.node.get("data-role") in {"", "current"}
                       and (row.metric, row.period) == (actual.metric, actual.period)
@@ -701,6 +704,9 @@ class Validation:
                       and row.number == actual.number - survey.number
                       and row.node.get("data-source") == "derived"
                       and row.released == actual.released, "invalid surprise")
+            return
+        if row.metric in cn_rules.CALCULATED and row.node.get("data-source") == "derived":
+            cn_rules.derived(row, sources, check)
             return
         if row.metric == "US-ISSUE" and role == "input":
             self.issuance(row, sources, check)
@@ -741,7 +747,10 @@ class Validation:
             return
         if row.metric in policy_rules.SPREADS:
             check(all(s.node.get("data-series") == "RATE" for s in sources), "need same-day benchmark levels")
-        if row.metric in {"CN-OMO", "CN-CREDIT", "CN-USSPREAD", "XA-SPREAD", "XA-SLOPE", "US-NET"} | policy_rules.SPREADS.keys():
+        if row.metric in cn_calculate.FORMULAS:
+            check(all(s.metric not in cn_rules.RECOMPUTE or s.node.get("data-source") == "derived"
+                      for s in sources), "China formula needs the recomputed components")
+        if row.metric in {"XA-SPREAD", "XA-SLOPE", "US-NET"} | cn_calculate.FORMULAS.keys() | policy_rules.SPREADS.keys():
             check(row.node.get("data-source") == "derived" and row.released == max(s.released for s in sources),
                   "link the components and use their latest release time")
         if row.metric == "CN-OMO":
@@ -954,6 +963,8 @@ class Validation:
                   and ((row.status == "missing" and value is None and "value" in point)
                        or (row.status != "missing" and isinstance(value, Decimal) and value == row.number and unit == row.unit)))
             self.require(ok, "ChartPoint", f"{location}: {ref!r} unknown or mismatched value, period or unit")
+            if row and row.metric == cn_rules.TMA:
+                self.require(False, "ChartPoint", "TMA is for a one-off delayed citation only")
             if row and (row.metric in policy_rules.PATHS or row.metric in policy_rules.DISTS or row.metric in policy_rules.MPT or row.metric == "US-DOTS"):
                 self.require(point.get("horizon") == row.node.get("data-horizon") and point.get("horizon"),
                              "ChartPoint", f"{location}: wrong forecast horizon")

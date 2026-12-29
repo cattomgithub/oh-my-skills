@@ -9,8 +9,10 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 from zoneinfo import ZoneInfo
 
 if __package__:
+    from . import cn_rules
     from .policy_math import dots, realized
 else:
+    import cn_rules
     from policy_math import dots, realized
 
 
@@ -41,7 +43,7 @@ SF = "www.frbsf.org"
 # Scope is checked separately from network access. A user grant is not a
 # general exception for the exchange, a terminal, or a credential-bearing URL.
 PERSONAL_GRANTS = {"US-FEDWATCH", "US-ISMMFG", "US-ISMSVC", "US-MORTGAGE",
-                   "XA-MOVE", "XA-IGOAS", "XA-HYOAS"}
+                   "XA-MOVE", "XA-IGOAS", "XA-HYOAS"} | cn_rules.PERSONAL_GRANTS
 
 
 def public_route(metric, url):
