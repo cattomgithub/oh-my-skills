@@ -6,9 +6,9 @@
 
 ## 一、混合取数路由与优先级
 
-只使用免费、无账号、无需注册或 API Key、可匿名取得且允许本研究用途的数据。以下表格列出定位线索，每次以实际可访问性和使用条件为准。包括 FRED 在内的各站点均不使用登录接口、试用套餐、付费终端、带凭据工具、受限缓存或镜像。也不要为了取得数据而登录、购买或绕过限制。用户材料可以提供研究线索，引用数据须回查公开原件。
+优先免费、无账号、无需注册或 API Key 的公开资料。用户已声明的个人研究授权按[美国取数流程](./us-research.md)另行记录，不能推广到其他人或商业用途。仍不使用登录接口、试用套餐、付费终端、带凭据工具或受限缓存。不得为了取数登录、购买或绕过限制。
 
-1. 优先发布方的免费公开表格、统计接口和正式公告。使用无登录会话确认具体数值、单位、统计期、版本、许可及实际可得时间。报告原始行写 `data-access="free-anonymous"`，这是主笔的核查声明，独立审阅须回查。
+1. 优先发布方的免费公开表格、统计接口和正式公告。使用无登录会话确认具体数值、单位、统计期、版本、许可及实际可得时间。匿名公开行写 `data-access="free-anonymous"`，依赖个人专项授权的行写 `data-access="personal-authorized"`，这是主笔的核查声明，独立审阅须回查。
 2. 专项规则允许时，可用符合相同条件的具名转引，标 secondary 并保留原机构和实际引用页。若指定源或同口径证据不可得，登记暂缺。仅 US-OIS、XA-MOVE 可按[专项约定](#美国及相关跨资产的取数约定)剔除。
 3. 可用延迟一小时或更长的公开行情，也可采用最新已发布日终值。保留源时区、延迟说明和确切报价时刻 `data-quoted`。以真实公开可得时间 `data-released` 对比截止时间。只有最短延迟说明时，不能把报价时间加最短延迟当成已公开证明。标明实际滞后，不能据延迟数据推断发布后几分钟的反应。
 4. [政策与资金市场](./policy-data.md)适用于利率、SEP、政策调查、事件研究和实现波动率。注意区分源数据、研究机构模型和自行计算结果。
@@ -16,6 +16,8 @@
 ## 二、分板块数据源目录
 
 ### 1. 美国
+
+先按[脚本与网页回退流程](./us-research.md)读取。BLS 使用 API v1.0 和新闻稿，修订单查各版新闻稿。Census、美联储理事会先用脚本。失败后打开对应公开网页，核对原文、版本、发布时间与表格。
 
 | 指标类别 | 官方发布机构 | 推荐站点 / 检索入口 |
 | --- | --- | --- |
@@ -87,29 +89,28 @@
 | 核验项 | 发布方与检索入口 | 取数定位 |
 | --- | --- | --- |
 | US-ISMMFG US-ISMSVC | [ISM PMI Reports](https://www.ismworld.org/supply-management-news-and-reports/reports/ism-pmi-reports/) | 个人学习研究按期收集 Manufacturing 和 Services 的全部可得数据，含总指数、表中分项、行业与可得历史。总指数各一条当期行，其他数据按下文入账 |
-| US-SPMFG US-SPSVC | [标普美国公开新闻稿示例](https://www.pmi.spglobal.com/Public/Home/PressRelease/d7a15ea4f43c4e3493db3814db67ad99) | 仅查 S&P Global 自发的公开新闻稿，分别取 US Manufacturing PMI 与 Services Business Activity Index，Flash、Final 分版。不能用综合指数、新闻转述、终端或产品页补缺 |
 | US-DURABLE | [美国人口普查局 M3 预报](https://www.census.gov/manufacturing/m3/adv/current/index.html) | New orders，全部耐用品，含运输设备 |
 | US-IP | [美联储 G.17](https://www.federalreserve.gov/releases/g17/) | Industrial production，Total index |
-| US-UMICH US-INF1 US-INF5Y10Y | [密歇根大学 Surveys of Consumers](https://www.sca.isr.umich.edu/) | 先读当月官方摘要的信心指数、未来一年与未来 5 至 10 年通胀预期中位数，再用[公开数据库](https://data.sca.isr.umich.edu/)补历史。核对初终版及[公开滞后期](https://data.sca.isr.umich.edu/faq.php)，不能把后来终值回填为初值 |
+| US-UMICH US-INF1 US-INF5Y10Y | [密歇根大学 Surveys of Consumers](https://www.sca.isr.umich.edu/) | 先读当月官方摘要的信心指数、未来一年与未来 5 至 10 年通胀预期中位数，缺字段、需历史或复核版本时再尝试[完整数据库](https://data.sca.isr.umich.edu/)。核对初终版及[公开滞后期](https://data.sca.isr.umich.edu/faq.php)，不能把后来终值回填为初值 |
 | US-REALPCE US-SAVING | BEA [消费支出](https://www.bea.gov/data/consumer-spending/main)与[个人收入](https://www.bea.gov/data/income-saving/personal-income) | Personal Income and Outlays 月报，Real PCE 与 Personal saving rate |
-| US-ADP | [ADP National Employment Report](https://adpemploymentreport.com/Default.aspx) | 私营就业总变动，区分月报和周度估计 |
+| US-ADP | [ADP National Employment Report](https://adpemploymentreport.com/Default.aspx) | 个人研究只取正式月报季调私营就业总变动，不用周报代填 |
 | US-ECI | [BLS ECI](https://www.bls.gov/eci/) | Civilian workers，Total compensation，三个月变动 |
 | US-U6 US-HOURS | BLS 就业报告 [A-15](https://www.bls.gov/news.release/empsit.t15.htm)、[B-2](https://www.bls.gov/news.release/empsit.t18.htm) | 分别取 U-6 季调列、Total private 的平均周工时 |
-| US-EXISTING | [美国全国房地产经纪人协会 NAR](https://www.nar.realtor/research-and-statistics/housing-statistics/existing-home-sales) | 全国当月销售量取 NAR 当月公开公告（季调折年套数）。按用户说明的个人学习研究范围，用 NAR 历史表及历月公告补长序列并在私人报告中复用，保存版次，不以挂牌量、价格或待完成销售代填 |
+| US-EXISTING | [NAR 全国成屋销售](https://www.nar.realtor/research-and-statistics/housing-statistics/existing-home-sales)优先，也可核对 [FRED EXHOSLUSM495S](https://fred.stlouisfed.org/data/EXHOSLUSM495S) | 当期、历史均可用其他平台的同口径数据。转引标 secondary，注明原机构 NAR，核对全国、季调折年、总套数、月份及版本，排除挂牌量、价格和待完成销售 |
 | US-NEWHOME US-PERMITS | 美国人口普查局[新屋销售](https://www.census.gov/construction/nrs/)、[住宅建设](https://www.census.gov/construction/nrc/) | 分别取 New Houses Sold 与 Units Authorized，勿用开工量替代许可 |
-| US-MORTGAGE US-HPI | [Freddie Mac PMMS](https://www.freddiemac.com/pmms)、[FHFA HPI 数据集](https://www.fhfa.gov/data/house-price-index) | 分别取 30-Year Fixed Rate 与 Monthly Purchase-Only HPI |
+| US-MORTGAGE US-HPI | [Freddie Mac PMMS](https://www.freddiemac.com/pmms)或 [FRED MORTGAGE30US](https://fred.stlouisfed.org/series/MORTGAGE30US)、[FHFA HPI 数据集](https://www.fhfa.gov/data/house-price-index) | 分别取 30-Year Fixed Rate 与 Monthly Purchase-Only HPI |
 | US-RESERVES | [美联储 H.4.1 表 1](https://www.federalreserve.gov/releases/h41/current/) | Reserve balances with Federal Reserve Banks，周三列，区别于周平均 |
 | US-SOFR US-EFFR | 纽约联储 [SOFR](https://www.newyorkfed.org/markets/reference-rates/sofr)、[EFFR](https://www.newyorkfed.org/markets/reference-rates/effr) | 取基准利率，保留交易日和次日发布信息，核查更正 |
 | US-IORB US-M2 | 美联储 [IORB](https://www.federalreserve.gov/monetarypolicy/reserve-balances.htm)、[H.6](https://www.federalreserve.gov/releases/h6/current/) | 分别取实施说明的生效值、月度季调 M2 余额 |
-| US-FEDWATCH | [CME 数据使用条件](https://www.cmegroup.com/trading/market-data-explanation-disclaimer.html) | 保留下一次会议概率编号。公开访问条件不足以支持自动研究，本流程标暂缺 |
+| US-FEDWATCH | [CME FedWatch](https://www.cmegroup.com/markets/interest-rates/cme-fedwatch-tool) | 个人研究授权下读取 Current 页下一次会议的 Now 全部区间概率及零概率档，分开报价、可得与检索时间 |
 | US-SOFR-EFFR US-SOFR-IORB US-EFFR-IORB | [纽约联储](https://markets.newyorkfed.org/static/docs/markets-api.html)、[美联储实施说明](https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm) | 三项利差逐项取同一归属日基准，乘 100 得 bp |
 | US-SME-PATH US-SME-DIST | [纽约联储 SME](https://www.newyorkfed.org/markets/market-intelligence/survey-of-market-expectations) | 结果 XLSX，调查路径和分档概率分列 |
 | US-FOMC-MP1 US-FOMC-MP2 US-FOMC-SHOCK | [旧金山联储 USMPD](https://www.frbsf.org/research-and-insights/data-and-indicators/us-monetary-policy-event-study-database/) | MP1、MP2 取工作簿，综合冲击取第二幅图 CSV |
 | EU-ESTR EU-ESTR-DFR | [ECB €STR](https://www.ecb.europa.eu/stats/financial_markets_and_interest_rates/euro_short-term_rate/html/index.en.html) | 交易归属日的 €STR 与 DFR，利差以 bp 记录 |
 | EU-SMA-PATH EU-SMA-DIST | [ECB SMA](https://www.ecb.europa.eu/stats/ecb_surveys/sma/html/all-releases.en.html) | 同轮调查政策路径与两次会议的利率变动分布，结果日查历史日历 |
-| US-OIS | [DTCC 公开交易披露](https://pddata.dtcc.com/)或公开利率研究中的具名远期节点 | 仅取公开 USD SOFR OIS 远期节点。优先会议间隔，最早可核实的未来区间为当期行，其他区间用 input。交易、报价及曲线估值分列，注明起止日、快照时区、浮动端和计息约定。不可用即期、平价曲线、期货概率或单笔成交冒充完整路径 |
+| US-OIS | [DTCC](https://pddata.dtcc.com/)或具名公开研究、市场报价中的美元 SOFR OIS 远期节点 | 允许只有部分节点，接受明确日期或相对远期期限。优先会议间隔，取可核的最近未来节点作当期行，其他区间用 input。区分交易、报价、估值。记录已披露计息约定，缺失注明。不得用平价曲线或期货概率代填 |
 
-OIS 保留来源时区，换算纽约时间，单位为 `%`。OIS 用 `data-series` 写浮动端（如 `SOFR`），`data-start` 与 `data-end` 写远期起止日（YYYY-MM-DD），满足快照日早于起日、起日早于止日。口径格同步展示这些属性。FedWatch 无完整分布时标暂缺，不猜补概率。OIS、MOVE 按下文剔除规则处理。
+OIS 保留来源时区和纽约日期，单位 `%`。按[美国取数流程](./us-research.md)标明 `data-series` 和远期区间，附录展示实取节点和缺失范围。FedWatch 分布不完整时标暂缺，不猜补概率。OIS、MOVE 按下文剔除规则处理。
 
 #### 中国
 
@@ -150,12 +151,14 @@ OIS 保留来源时区，换算纽约时间，单位为 `%`。OIS 用 `data-seri
 
 #### 股票、商品及风险偏好
 
+金、银、铜均可直接在公开网页、行情页取得，不强制从交易所或基准管理人官网下载。必须能确认下表同一基准、币种、单位、报价日与时点。MOVE 和两项 OAS 允许使用个人研究授权范围内可核验的具名二手来源。标普 500、纳斯达克综合及 VIX 按个人非商业学习用途查当期及可用历史。转引标 `secondary`，注明原发布方并链接实际使用页。
+
 | 核验项 | 发布方与检索入口 | 取数定位 |
 | --- | --- | --- |
 | XA-SP500 XA-NASDAQ | [标普道琼斯指数](https://www.spglobal.com/spdji/en/indices/equity/sp-500/)、[Nasdaq COMP](https://indexes.nasdaqomx.com/Index/Overview/COMP) | S&P 500 及纳斯达克综合指数，区别于纳斯达克 100 |
 | XA-CSI300 XA-HSI XA-NIKKEI | [中证指数](https://www.csindex.com.cn/#/indices/family/detail?indexCode=000300)、[恒生指数公司](https://www.hsi.com.hk/en-hk/indexes/all-indexes/index-details/?seriesCode=hsi)、[日本经济新闻社](https://indexes.nikkei.co.jp/en/nkave/index/profile?idx=nk225) | 查 000300、HSI、Nikkei 225 各自价格指数，不使用 ETF、期货或全收益指数代填 |
-| XA-GOLD XA-SILVER | [LBMA 贵金属价格](https://www.lbma.org.uk/prices-and-data/lbma-precious-metal-prices) | 分别查 LBMA Gold Price PM 和 LBMA Silver Price 美元档，保留定价时间与授权版本 |
-| XA-COPPER | [伦敦金属交易所 LME Official Prices](https://www.lme.com/en/market-data/reports-and-data/lme-official-prices) | LME Copper，Cash Seller & Settlement，不用三个月期价代替 |
+| XA-GOLD XA-SILVER | [LBMA 贵金属价格](https://www.lbma.org.uk/prices-and-data/lbma-precious-metal-prices)或同基准的公开行情页，可查[世界黄金协会](https://www.gold.org/goldhub/data/gold-prices)的可见基准数据 | 分别按“LBMA Gold Price PM USD”与“LBMA Silver Price USD”及定价日查行情，保留定价时间与授权版本。核实字段，排除盘中现货价、周均价或其他定盘基准 |
+| XA-COPPER | [伦敦金属交易所 LME Official Prices](https://www.lme.com/en/market-data/reports-and-data/lme-official-prices)或 [Westmetall 日表](https://www.westmetall.com/en/markdaten.php?action=table&field=LME_Cu_cash) | LME Copper，Cash Seller & Settlement。转引核对 Cash-Settlement 栏、币种和日期，不取相邻的 3-month 或 stock |
 | XA-OIL | [美国能源信息署 EIA](https://www.eia.gov/dnav/pet/hist/rwtcd.htm) | Cushing, OK WTI Spot Price FOB 日表，观察日和可得日分记 |
 | XA-IRON | [大连商品交易所](https://www.dce.com.cn/) | 行情数据 → 日行情，取铁矿石 i 系列上一交易日持仓量最大合约（并列选近月）的当日结算价，保留选约及结算快照，不将换月价差解释为当日涨跌 |
 | XA-VIX XA-MOVE | [Cboe VIX 历史数据](https://www.cboe.com/tradable-products/vix/vix-historical-data)、[ICE MOVE 定义](https://developer.ice.com/fixed-income-data-services/catalog/ice-data-indices-move-index)、[公开 MOVE 日表](https://www.investing.com/indices/ice-bofaml-move-historical-data) | MOVE 仅取公开可查交易日的收盘点位，公开转引标 secondary 并注明 ICE、转引页和观察日，保留不连续的已核实日期 |
@@ -163,15 +166,15 @@ OIS 保留来源时区，换算纽约时间，单位为 `%`。OIS 用 `data-seri
 
 #### 美国及相关跨资产的取数约定
 
-1. **个人学习研究**。按用户说明的个人用途使用 ISM、NAR 可得资料，覆盖任务要求的历史长度，保留官方报告页、月份、表名、行列及版本。ISM 各分项和行业明细用所属 PMI 编号的 `input` 行，历史总指数用 `history`，注明原始字段名、季调与扩散指数或比例等单位。非数值行业信息可在同源说明中分组列示。NAR 使用全国当月公告及可得长历史，明确修订和初报。不要把个人研究的使用范围延伸到对外分发。美国标普 PMI 仅限其公开新闻稿，按实际版本链接到原文。
-2. **FedWatch**。当前禁止自动取用 CME 网站、内嵌页、CSV 和 API 的数据。US-FEDWATCH 仍在原分母内，注明自动使用条件不满足。调查、SOFR 期权模型、OIS 和事件变化均不代填。已有 fedwatch.py 仅保留离线合成样本诊断，使用独立的原始档位清单核对首尾零概率档。
-3. **可剔除范围**。只对 US-OIS、XA-MOVE 逐次查公开渠道。能验证多少就用多少，不插值、不购买、不依赖终端。仅部分节点或日期可用时写明范围与空档，不跨空档连线。只有历史值时保留历史行。没有可用当期值时按[附录约定](./html-report-contract.md#32-取数前锁定范围)说明并剔除相应当期项。OIS 需有真实远期起止日和基准。缺少这些信息的公开平价期限表不能替代。两项均无证据时，不据此判定资产一致或推断政策路径。
-4. **国债发行**。US-ISSUE 的主项取财政部 Treasury Announces Marketable Borrowing Estimates 公告回顾段的自然季度实际私人部门持有可交易国债净融资（privately-held net marketable borrowing），按 `YYYYQn`、`十亿美元`、`data-series="NET-MARKETABLE-PRIVATE"` 记账。净偿还记负。未来季度计划、上次预测、现金余额、财政赤字单列，不能覆盖实际值。分析期限供给另取 TreasuryDirect 正式拍卖结果，按发行结算日归月、按 Bills / Notes / Bonds / TIPS / FRN 和期限分组，取公众获配面值，剔除 SOMA 追加，续发只计新增获配。以拍卖日期和 CUSIP 等去重。各月毛发行作为 `input`，不与季度净融资混加。
+1. **个人学习研究**。按已确认的 ISM 授权采集全部可得分项、行业明细和完整历史，允许在私人报告中使用并制图。各分项和行业数值用所属 PMI 编号的 `input` 行，历史总指数用 `history`。保留报告、月份、表名、行列、版本、季调与扩散指数或比例等单位。非数值行业信息同源分组列示。NAR 成屋销售优先官方，可用同口径转引。
+2. **FedWatch**。个人研究授权下用 [fedwatch.py](../scripts/fedwatch.py) 读取官方页面及其内嵌数据。按独立档位清单检查完整性和舍入误差。未取得完整分布时在分母内标暂缺。不用调查、SOFR 期权模型、OIS 和事件变化代填。
+3. **可剔除范围**。只对 US-OIS、XA-MOVE 逐次查公开渠道。能验证多少就用多少，不插值、不购买、不依赖终端。仅部分节点或日期可用时写明范围与空档，不跨空档连线。只有历史值时保留历史行。没有可用当期值时按[附录约定](./html-report-contract.md#32-取数前锁定范围)说明并剔除相应当期项。OIS 需有可核远期区间或明确远期期限及基准。缺少这些信息的公开平价期限表不能替代。两项均无证据时，不据此判定资产一致或推断政策路径。
+4. **国债发行**。US-ISSUE 的主项取财政部 Treasury Announces Marketable Borrowing Estimates 公告回顾段的自然季度实际私人部门持有可交易国债净融资（privately-held net marketable borrowing），按 `YYYYQn`、`十亿美元`、`data-series="NET-MARKETABLE-PRIVATE"` 记账。净偿还记负。未来季度计划、上次预测、现金余额、财政赤字单列，不能覆盖实际值。分析期限供给另取 TreasuryDirect 正式拍卖结果，按发行结算日归月、按 Bills / Notes / Bonds / TIPS / FRN 和期限分组，取公众获配面值，剔除 SOMA 追加，续发只计新增获配。以拍卖日期和 CUSIP 等去重。各月毛发行按[派生行规则](./us-research.md#派生行入账)作为 `input`，不与季度净融资混加。
 5. **美债信用利差**。XA-IGOAS、XA-HYOAS 的每个数值均限纽约截止日 D 往前推三年的区间 `(D−3年, D]`，闰日周年无对应日用 2 月 28 日。查询时限制起止日，优先收集窗口内日度走势，用 bp。来源窗口更短时按实际可得日期截断，不补旧值或用窗口外历史比较。仍须遵守原报告时点与来源许可。
 
 #### 公布前一致预期
 
-美国以下八项只从公开渠道获取公布前预期。优先有明确日期、页码、统计期与列名的机构周报或公布前调查稿。下列为定位示例，每期重新查找实际对应的原始页面，不能沿用示例数值。
+美国以下八项尽可能从公开渠道收集公布前预期。先查既有机构周报，再按统计期、发布时间查其他机构预告、具名媒体调查及有原始时间戳的公开经济日历。逐项记录查找结果。优先有明确日期、页码、统计期与列名的机构周报或公布前调查稿。下列为定位示例，每期重新查找实际对应的原始页面，不能沿用示例数值。
 
 | 编号 | 预期口径 | 公开定位示例 |
 | --- | --- | --- |
@@ -211,7 +214,7 @@ OIS 保留来源时区，换算纽约时间，单位为 `%`。OIS 用 `data-seri
 
 - 先锁定报告信息截止时点 `asOf`（含时区）。历史复盘默认使用窗口结束时已经公开的版本，最新报告用本次信息截止时点。取数可以晚于截止时点。每行分别记录统计期、该版实际可得时间 `data-released` 和本次检索时间。数据修订用修订发布时间，不能回填到初值发布日期。行情用该市场收盘/报价时刻，派生项用最晚输入可得时间。历史快照不可证实时标暂缺，不得猜测时分；仅知发布日时可用发布地当日结束作为可得上界并注明，不能据此判断日内先后。用户明确要求事后修订复盘时另设截止时点并标明事后视角，不能混入原时点判断。
 - 数值预期差要求可核验的**公布前**具名调查或预测快照、统计口径和带时区的可得时刻。美国八项按上文公开取数规定，其他调查同时核实样本及冻结时刻。调查、首次公布值的指标、统计期、基准、单位一致。调查行 `data-role="consensus" data-for="US-01"`，`data-released` 为快照实际公开时刻，严格早于 US-01 初次发布，保留公开调查原链。将调查样本与方法记入来源格，口径格与实值保持相同。预期差行 `data-role="surprise" data-inputs="US-01 US-02"` 依次引用实值与调查，计算实值减该来源公布的对应预期值，按原文注明统计方法，百分数之差为百分点。若当前为修订值，另列首次公布的历史行。缺可靠快照、日内时序不明或口径不一时登记预期暂缺，禁算超预期幅度和方向。叙事共识、市场隐含路径、调查预期分开。
-- 派生值单列，`data-inputs` 填有序、空格分隔的**行编号**，除零售环比、SEP 跨版修正和实现波动率窗口外均与结果同统计期。原始分量用当期或历史行，超出范围的计算输入用 `data-role="input"`。美元净流动性、零售控制组及跨资产派生项必须用 `data-source="derived"`，第九格按输入顺序给每个分量一个 `href="#audit-行编号"` 的可点击角标，原始分量各自提供可核验出处。发布机构格注明“自行计算”及源机构，不编造结果链接。缺分量则结果暂缺。所有派生计算保留输入精度。
+- 派生值单列，`data-inputs` 填有序、空格分隔的**行编号**，除零售环比、SEP 跨版修正、国债月度标售汇总和实现波动率窗口外均与结果同统计期。原始分量用当期或历史行，超出范围的计算输入用 `data-role="input"`。美元净流动性、零售控制组及跨资产派生项必须用 `data-source="derived"`，第九格按输入顺序给每个分量一个 `href="#audit-行编号"` 的可点击角标，原始分量各自提供可核验出处。发布机构格注明“自行计算”及源机构，不编造结果链接。缺分量则结果暂缺。所有派生计算保留输入精度。
 
 | 派生编号 | 分量顺序与输出 |
 | --- | --- |
@@ -254,7 +257,7 @@ STEP 2 采集的每条记录应包含以下 10 个标准字段，直接映射至
 | `原始来源` | 可点击 `<a href="https://...">链接文本</a>` | 非缺失公开来源须有真实 `http(s)://` 原文，禁止受限来源 |
 | `检索时间戳` | `2026-12-29 02:50 UTC+8` | 状态非 `missing` 时必填 `YYYY-MM-DD HH:MM TZ` |
 
-每行十格，维度见 [metric.md](./metric.md)。匿名公开原始数据用 `data-access="free-anonymous"`，来源类型默认 public，转引标 secondary。派生结果链接原始行。禁止把密钥、会话、受限下载链接和私有文件写入报告。时区用 UTC、Z 或明确偏移。校验器只能核对声明、来源路径和数据结构，无法证明链接仍免费或可用于本任务，审阅人须核对原文、条款、期次和口径。
+每行十格，维度见 [metric.md](./metric.md)。匿名公开原始数据用 `data-access="free-anonymous"`，依赖个人授权时用 `data-access="personal-authorized"`。来源类型默认 public，转引标 secondary。派生结果链接原始行。禁止把密钥、会话、受限下载链接和私有文件写入报告。时区用 UTC、Z 或明确偏移。校验器只能核对声明、来源路径和数据结构，无法证明链接仍免费或可用于本任务，审阅人须核对原文、条款、期次和口径。
 
 ## 独立复核
 

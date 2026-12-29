@@ -23,8 +23,9 @@ Now * 1 Day 1 Week 1 Month
         data = parse_current(text)
         self.assertEqual(data["meeting"], "2025-06-18")
         self.assertEqual(data["probabilities_pct"], {"375-400bp":"0.0","400-425bp":"15.3","425-450bp":"84.7"})
-        self.assertEqual(data["current"], "400-425bp")
-        self.assertEqual(timestamp(data["released"]), timestamp("2025-06-09 18:16:04 UTC"))
+        self.assertEqual(data["policy_range"], "400-425bp")
+        self.assertEqual(data["modal_range"], "425-450bp")
+        self.assertEqual(timestamp(data["quoted"]), timestamp("2025-06-09 18:16:04 UTC"))
         snapshot = "\n".join(f'  - row "{s}"' for s in text.splitlines())
         self.assertEqual(parse_current(snapshot), data)
         with self.assertRaisesRegex(ValueError, "bin list"):
@@ -34,11 +35,10 @@ Now * 1 Day 1 Week 1 Month
                 parse_current(text.replace(bad, "—"))
 
     def test_press_releases_and_public_only(self):
-        url = "https://www.pmi.spglobal.com/Public/Home/PressRelease/abc123"
-        for m in ("US-SPMFG", "US-SPSVC"):
-            self.assertTrue(public_source(m, "history", "public", [url]))
-            self.assertFalse(public_source(m, "history", "public", ["https://www.spglobal.com/products/pmi"]))
-            self.assertFalse(public_source(m, "history", "public", [url.replace("spglobal.com", "spglobal.com.other.org")]))
+        self.assertFalse(public_source("US-EXISTING", "current", "", ["https://fred.stlouisfed.org/"]))
+        for m in ("US-EXISTING", "US-MORTGAGE", "XA-SILVER", "XA-GOLD", "XA-COPPER",
+                  "XA-IGOAS", "XA-HYOAS", "XA-MOVE"):
+            self.assertTrue(public_source(m, "current", "secondary", ["https://fred.stlouisfed.org/"]))
         for m in ("US-OIS", "XA-MOVE", "US-FEDWATCH"):
             self.assertFalse(public_source(m, "current", "private", []))
         self.assertTrue(public_source("US-EXISTING", "current", "", ["https://www.nar.realtor/newsroom/"]))

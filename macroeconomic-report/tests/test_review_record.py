@@ -62,7 +62,7 @@ class RecordTests(ReviewCase):
         self.assertIn("无独立审阅记录", old.stdout)
         self.assertEqual(cli("--target", "final", path).returncode, 1)
         self.assertEqual(cli("--target", "invalid", path).returncode, 2)
-        self.assertEqual(len(cli("--catalog").stdout.splitlines()), 247)
+        self.assertEqual(len(cli("--catalog").stdout.splitlines()), 245)
         self.assertEqual(path.read_bytes(), sample())
         self.validate(self.draft, "draft")
         self.validate(self.final, "final")

@@ -4,9 +4,9 @@
 
 ## 1. 取数前
 
-- 只用允许本用途的免费、匿名公开资料。调查、政策决定、央行参与者预测、实际资金利率、期权模型、OIS 和政策事件变化分别留档。任何一类缺失都不能换名填数。不采集 CME 网站、报价、概率、历史下载、CVOL、SOFRWatch 或 €STRWatch。
+- 遵循[个人研究授权与取数流程](./us-research.md)。调查、政策决定、央行预测、实际资金利率、FedWatch、期权模型、OIS 和政策事件变化分别留档，不互相代填。CME 的个人研究授权限 FedWatch 页面及其数据，不扩展至其他产品。
 - 全景和区域报告依 [metric.md](./metric.md) 计入核心编号。专题补充在 `report-scope.supplements` 写选中的下列编号数组，与任务同时冻结。没有额外选项可省略。每项至少登记一条 `input` 或 `history`，查不到也写缺失原因。禁用 `current`，不参与覆盖率，不列入 `critical`。若核心结论依靠补充证据且证据缺失，撤回结论或将置信度降为低。
-- 可选编号为 `US-SME-GAP`、`US-SOFR-DISP`、`US-EFFR-DISP`、`EU-SMA-ESTR`、`US-FOMC-REACTION`、`XA-US5`、`XA-US30`、`XA-RVOL`。仅在明确的个人研究或教育任务中可再选 `US-MPT-PATH` 和 `US-MPT-RISK`，同时冻结 `"purpose":"personal-education"`。用途不明时跳过 MPT。其余任务可省略 purpose。
+- 可选编号为 `US-SME-GAP`、`US-SOFR-DISP`、`US-EFFR-DISP`、`EU-SMA-ESTR`、`US-FOMC-REACTION`、`XA-US5`、`XA-US30`、`XA-RVOL`。仅在明确的个人研究或教育任务中可再选 `US-MPT-PATH` 和 `US-MPT-RISK`，同时冻结 `"purpose":"personal-education"`。本用户已说明个人学习研究用途，按需直接选用 MPT。其他使用者用途不明时跳过 MPT。其余任务可省略 purpose。
 - 不因选取额外证据扩大核心分母。未列入本次核心范围的上游分量用原始编号的 input 行。每个纳入范围的核心编号仅选一个当期代表值，其余同版分量用 input，旧版用 history。空档写 missing，不跨期拼接。
 
 ## 2. 取得公开原表
@@ -35,7 +35,7 @@ python3 "$reader" treasury --period 2026
 
 1. 输出标有 `candidate_only`。取数器记录真实来源和检索时间，保留小数为字符串供复算。观察日过滤不能证明当时已公开。须另核实原文版本、发布日与时区，按 `data-released ≤ asOf` 入账。日期精度不足时按[时间边界](./data-sources-guide.md#四时间边界与可复算的口径)处理。若只有当前文件，无法证明历史版本时，不能用于当时判断。
 2. 第四格 period 用源地观察日、SEP 决议日、调查截止日或事件日（YYYY-MM-DD）。第六格把下文的版本、预测期、档位、样本、事件窗口、延迟和时区写给读者。第九格直接链接本期结果文件。调查日历、方法和许可链接放表外，不替代数据原文。第十格检索时间须不早于该版可得时间。
-3. 原始行写 `data-access="free-anonymous"`。所有自行计算的行写 `data-source="derived"`，按下列顺序在 `data-inputs` 和第九格逐个链接行编号，使用最晚输入可得时间。额外记录更正标记；修订版和初值分行。日终延迟允许，需标明最后有效日，若滞后足以影响主判断则用 stale 降级。
+3. 公开行写 `data-access="free-anonymous"`。个人授权行按美国取数流程另标。所有自行计算的行写 `data-source="derived"`，按下列顺序在 `data-inputs` 和第九格逐个链接行编号，使用最晚输入可得时间。额外记录更正标记；修订版和初值分行。日终延迟允许，需标明最后有效日，若滞后足以影响主判断则用 stale 降级。
 
 ## 3. 资金利率和政策决定
 

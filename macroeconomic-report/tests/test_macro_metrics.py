@@ -36,7 +36,8 @@ class MetricTests(unittest.TestCase):
     def test_catalogue_and_source_mapping(self):
         catalog = read_catalogue()
         self.assertEqual(Counter(k.split("-")[0] for k in catalog),
-                         dict(US=68, CN=82, EU=30, UK=3, JP=30, GL=12, XA=22))
+                         dict(US=66, CN=82, EU=30, UK=3, JP=30, GL=12, XA=22))
+        self.assertFalse({"US-SPMFG", "US-SPSVC"} & catalog.keys())
         self.assertLessEqual(SURVEY_METRICS, catalog.keys())
         sources = (ROOT / "references/data-sources-guide.md").read_text().split("### 7.")[1].split("#### 公布前一致预期")[0]
         codes = []
@@ -45,10 +46,10 @@ class MetricTests(unittest.TestCase):
                 codes.extend(line.split("|")[1].split())
         self.assertTrue(set(codes) <= catalog.keys(), set(codes) - catalog.keys())
         self.assertEqual(len(codes), len(set(codes)))
-        self.assertEqual(len(set(codes) - {"CN-TARGET"}), 95)
+        self.assertEqual(len(set(codes) - {"CN-TARGET"}), 93)
 
     def test_global_and_regional_coverage(self):
-        for mode, regions, size in [("global", [], 247), ("region", ["CN", "US"], 172)]:
+        for mode, regions, size in [("global", [], 245), ("region", ["CN", "US"], 170)]:
             with self.subTest(mode=mode):
                 plan = dict(scope(), mode=mode)
                 del plan["metrics"]
@@ -100,19 +101,35 @@ class MetricTests(unittest.TestCase):
         day = "2025-02-07"
         def fedwatch(key, target, pct, role):
             return row(key, "US-FEDWATCH", "会议区间", day, pct, "%", role, public_url=PAGE).replace(
-                "<tr ", f'<tr data-meeting="2025-03-19" data-series="{target}" ')
+                'data-access="free-anonymous"', 'data-access="personal-authorized" '
+                'data-quoted="2025-02-07 21:50 UTC" data-ranges="400-425bp 425-450bp" '
+                f'data-meeting="2025-03-19" data-series="{target}" ')
 
-        rows = [fedwatch("W1", "400-425bp", 20, "current"), fedwatch("W2", "425-450bp", 80, "input"),
+        rows = [fedwatch("W1", "400-425bp", 20, "input"), fedwatch("W2", "425-450bp", 80, "current"),
                 row("O", "US-OIS", "远期", day, 4.1, "%", public_url="https://pddata.dtcc.com/").replace(
-                    "<tr ", '<tr data-series="SOFR" data-start="2025-03-20" data-end="2025-05-08" ')]
+                    "<tr ", '<tr data-quoted="2025-02-07 21:50 UTC" data-series="SOFR" data-start="2025-03-20" data-end="2025-05-08" ')]
         raw = extended_sample(["US-FEDWATCH", "US-OIS"], rows)
-        self.check_html(raw, "specified public source")
+        self.check_html(raw, "personal-education purpose")
+        raw = raw.replace('"mode": "topic"', '"mode": "topic", "purpose": "personal-education"')
+        note = '<p data-ois-coverage>已核实三月至五月一个节点，其他期限缺失。</p>'
+        raw = raw.replace("<h2>数据与出处</h2>", note)
+        self.check_html(raw)
+        self.check_html(raw.replace("personal-authorized", "free-anonymous"), "personal authorization")
+        self.check_html(raw.replace('data-ranges="400', 'data-ranges="375-400bp 400'), "source ranges")
         self.check_html(raw.replace(PAGE, "https://www.cmegroup.com/market-data/market-data-api/fedwatch-api.html"),
                         "specified public source")
+        self.check_html(raw.replace(">20%<", ">90%<").replace(">80%<", ">10%<"), "modal range")
         self.check_html(raw.replace(">20%<", ">120%<"), "target range and probability")
         self.check_html(raw.replace("425-450bp", "400-425bp"), "target range and probability")
         self.check_html(raw.replace(rows[1], ""), "sum to 100%")
         raw = extended_sample(["US-OIS"], rows[2:])
+        self.check_html(raw, "disclose OIS nodes")
+        raw = raw.replace("<h2>数据与出处</h2>", note)
+        tenor = raw.replace('data-start="2025-03-20" data-end="2025-05-08"', 'data-tenor="1Mx3M"')
+        self.check_html(tenor)
+        self.check_html(tenor.replace('data-quoted="2025-02-07 21:50 UTC"', ''), "matching quote date")
+        self.check_html(tenor.replace('>2025-02-07</td><td>4.1%', '>2035-02-07</td><td>4.1%'), "matching quote date")
+        self.check_html(tenor.replace('1Mx3M', '3M'), "forward dates")
         self.check_html(raw)
         self.check_html(raw.replace("2025-03-20", day), "forward dates")
         self.check_html(raw.replace("2025-05-08", "2025-03-01"), "forward dates")

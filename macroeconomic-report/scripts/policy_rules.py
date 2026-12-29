@@ -38,14 +38,26 @@ NY = "www.newyorkfed.org"
 SF = "www.frbsf.org"
 
 
+# Scope is checked separately from network access. A user grant is not a
+# general exception for the exchange, a terminal, or a credential-bearing URL.
+PERSONAL_GRANTS = {"US-FEDWATCH", "US-ISMMFG", "US-ISMSVC", "US-MORTGAGE",
+                   "XA-MOVE", "XA-IGOAS", "XA-HYOAS"}
+
+
 def public_route(metric, url):
     u = urlsplit(url)
     host = (u.hostname or "").lower().rstrip(".")
     path = unquote(u.path).lower()
-    if (host.endswith((".cmegroup.com", ".quikstrike.net")) or host in {"cmegroup.com", "quikstrike.net"}
-            or re.search(r"/(?:login|sign-in|signin|subscribe|paywall)(?:/|$)", path)
+    if (re.search(r"/(?:login|sign-in|signin|subscribe|paywall)(?:/|$)", path)
             or any(k.lower() in {"token", "apikey", "api_key", "api-key", "access_token", "signature", "password"}
                    for k, v in parse_qsl(u.query, keep_blank_values=True))):
+        return False
+    if metric == "US-FEDWATCH":
+        return (u.scheme == "https" and host in {"www.cmegroup.com", "cmegroup.com"}
+                and u.port in {None, 443} and not u.query and not u.fragment
+                and path.rstrip("/") in {"/markets/interest-rates/cme-fedwatch-tool",
+                                         "/markets/interest-rates/cme-fedwatch-tool.html"})
+    if host.endswith((".cmegroup.com", ".quikstrike.net")) or host in {"cmegroup.com", "quikstrike.net"}:
         return False
     if metric in MPT:
         return host == "www.atlantafed.org" and path.endswith("/mpt_histdata.xlsx")
