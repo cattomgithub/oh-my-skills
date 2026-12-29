@@ -1,6 +1,6 @@
 ---
 name: macroeconomic-report
-description: 生成或续审全球、美国、中国、欧元区、英国、日本、全球先行和跨资产宏观深度研报。STEP 2 数据采集、复算与定量预处理默认委派给本机 gpt-6.3-astra (xhigh)（经 Codex CLI 或 ChatGPT Desktop 人工交接），支持中美数据采集、公布前调查和历史复算，研究中国信用、70 城房价、资金市场、政策利率路径、通胀、国债、套息交易和关税。按用途区分公开与个人研究授权来源，核验数据版本，由宿主完成深度分析、单文件 HTML 成稿与同模型独立 Agent 复核（必要时仲裁），支持待审稿恢复。
+description: 生成、恢复或修订全球、美国、中国、欧元区、英国、日本和跨资产宏观深度研报，支持政策路径、信用、通胀、房价、流动性等专题。按用途区分公开和个人研究授权来源，默认委派本机 gpt-6.3-astra (xhigh) 采集、复算和预处理数据，由主笔分析、自检并交付可追溯的单文件 HTML 报告。
 ---
 
 # 🌐 宏观经济分析 Skill (`macroeconomic-report`)
@@ -38,17 +38,17 @@ description: 生成或续审全球、美国、中国、欧元区、英国、日�
 
 ## 🔄 六步工作流
 
-主笔 A 负责写稿。每份正式报告必须获得同模型独立 Agent B 对本版的明确批准，主笔自检不能替代。重要解释分歧交由第三个同模型独立 Agent C 仲裁。只有 C 完成核查仍无法判定主次时，才请用户决定。需要审阅、仲裁或人工决定但未完成时，只能交付**待审稿**。研究置信度与稿件状态分别记录。
+STEP 2 及后续补采、复算沿用数据采集委派。宿主担任主笔，负责分析、写稿、研究自检、技术验收和交付。
 
-用户要求继续审阅已有报告时，先读[恢复与版本规则](./references/research-review.md#恢复已有文件)，沿用原始问题、窗口和截止时间，从未完成事项继续。不要直接在浏览器执行未知来源的 HTML。
+修订已有报告时先按[恢复规则](./references/report-workflow.md#恢复已有报告)核对原始问题、窗口和截止时间。不要在浏览器执行未知来源的 HTML。
 
 ```text
 STEP 1 先问后做（范围/窗口/主题）
   → STEP 2 混合取数、复算与定量预处理（委派本机 gpt-6.3-astra xhigh via codex_collect.py，产出经核验台账与预处理摘要）
   → STEP 3 深度分析与命题提炼（analysis-framework.md：核心矛盾 + 四层论证 + 反数据堆砌）
   → STEP 4 生成三段式单文件 HTML 研报（html-report-contract.md + frontend-design + design-taste-frontend + kubai-icons）
-  → STEP 5 初次静态检查、独立研究审阅、修订与复审（必要时仲裁和用户裁决）
-  → STEP 6 本版技术验收与单文件交付（待审稿或正式版）
+  → STEP 5 主笔研究自检、修订与任务信息写入
+  → STEP 6 技术验收与单文件交付
 ```
 
 ### 🔎 STEP 1: 先问后做 —— 对齐范围、时间窗口与重点主题
@@ -76,7 +76,7 @@ STEP 1 先问后做（范围/窗口/主题）
 
 执行要求：
 
-1. 宿主先执行 `python3 "<skill_dir>/scripts/validate_report.py" --catalog`，按已确认范围和 [HTML 契约](./references/html-report-contract.md) 冻结 `report-scope`、必需核验项和关键项。所有模式均检索全部 XA 编号，覆盖利率、利差、汇率、股票、商品、波动率与信用风险。取数前按照[审阅规范](./references/research-review.md#取数前冻结任务)执行 `review_record.py freeze`，在原任务保留范围、任务编号和摘要值。按[委托规程](./references/codex-data-pipeline.md#2-初次采集与自宿主)运行 `codex_collect.py prepare` 和 `run --manifest`，传入窗口、专题和获准材料。自宿主也须先 prepare，再本地执行及校验，避免递归。委派使用 Approve for me，允许子代理、实时搜索、隔离浏览器及外部材料读取。仅在本轮校验成功后接收台账及定量预处理摘要。
+1. 宿主先执行 `python3 "<skill_dir>/scripts/validate_report.py" --catalog`，按已确认范围和 [HTML 契约](./references/html-report-contract.md) 确定 `report-scope`、必需核验项和关键项。所有模式均检索全部 XA 编号，覆盖利率、利差、汇率、股票、商品、波动率与信用风险。按[取数前冻结任务](./references/report-workflow.md#取数前冻结任务)执行 `report_record.py freeze`，保留原问题、范围、任务编号和冻结摘要。按[委托规程](./references/codex-data-pipeline.md#2-初次采集与自宿主)运行 `codex_collect.py prepare` 和 `run --manifest`，传入窗口、专题和获准材料。自宿主也须先 prepare，再本地执行及校验，避免递归。委派使用 Approve for me，允许子代理、实时搜索、隔离浏览器及外部材料读取。仅在本轮校验成功后接收台账及定量预处理摘要。
 2. 以下第 2–6 条为 `gpt-6.3-astra (xhigh)` 在 STEP 2 必须严格执行的取数与复算准则：政策类数据遵循[政策规范](./references/policy-data.md)，使用 [policy_data.py](./scripts/policy_data.py)。美国研究先读[美国取数流程](./references/us-research.md)，运行 [us_sources.py](./scripts/us_sources.py)，脚本失败转公开网页。按授权采集 [FedWatch](./scripts/fedwatch.py)、ISM 和房贷数据，按需使用 MPT。八项公布前预期尽可能查机构报告和其他公开网页，逐源列示。
    - 中国研究用 [cn_sources.py](./scripts/cn_sources.py) 的 `--catalog` 定位 80 个编号，按截止日选用适用的逆回购固定利率，常规中国当期 79 项。核查官方原文和七项公布前调查。海关直连失败先查原始 XLS，再查具名公开转引。用 [cn_markets.py](./scripts/cn_markets.py) 采集中间价（外汇局优先）、中国货币网、中债和标普全球公开稿。用 [cn_tma.py](./scripts/cn_tma.py) 优先采集 TMA 香港定盘，直连失败按[离岸人民币流程](./references/cn-research.md#离岸人民币)用浏览器核验官网，允许在本人授权范围内代为确认该公开行情页使用条款。按[中国研究流程](./references/cn-research.md)逐项回退，用 [cn_calculate.py](./scripts/cn_calculate.py) 复算同比、融资、逆回购和利差，用 [cn_housing.py](./scripts/cn_housing.py) 生成逐城分量及 70 城等权涨幅。降权不改变当期分母。
 3. 严格执行 [references/data-sources-guide.md](./references/data-sources-guide.md) 中的 **12 项特殊口径强制核验清单**，尤其是复合计算指标（如美国净流动性、零售销售控制组、PPI-CPI 剪刀差、M1-M2 剪刀差、主权利差、美日 10Y 同日利差）。
@@ -126,29 +126,27 @@ STEP 1 先问后做（范围/窗口/主题）
      - `abstract`（核心结论式摘要：1 句加粗总判断 + 3～5 条结构化 `<li>` 核心结论 + 末尾 1 行置信度与缺失提示）
      - `report-body`（深度研报正文：`<h2>` + 2～3 个 `<h3>` 递进层次 + 饱满 `<p>` 论证段落 + 少量 `<blockquote>` 论点提炼框 + **全部多样式/复合 ECharts 图表直接嵌入其内部**，复杂复合/多 `grid` 图高度推荐 `340–460px`，支持 `"group"` 联动小型多图 + 可点击引用角标 `<a href="#audit-US-01">[US-01]</a>`）
      - `audit-trail`（文末指标数据与出处核验附录：**默认展开**，优先直接嵌入经 `codex_collect.py` 确定性渲染并通过核验的 `$tmp/codex-handoff/audit-rows.html` 与 `audit-disclosures.html`，避免手工转录台账出错；每行 `<tr id="audit-US-01" data-audit-row data-status="verified" data-economy="美国" data-metric="US-CPI" data-unit="%" data-released="…">` 含完整 10 字段、可核验出处与检索时间戳，支持经济体/状态/关键词三重筛选与计数对账）
+   - 按[判断与证据绑定](./references/html-report-contract.md#判断与证据绑定)为摘要结论、正文每个 `h2` 和额外核心判断写 `data-evidence`，保留可点击的台账角标。
    - 有可比数据时加载 ECharts 5 CDN。按契约原样内联 [assets/report.js](./assets/report.js)，始终包含范围 JSON `report-scope` 和合法 `<script id="report-chart-data" type="application/json">`（每个数据点绑定行编号、统计期、数值与单位，按需用 [policy_charts.py](./scripts/policy_charts.py) 从台账生成带预测期限、事件窗口或档位的配置，每张图含 `fallbackSummary` 及独立 HTML 降级容器；含 `group` 时自动 `echarts.connect`）、正文角标点击跳转与对应审计行高亮、`beforeprint` 自动取消筛选打印全量核验表并重绘图表、`@media print` 白底深字打印样式、缺失披露 `[data-missing-disclosure]` 与免责声明 `[data-disclaimer]`。
 4. **文件命名、落盘与清理**：
    - 报告默认命名为 `{范围}-宏观经济分析报告-{YYYY-MM-DD}.html`（例如：`全球-宏观经济分析报告-2026-12-29.html`、`美国-宏观经济分析报告-2026-12-29.html`、`中美-宏观经济分析报告-2026-12-29.html`）。
-   - 在用户指定目录或当前工作目录交付。用 `tempfile.TemporaryDirectory()` 在工作区外建立本次独占的暂存目录，工作稿、图标和视觉验收产物限于该目录。须暂停等待裁决、审阅中断或环境不支持时，先按 STEP 6 保存可恢复的待审稿，确认能读回后再清理。仅清理自己创建的暂存目录，禁止删除工作目录中的 `.taste-skill/` 或旧报告。
+   - 在用户指定目录或当前工作目录交付。沿用 STEP 2 在工作区外建立的独占暂存目录，工作稿、图标和视觉验收产物限于该目录。等待人工回导或需要继续修订时保留工作成果。交付读回成功后仅清理自己创建的暂存目录，禁止删除工作目录中的 `.taste-skill/` 或旧报告。
 
-### STEP 5 独立研究审阅
+### STEP 5 主笔研究自检
 
-先完整读取 [research-review.md](./references/research-review.md)。以下各步对应其中的操作命令与回执格式。
-
-1. 对原始工作稿运行 `validate_report.py`，修正失败项，用 `review_record.py start` 核对原任务并创建待审稿。草稿目标通过后才发起审阅。
-2. 使用宿主的独立任务工具，明确委派**与主笔 A 同模型、全新上下文**的宿主 B 只读审阅全部核心判断，独立回查和复算决定性证据（B 与仲裁 C 均保持宿主同模型独立任务，不得共享或复用 STEP 2 的 Codex 采集会话）。禁止假扮另一位审阅者或伪造回执。若独立任务无法建立、身份不符、超时或仅部分返回，保存已查和待查内容，标记未执行或未完成。
-3. 主笔逐项回应。P0 事实错误、P1 推理缺陷必须修正或补证；凡涉及重新抓数、补采或复算，按 STEP 3 的补采规则核对更新后的台账和变动记录，再修订 HTML。撤回或收窄无依据判断后，保留原分母和缺口，只有其余判断均有独立支持且仍能回答原问题才可通过。重要 P2 解释分歧经回应仍未解决时委派独立 C，未决时按规则提交用户。P3 表达建议记录处理理由。
-4. 修改研究内容须保留历史，重跑静态检查并交 B 复审本版。初审后最多两轮修订复审，未解决或无进展则留待审稿。追加核验、修订、仲裁和必要的用户答复，全部随同一份 HTML 保存。B 的批准仅适用于当前内容版本。
+1. 对工作稿运行 `validate_report.py`，修正失败项。主笔按[证据自检](./references/data-sources-guide.md#证据自检)回查所有关键项和决定性依据，沿派生链复算，再按[论证自检](./references/analysis-framework.md#论证自检)核对原问题、结论、反证、情景与评级。
+2. 发现错误或证据不足时，按 STEP 3 补采、复算，检查台账变动并同步修订各处引用和图文。无法核实的判断应收窄或撤回，保留原分母、缺口及影响。若多种解释都合理，说明各自成立条件和可区分它们的后续观测。
+3. 自检完成后按[写入任务信息](./references/report-workflow.md#写入任务信息)执行 `report_record.py attach`，将生成的候选文件交给 STEP 6。静态校验不能替代主笔核查原始证据和推理。
 
 ### STEP 6 技术验收与交付
 
-选定目标 `draft`（待审稿）或 `final`（正式候选稿）。先核对当前任务、独立返回与稿件版本，再对包含完整记录的暂存文件执行以下验收。所有路径加引号，使用绝对路径。
+验收前保存候选文件的完整 SHA-256。所有检查针对同一份候选文件，路径加引号并使用绝对路径。任何修改都要回到工作稿，重新自检受影响内容、写入任务信息并验收。
 
 1. **轨道一：强约束静态审计、结构与深度校验（必做）**
 
    ```bash
-   python3 "<skill_dir>/scripts/validate_report.py" --target "$target" "<暂存报告绝对路径>"
-   shasum -a 256 "<暂存报告绝对路径>"
+   file_sha=$(shasum -a 256 "$candidate" | awk '{print $1}')
+   python3 "$skill_dir/scripts/validate_report.py" "$candidate"
    ```
 
    校验脚本位于 [scripts/validate_report.py](./scripts/validate_report.py)。
@@ -160,20 +158,19 @@ STEP 1 先问后做（范围/窗口/主题）
    当环境具备 Node 22+、Chrome/Chromium/Edge 且已安装 `design-taste-frontend` 时，运行：
 
    ```bash
-   node "<skill_dir>/scripts/verify_report.mjs" "<暂存报告绝对路径>" "<design-taste-frontend-dir>"
-   (cd "<本次独占的暂存目录>" && node "<design-taste-frontend-dir>/scripts/look.mjs" "<暂存报告绝对路径>" --kind site)
+   node "$skill_dir/scripts/verify_report.mjs" "$candidate" "<design-taste-frontend-dir>"
+   (cd "$tmp" && node "<design-taste-frontend-dir>/scripts/look.mjs" "$candidate" --kind site)
    ```
 
    [verify_report.mjs](./scripts/verify_report.mjs) 使用 design-taste-frontend 自带的 `scripts/lib/browser.mjs` 在隔离 Chrome 中打开本次生成的可信 HTML，实际操作经济体、状态、搜索、重置、隐藏行引用跳转、打印全量与筛选恢复，检查移动端断网降级和桌面端在线渲染。退出码 1 表示失败，修复后复检；2 表示 CDN 不可用，只能确认离线结果，交付时说明。缺浏览器模块时用可用浏览器手动执行上述操作，否则分别披露未测项目。不得用截图结果替代交互结果。
 
    使用图片读取工具检查 `.taste-skill/look/` 下生成的桌面与移动端截图，重点核查：刊物长文阅读宽度与舒适度、章节层级、嵌入式图表比例与溢出/裁切、引用角标与核验附录表格可读性、Kubai 图标对齐与留白。发现明显问题则修复报告并复检。
 
-3. **核对并独占写入**。按[交付规则](./references/research-review.md#技术验收与交付)执行 `review_record.py deliver`，使用验收前记录的文件摘要。原文件有变化先复核，不能直接重算一个新摘要放行。已交付的待审稿和旧报告都不覆盖。正式稿还必须核实真实的 B 返回、必要的 C 裁决与用户答复。
+3. **核对并独占写入**。按[交付规则](./references/report-workflow.md#技术验收与交付)执行 `report_record.py deliver`，传入验收前记录的完整文件摘要。使用实际返回的路径，不覆盖旧报告。
 
 4. **对话交付摘要**
-   - 链接旁明确区分待审稿和正式版。待审稿说明原因、已审范围、未决问题和恢复条件，不把受质疑判断当成正式结论。正式报告注明本版独立复核结果与剩余限制。
    - 提供 HTML 报告的可点击文件链接，提示可直接在浏览器打开顺畅通读、点击正文 `[编号]` 角标直达核验出处，或打印导出 PDF（打印时自动白底深字并呈现全量核验附录）。
-   - 正式版附 3～5 条精炼核心结论与主要矛盾摘要、全局置信度评级，以及重要数据缺失或市场背离提示。
+   - 附 3～5 条精炼核心结论与主要矛盾摘要、全局置信度评级、主笔自检结果，以及重要数据缺失或市场背离提示。无图降级按下方规则说明可核实事实与限制。
    - 简要说明本次采用的视觉方向与核心色板、Kubai 图标启用情况（或降级原因）、STEP 2 数据采集与定量预处理执行模型及通道（如 `gpt-6.3-astra (xhigh) via codex-cli`、`chatgpt-desktop` 人工交接或经用户明示授权的降级，不向 HTML 写入本机路径或会话 ID），以及静态、交互、视觉三项验收结果（或各自未运行原因）。
 
 ## ⚠️ 错误处理与降级规则
@@ -189,5 +186,5 @@ STEP 1 先问后做（范围/窗口/主题）
 - **初值、修订与冲突**：仅采用信息截止时点前已公开的可比版本，在台账记录初值和修订发布时间及差额。冲突无法消解时标暂缺，说明影响并降级。
 - **二手源兜底**：仅在专项约定允许时，用符合本次用途和授权范围的具名公开转引交叉核验，但须在“发布机构”注明原始统计机构、在“原始来源”附实际检索链接并注明为转引/二手来源。
 - **历史数据不足以绘制折线图**：禁止伪造插值曲线；切换为当前期跨经济体横向对比柱状图或增长×通胀象限散点图，并在副标题注明数据截面期。
-- **无可比较的数值**：优先执行 [HTML 契约的无图降级](./references/html-report-contract.md#34-图表与逐点核对)。缺乏证据时交付带范围、截止时点、可核实事实、缺失原因和待核清单的低置信度报告。免除图数、篇幅、强制定性、预测与结论条数要求，保留可核查的台账引用，说明相应警告，禁止硬凑判断。
+- **无可比较的数值**。按 [HTML 契约的无图降级](./references/html-report-contract.md#34-图表与逐点核对)交付低置信度报告，注明范围、截止时点、缺失原因和待核清单。至少为一条已核实事实标注 `data-core-claim` 和 `data-evidence`，保留台账角标。免除图数、篇幅、强制定性、预测与结论条数要求，说明相应警告。若无任何可核实事实，说明阻塞与所缺材料，禁止硬凑判断。
 - **校验连续失败**：排查具体行号、字段或交互问题，仅修复报告本身，不修改校验脚本绕过检查。遵循 STEP 6 的技术重试上限。

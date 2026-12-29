@@ -2,7 +2,7 @@
 import re
 import unittest
 
-from review_samples import row, sample
+from report_samples import row, sample
 import test_macro_metrics as metrics
 from scripts.fedwatch import parse_current
 from scripts.validate_report import public_source, timestamp

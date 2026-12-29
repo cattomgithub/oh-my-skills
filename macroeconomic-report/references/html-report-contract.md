@@ -1,6 +1,6 @@
 # 三段式单文件 HTML 宏观研报生成契约
 
-本契约定义 `macroeconomic-report` 在 **STEP 4（研报生成）** 与 **STEP 5（独立审阅）和 STEP 6（双轨验收）** 中必须遵循的视觉协同规范、Kubai 图标导出与内联规范、三段式强约束 DOM / 审计结构及核心交互脚本。
+本契约规定 `macroeconomic-report` 在 STEP 4 研报生成、STEP 5 主笔自检和 STEP 6 双轨验收时使用的视觉规范、Kubai 图标、三段式 DOM、证据绑定与交互脚本。
 
 本文件采用**深度投研刊物阅读范式**：只锁定三段式结构（**摘要 → 研报正文含内嵌图表 → 文末指标数据与出处核验附录**）、交互与极严审计红线，把配色、字体、版式与图标细节交给 `frontend-design`、`design-taste-frontend` 与 `kubai-icons` 按每期主题动态定制。
 
@@ -193,12 +193,18 @@ node "<kubai-icons-dir>/styles/line/export.mjs" \
 }
 ```
 
-## 独立审阅记录
+## 判断与证据绑定
 
-使用 [review_record.py](../scripts/review_record.py) 生成并更新记录，按[审阅规范](./research-review.md)操作。基础稿使用无属性的 `<title>`，三段式结构不变。摘要的核心列表项、正文 h2 与额外的 `data-core-claim` 位置应具有稳定的 ASCII id。仅有可核事实的无图稿也要标记该事实。保留 `review-` 标识前缀和 `data-review-*` 属性给脚本。
+在工作稿中，为摘要每个顶层 `li` 或 `[data-conclusion-item]`、正文每个 `h2` 和摘要或正文内其他标有 `data-core-claim` 的核心判断写入 `data-evidence`。列出实际支持该判断的台账**行编号**，以空格分隔，去重且不加 `audit-` 前缀。各行及其递归引用的 `data-inputs` 分量都须存在、非暂缺且依赖关系无环。正文和摘要的可见角标中，至少一个须指向支持性证据。说明限制时可另用普通角标引用暂缺行，不能把它列入支持性证据。
 
-- 摘要开头的 `#review-status` 显示待审原因或正式状态，链接到附录的 `#review-trail`。状态不可用列表项，不计入摘要结论。打印时保留该行，不能放入工具条或 `.no-print`。
-- 附录在指标表前显示原问题 `#review-mandate` 和唯一 `data-review-trail="1"` 容器。结构化记录直接可读，按顺序列出版本、证据、判断、问题、修订与复审、仲裁及用户决定。使用独立有序列表，不引入第四个 `data-section`、第二个 `tbody` 或额外 `data-audit-row`。不依赖外部档案、CDN 或脚本展示记录。
-- 本版证据链接指向真实台账行，点击时复用现有筛选恢复与高亮。历史记录仅保留当时版本、行号和说明，不跳到同号新行。新增审阅记录不得改变数据总数、缺失统计或图表绑定。
-- 为 `#review-trail` 的条目和长编号预留换行空间，建议 `overflow-wrap:anywhere`，短条目打印时 `break-inside:avoid`。断网、移动端、关键词零匹配、打印预览均检查状态与完整记录。技术验收后不再改动字节。
-- 研究版本按原始 UTF-8 字节计算，仅排除标题状态、首屏状态文字与审阅记录内部这三个固定位置。脚本按严格格式重建并比对这些区域，拒绝隐藏、重复、任意脚本或样式。原问题、时间、指标、正文、图表、风险披露和样式均参与研究版本。版本匹配不能证明任务身份。
+以下结构示例假设 N、Nov、Dec 为就业数据，Q 为暂缺的调查。
+
+```html
+<li data-evidence="N Nov Dec">就业增量放缓。<a href="#audit-N">[N]</a>
+  公布前调查暂缺，无法量化预期差。<a href="#audit-Q">[Q]</a></li>
+<h2 data-evidence="N Nov Dec">就业增量连续两个月放缓</h2>
+```
+
+无图时仍须在摘要或正文中标出至少一条已核实事实，例如 `<p data-core-claim data-evidence="N">本期就业人数增加。<a href="#audit-N">[N]</a></p>`。若没有任何可核实事实，说明阻塞和待核清单，不生成缺乏依据的成品。
+
+按[写入任务信息](./report-workflow.md#写入任务信息)生成候选文件。脚本在 `audit-trail` 开头、指标表外自动插入唯一可见的 `p#report-mandate`，以纯文本展示原问题，并用 `data-task`、`data-scope` 和 `data-content-sha256` 保存任务编号、冻结摘要和内容摘要。不要手写、更改或隐藏该节点。筛选、断网、窄屏和打印时保留原问题，确保它不参与台账计数。

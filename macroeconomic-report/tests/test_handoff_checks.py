@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_codex_collect import AS_OF, _valid_handoff, codex_collect as cc, review_record
+from test_codex_collect import AS_OF, _valid_handoff, codex_collect as cc, report_record
 import handoff_checks as checks
 
 
@@ -18,7 +18,7 @@ class HandoffChecks(unittest.TestCase):
         task, question = "CHECKS", "核对台账与预处理结果"
         manifest = cc.prepare_handoff(
             task=task, question=question, scope=self.scope, work_dir=self.work,
-            lock=review_record.freeze(task, question, self.scope),
+            lock=report_record.freeze(task, question, self.scope),
         )
         ok, errors, _ = cc.validate_and_render(payload, manifest, self.work, write_outputs=False)
         self.assertEqual(ok, expected is None, errors)
@@ -90,7 +90,7 @@ class HandoffChecks(unittest.TestCase):
         self.assertFalse(checks.private_text("美债 10Y 本月变动，参考 https://home.treasury.gov/。",
                                              self.work, cc.ROOT))
 
-    def test_review_id_length_boundary(self):
+    def test_row_id_length_boundary(self):
         self.scope.update(critical=["XA-CSI300"])
         payload = _valid_handoff("CHECKS", self.scope)
         payload["rows"][10].update(id="X" * 80)

@@ -2,7 +2,7 @@
 import json
 import unittest
 
-from review_samples import row, scope
+from report_samples import row, scope
 from scripts import cn_calculate, cn_housing, cn_markets, cn_rules, cn_sources, cn_tma
 import test_macro_metrics as metrics
 from test_macro_metrics import extended_sample

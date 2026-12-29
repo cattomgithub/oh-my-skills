@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from review_samples import ROOT
+from report_samples import ROOT
 from scripts import cn_calculate as calc, cn_sources as cn
 from scripts.validate_report import read_catalogue, SURVEY_METRICS
 

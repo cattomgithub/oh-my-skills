@@ -16,7 +16,7 @@ if str(SCRIPTS) not in sys.path:
 
 import cn_calculate
 import codex_collect
-import review_record
+import report_record
 import validate_report
 
 
@@ -245,7 +245,7 @@ class CodexCollectTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             scope_after = {"mode": "region", "regions": ["CN"], "asOf": "2026-12-28 18:00 UTC+8"}
-            lock = review_record.freeze("T1", "中国宏观分析", scope_after)
+            lock = report_record.freeze("T1", "中国宏观分析", scope_after)
             with self.assertRaises(ValueError):
                 codex_collect.prepare_handoff(
                     task="T1", question="中国宏观分析", scope=scope_after, lock="0" * 64, work_dir=work
@@ -269,7 +269,7 @@ class CodexCollectTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             scope = {"mode": "topic", "metrics": ["XA-US2", "XA-US10", "XA-SLOPE"], "asOf": AS_OF}
-            lock = review_record.freeze("T-HAPPY", "美债曲线分析", scope)
+            lock = report_record.freeze("T-HAPPY", "美债曲线分析", scope)
             payload = _valid_handoff("T-HAPPY", scope)
             payload_file = work / "fixture.json"
             payload_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
@@ -314,7 +314,7 @@ print(json.dumps({{"type": "thread.started", "thread_id": "thr-12345"}}))
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             scope = {"mode": "topic", "metrics": ["XA-SLOPE"], "asOf": AS_OF}
-            lock = review_record.freeze("T-RETRY", "重试测试", scope)
+            lock = report_record.freeze("T-RETRY", "重试测试", scope)
             payload = _valid_handoff("T-RETRY", scope)
             payload_file = work / "fixture.json"
             payload_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
@@ -360,7 +360,7 @@ print(json.dumps({{"type": "turn.completed"}}))
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             scope = {"mode": "topic", "metrics": ["XA-SLOPE"], "asOf": AS_OF}
-            lock = review_record.freeze("T-FIX", "校验修复测试", scope)
+            lock = report_record.freeze("T-FIX", "校验修复测试", scope)
             bad = _valid_handoff("T-FIX", scope)
             bad["rows"][3]["value"] = "99bp"  # wrong XA-SLOPE (should be 30bp)
             good = _valid_handoff("T-FIX", scope)
@@ -401,7 +401,7 @@ else:
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             scope = {"mode": "topic", "metrics": ["XA-SLOPE"], "asOf": AS_OF}
-            lock = review_record.freeze("T-AUTH", "鉴权失败测试", scope)
+            lock = report_record.freeze("T-AUTH", "鉴权失败测试", scope)
             calls_log = work / "calls.txt"
 
             stub = _make_stub(
@@ -432,7 +432,7 @@ raise SystemExit(1)
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             scope = {"mode": "topic", "metrics": ["XA-SLOPE"], "asOf": AS_OF}
-            lock = review_record.freeze("T-SUP", "补采测试", scope)
+            lock = report_record.freeze("T-SUP", "补采测试", scope)
             codex_collect.prepare_handoff(
                 task="T-SUP", question="补采测试", scope=scope, lock=lock, work_dir=work
             )
@@ -488,7 +488,7 @@ print(json.dumps({{"type": "turn.completed"}}))
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             scope = {"mode": "topic", "metrics": ["XA-SLOPE"], "asOf": AS_OF}
-            lock = review_record.freeze("T-DESK", "桌面回导测试", scope)
+            lock = report_record.freeze("T-DESK", "桌面回导测试", scope)
             codex_collect.prepare_handoff(
                 task="T-DESK", question="桌面回导测试", scope=scope, lock=lock, work_dir=work
             )
@@ -506,7 +506,7 @@ print(json.dumps({{"type": "turn.completed"}}))
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             scope = {"mode": "topic", "metrics": ["XA-SLOPE"], "asOf": AS_OF}
-            lock = review_record.freeze("T-VAL", "校验拦截测试", scope)
+            lock = report_record.freeze("T-VAL", "校验拦截测试", scope)
             manifest = codex_collect.prepare_handoff(
                 task="T-VAL", question="校验拦截测试", scope=scope, lock=lock, work_dir=work
             )
@@ -542,7 +542,7 @@ print(json.dumps({{"type": "turn.completed"}}))
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             scope = {"mode": "topic", "metrics": ["CN-NEW"], "asOf": AS_OF}
-            lock = review_record.freeze("T-HOUSE", "70城房价测试", scope)
+            lock = report_record.freeze("T-HOUSE", "70城房价测试", scope)
             manifest = codex_collect.prepare_handoff(
                 task="T-HOUSE", question="70城房价测试", scope=scope, lock=lock, work_dir=work
             )

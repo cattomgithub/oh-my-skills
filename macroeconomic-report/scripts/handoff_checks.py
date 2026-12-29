@@ -8,9 +8,9 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 if __package__:
-    from . import review_record, validate_report
+    from . import report_record, validate_report
 else:
-    import review_record
+    import report_record
     import validate_report
 
 
@@ -88,7 +88,7 @@ def _private(text, directories, *, href=False):
         return True
     if href:
         if text.startswith("#audit-"):
-            return not review_record.ID.fullmatch(text[7:])
+            return not report_record.ID.fullmatch(text[7:])
         return unsafe_url(text)
     return any(unsafe_url(m[0].rstrip(").,;")) for m in _URL.finditer(text)) or local(unquote(_URL.sub("", text)))
 
@@ -116,8 +116,8 @@ def privacy_errors(handoff: dict, work_dir: Path, root: Path) -> list[str]:
 
     walk(handoff, "")
     for index, row in enumerate(handoff.get("rows", [])):
-        if not review_record.ID.fullmatch(row["id"]):
-            errors.append(f"[FAIL] Rows[{index}]: invalid ASCII id for review (1–80 characters)")
+        if not report_record.ID.fullmatch(row["id"]):
+            errors.append(f"[FAIL] Rows[{index}]: invalid ASCII row id (1–80 characters)")
         if row["status"] == "missing" and any(link["href"].startswith("#") for link in row["links"]):
             errors.append(f"[FAIL] Privacy: rows[{index}] missing rows may only link to public web sources")
     return errors

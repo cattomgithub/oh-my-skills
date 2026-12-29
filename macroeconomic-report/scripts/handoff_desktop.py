@@ -5,12 +5,12 @@ import json
 from pathlib import Path
 
 if __package__:
-    from . import cn_calculate, cn_rules, policy_rules, review_record, validate_report
+    from . import cn_calculate, cn_rules, policy_rules, report_record, validate_report
 else:
     import cn_calculate
     import cn_rules
     import policy_rules
-    import review_record
+    import report_record
     import validate_report
 
 
@@ -37,7 +37,7 @@ def rows_from_html(rows_html: str) -> list[dict]:
             raise ValueError(f"L{tr.line} expected ten independent ledger cells")
         key, economy, name, period, value, basis, state, agency, _, retrieved = [c.text() for c in cells]
         status = tr.get("data-status")
-        if (not review_record.ID.fullmatch(key) or tr.get("id") != "audit-" + key
+        if (not report_record.ID.fullmatch(key) or tr.get("id") != "audit-" + key
                 or tr.get("data-economy") != economy or validate_report.STATUS.get(status) != state):
             raise ValueError(f"L{tr.line} inconsistent audit row identity or status")
         links = [{"label": a.text(), "href": a.get("href")} for a in doc.cell_links[cells[8]]]
@@ -237,7 +237,7 @@ def build_prompt(manifest: dict, *, instructions: str = "", baseline: dict | Non
     rule_text = "\n".join("- " + rule for rule in rules)
     supplement = ""
     if baseline is not None:
-        origin = ("以下是从待审稿恢复的台账。请依据本次实际采集补齐 collector 和 preprocessing，不得推测旧稿的模型与采集时间。"
+        origin = ("以下是从单文件报告恢复的台账。请依据本次实际采集补齐 collector 和 preprocessing，不得推测旧稿的模型与采集时间。"
                   if "collector" not in baseline else "以下是上次核验的完整台账。")
         supplement = f"""
 ## 增量补采

@@ -4,7 +4,7 @@ import io
 import unittest
 from datetime import date, timedelta
 
-from review_samples import AS_OF, inspect_html, row, sample
+from report_samples import AS_OF, inspect_html, row, sample
 from scripts import policy_rules
 from scripts.validate_report import MacroReportParser, Validation, timestamp
 

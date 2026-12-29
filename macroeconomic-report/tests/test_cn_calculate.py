@@ -5,7 +5,7 @@ import sys
 import unittest
 from decimal import Decimal
 
-from review_samples import ROOT
+from report_samples import ROOT
 from scripts import cn_calculate as cn
 
 

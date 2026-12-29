@@ -1,4 +1,4 @@
-"""Offline portability checks for Desktop handoff and review recovery."""
+"""Offline portability checks for Desktop handoff and single-file recovery."""
 import contextlib
 import io
 import json
@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from review_samples import sample, start
+from report_samples import QUESTION, TASK, sample, scope, start
 from test_codex_collect import AS_OF, _valid_handoff, codex_collect as collect
 
 desktop = collect.handoff_desktop
@@ -86,7 +86,7 @@ class DesktopPromptTests(unittest.TestCase):
         for key in ("schema_version", "collector", "preprocessing"):
             del baseline[key]
         recovered = desktop.build_prompt(task, instructions=instructions, baseline=baseline)
-        self.assertIn("从待审稿恢复", recovered)
+        self.assertIn("从单文件报告恢复", recovered)
         self.assertEqual(blocks(recovered)[1], baseline)
 
     def test_supplement_rejects_missing_foreign_or_local_baselines(self):
@@ -115,26 +115,85 @@ class DesktopRecoveryTests(unittest.TestCase):
         self.assertEqual(rows["S"]["inputs"], ["U10", "U2"])
         self.assertEqual([a["href"] for a in rows["S"]["links"]], ["#audit-U10", "#audit-U2"])
 
-    def test_draft_to_desktop_and_back_with_299_rows(self):
+    def test_restore_requires_task_metadata_and_matching_original_lock(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            report = Path(tmp) / "report.html"
+            work = Path(tmp) / "recovery"
+            args = ["restore", "--work-dir", str(work), "--report", str(report)]
+            original = start()
+            for case, content, extra in (
+                ("no task", sample(), []),
+                ("changed question", original.replace(QUESTION.encode(), b"Another question"), []),
+                ("wrong lock", original, ["--lock", "0" * 64]),
+                ("empty lock", original, ["--lock", ""]),
+            ):
+                with self.subTest(case=case), contextlib.redirect_stderr(io.StringIO()) as err:
+                    report.write_bytes(content)
+                    self.assertEqual(collect.main(args + extra), 1)
+                    self.assertTrue(json.loads(err.getvalue())["error"])
+                    self.assertFalse((work / collect.HANDOFF_DIRNAME).exists())
+                    self.assertEqual(report.read_bytes(), content)
+
+    def test_restore_rolls_back_partial_writes_and_protects_the_baseline(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            report = Path(tmp) / "report.html"
+            original = start()
+            report.write_bytes(original)
+            work = Path(tmp) / "recovery"
+            out = work / collect.HANDOFF_DIRNAME
+            args = ["restore", "--report", str(report), "--work-dir", str(work)]
+            replace = collect.os.replace
+
+            def interrupt(src, dest):
+                if Path(src).name == "restored.json":
+                    raise OSError("simulated write failure")
+                replace(src, dest)
+
+            with patch.object(collect.os, "replace", side_effect=interrupt):
+                self.assertEqual(collect.main(args), 1)
+            self.assertFalse(list(out.iterdir()))
+            self.assertEqual(collect.main(args), 0)
+            saved = {file.name: file.read_bytes() for file in out.iterdir()}
+            self.assertEqual(collect.main(args), 1)
+            self.assertEqual(saved, {file.name: file.read_bytes() for file in out.iterdir()})
+            ledger = out / "restored.json"
+            ledger.write_text("{}")
+            supplement = ["supplement", "--work-dir", str(work), "--instructions", "核查就业", "--prepare-only"]
+            self.assertEqual(collect.main(supplement), 1)
+            ledger.unlink()
+            self.assertEqual(collect.main(supplement), 1)
+            with patch.object(collect, "detect_codex") as probe:
+                self.assertEqual(collect.main(["run", "--manifest", str(out / "manifest.json")]), 1)
+                probe.assert_not_called()
+            self.assertEqual((out / "manifest.json").read_bytes(), saved["manifest.json"])
+            self.assertFalse((out / "supplement-request.json").exists())
+            self.assertEqual(report.read_bytes(), original)
+
+    def test_report_to_desktop_and_back_with_299_rows(self):
         with (
             tempfile.TemporaryDirectory() as tmp,
             contextlib.redirect_stdout(io.StringIO()),
             patch.object(collect, "detect_codex", side_effect=AssertionError("offline only")),
         ):
-            draft = Path(tmp) / "draft.html"
+            report = Path(tmp) / "report.html"
             original = start(long=True)
-            draft.write_bytes(original)
+            report.write_bytes(original)
             work = Path(tmp) / "recovery"
             out = work / collect.HANDOFF_DIRNAME
             args = ["--work-dir", str(work)]
-            self.assertEqual(collect.main(["restore", *args, "--report", str(draft)]), 0)
+            lock = collect.report_record.freeze(TASK, QUESTION, scope(long=True))
+            self.assertEqual(collect.main(["restore", *args, "--report", str(report), "--lock", lock]), 0)
+            restored = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual((restored["task"], restored["question"], restored["lock"]), (TASK, QUESTION, lock))
+            self.assertEqual(restored["scope"], scope(long=True))
             self.assertEqual(collect.main(["supplement", *args, "--prepare-only", "--update-row", "N",
                                            "--instructions", "核查就业来源"]), 0)
             task, reply, schema = blocks((out / "prompt-desktop-supplement.md").read_text(encoding="utf-8"))
             self.assertIn("核查就业来源", task["instructions"])
             self.assertNotIn("collector", reply)
             self.assertEqual(len(reply["rows"]), 299)
-            # Simulate a fresh Desktop response. The draft does not assert a past collector.
+            # Simulate a fresh Desktop response. HTML does not assert a past collector.
             reply["collector"] = dict(model=collect.TARGET_MODEL, effort=collect.TARGET_EFFORT,
                                       channel="chatgpt-desktop", collected_at=AS_OF)
             reply["schema_version"] = "1.0"
@@ -147,7 +206,7 @@ class DesktopRecoveryTests(unittest.TestCase):
                 self.assertEqual(collect.main(["import-desktop", *args, "--input", "-"]), 0)
             published = json.loads((out / "handoff.json").read_text(encoding="utf-8"))
             self.assertEqual(published, reply)
-            self.assertEqual(draft.read_bytes(), original)
+            self.assertEqual(report.read_bytes(), original)
 
     def test_housing_expansion_is_independent_of_local_files(self):
         metric, period = "CN-NEW", "2026-11"

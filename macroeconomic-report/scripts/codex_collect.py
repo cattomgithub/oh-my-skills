@@ -17,7 +17,7 @@ from html import escape
 from pathlib import Path
 
 if __package__:
-    from . import cn_calculate, cn_housing, cn_rules, handoff_checks, handoff_desktop, policy_rules, review_record, validate_report
+    from . import cn_calculate, cn_housing, cn_rules, handoff_checks, handoff_desktop, policy_rules, report_record, validate_report
 else:
     import cn_calculate
     import cn_housing
@@ -25,7 +25,7 @@ else:
     import handoff_checks
     import handoff_desktop
     import policy_rules
-    import review_record
+    import report_record
     import validate_report
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -273,7 +273,7 @@ def _desktop_prompt(manifest: dict, work_dir: Path, instructions="", baseline=No
 
 def _check_manifest(manifest: dict) -> None:
     scope = manifest["scope"]
-    if review_record.freeze(manifest["task"], manifest["question"], scope) != manifest["lock"]:
+    if report_record.freeze(manifest["task"], manifest["question"], scope) != manifest["lock"]:
         raise ValueError("freeze lock mismatch")
     codes, inactive, surveys = expected_metrics(scope)
     refs = _relevant_refs(codes + scope.get("metrics", []), scope.get("supplements", []))
@@ -328,17 +328,22 @@ def prepare_handoff(
     window: str = "",
     topics: str = "",
     user_materials: list[str] | None = None,
+    restored_ledger: dict | None = None,
 ) -> dict:
     work_dir = work_dir.resolve()
-    computed_lock = review_record.freeze(task, question, scope)
+    computed_lock = report_record.freeze(task, question, scope)
     if computed_lock != lock:
         raise ValueError(f"freeze lock mismatch: expected {computed_lock}, got {lock}")
     codes, inactive, surveys = expected_metrics(scope)
     handoff_dir = work_dir / HANDOFF_DIRNAME
     old = handoff_dir / "manifest.json"
-    if (handoff_dir / "restored.json").exists() or (handoff_dir / "validation-summary.json").exists():
+    if restored_ledger is not None and old.exists():
+        raise ValueError("restore requires a new work directory")
+    previous = _read_manifest(old) if old.exists() else {}
+    if ("restored_sha256" in previous or (handoff_dir / "restored.json").exists()
+            or (handoff_dir / "validation-summary.json").exists()):
         raise ValueError("this task already has a ledger; use supplement")
-    if old.exists() and _read_manifest(old)["lock"] != lock:
+    if previous and previous["lock"] != lock:
         raise ValueError("work directory belongs to a different frozen task")
     (work_dir / "evidence").mkdir(parents=True, exist_ok=True)
 
@@ -356,11 +361,16 @@ def prepare_handoff(
         "user_materials": [str(Path(m).expanduser().resolve()) for m in user_materials or []],
         "created_at": now_utc_iso(),
     }
-    _publish(handoff_dir, {
-        "manifest.json": _json(manifest),
+    files = {
         "prompt-cli.md": _build_cli_prompt(manifest, work_dir),
         "prompt-desktop.md": _desktop_prompt(manifest, work_dir),
-    })
+    }
+    if restored_ledger is not None:
+        # Publish the manifest and baseline in one batch so a write failure rolls both back.
+        files["restored.json"] = _json(restored_ledger)
+        manifest["restored_sha256"] = report_record.digest(files["restored.json"].encode())
+    files["manifest.json"] = _json(manifest)
+    _publish(handoff_dir, files)
     return manifest
 
 
@@ -670,7 +680,7 @@ def _validate(handoff, manifest, work_dir, write_outputs, channel, session, base
     summary = {
         "valid": True,
         "lock": manifest["lock"],
-        "handoff_sha256": review_record.digest(canonical.encode()),
+        "handoff_sha256": report_record.digest(canonical.encode()),
         "row_count": len(rows),
         "missing_count": missing_count,
         "confidence": scope_payload["confidence"],
@@ -890,7 +900,7 @@ def _baseline(directory: Path, manifest: dict) -> dict | None:
         summary = _read_object(summary_file)
         data = (directory / "handoff.json").read_bytes()
         if (summary.get("lock") != manifest["lock"] or not summary.get("valid")
-                or summary.get("handoff_sha256") != review_record.digest(data)):
+                or summary.get("handoff_sha256") != report_record.digest(data)):
             raise ValueError("verified handoff has changed or is from a different task")
         previous = json.loads(data, object_pairs_hook=cn_calculate.unique)
         ok, errors, _ = validate_and_render(previous, manifest, directory.parent, write_outputs=False)
@@ -898,9 +908,9 @@ def _baseline(directory: Path, manifest: dict) -> dict | None:
             raise ValueError("invalid baseline: " + "; ".join(errors[:4]))
         return previous
     restored = directory / "restored.json"
-    if restored.exists():
+    if restored.exists() or "restored_sha256" in manifest:
         data = restored.read_bytes()
-        if review_record.digest(data) != manifest.get("restored_sha256"):
+        if report_record.digest(data) != manifest.get("restored_sha256"):
             raise ValueError("restored ledger has changed")
         return json.loads(data, object_pairs_hook=cn_calculate.unique)
     return None
@@ -970,7 +980,7 @@ def cmd_supplement(args: argparse.Namespace) -> int:
               and session.get("task") == manifest["task"] and session.get("status") == "completed" else None)
     if args.session_id and args.session_id != thread:
         raise ValueError("can only resume this task's approved collection session")
-    request = {"baseline": review_record.digest(_json(baseline).encode()), "allowed": allowed}
+    request = {"baseline": report_record.digest(_json(baseline).encode()), "allowed": allowed}
     _publish(out, {"prompt-supplement.md": prompt, "supplement-request.json": _json(request),
                    "prompt-desktop-supplement.md": _desktop_prompt(manifest, work_dir, rules, baseline)})
     if args.prepare_only:
@@ -991,7 +1001,7 @@ def _ingest(args, *, desktop: bool) -> int:
     pending = out / "supplement-request.json"
     request = (_read_object(pending) if pending.exists() else None) or {}
     baseline = _baseline(out, manifest) if write or request else None
-    if request and (not baseline or request["baseline"] != review_record.digest(_json(baseline).encode())):
+    if request and (not baseline or request["baseline"] != report_record.digest(_json(baseline).encode())):
         raise ValueError("supplement no longer matches the verified baseline")
     if (write and not desktop and baseline and Path(path).resolve() == out / "handoff.json"
             and (out / "validation-summary.json").exists()):
@@ -1019,20 +1029,15 @@ def cmd_validate(args: argparse.Namespace) -> int:
 
 
 def cmd_restore(args: argparse.Namespace) -> int:
-    """Rebuild a read-only supplement baseline from the reviewed single-file report."""
+    """Rebuild a read-only supplement baseline from a single-file report and its frozen task."""
     raw = args.report.read_bytes()
     with contextlib.redirect_stdout(io.StringIO()):
-        validation = review_record.base_validation(raw)
-        if not review_record.check(raw, validation):
-            raise ValueError("restore requires a report with a verifiable review mandate")
+        validation = report_record.base_validation(raw)
+        record = report_record.read_record(raw, validation)
     doc, scope = validation.doc, validation.scope
-    mandate = doc.ids["review-mandate"]
-    task, lock = mandate.get("data-task"), mandate.get("data-scope")
-    if args.lock and args.lock != lock:
+    task, lock = record.task, record.lock
+    if args.lock is not None and args.lock != lock:
         raise ValueError("wrong original lock")
-    out = args.work_dir / HANDOFF_DIRNAME
-    if (out / "manifest.json").exists():
-        raise ValueError("restore requires a new work directory")
     nodes = [node for node in doc.nodes if node.within(validation.sections["audit-trail"]) and not node.hidden()]
 
     def first(attr):
@@ -1052,10 +1057,8 @@ def cmd_restore(args: argparse.Namespace) -> int:
     errors = handoff_checks.privacy_errors(baseline, args.work_dir, ROOT)
     if errors:
         raise ValueError(errors[0])
-    manifest = prepare_handoff(task=task, question=mandate.raw(), lock=lock, scope=scope, work_dir=args.work_dir)
-    content = _json(baseline)
-    manifest["restored_sha256"] = review_record.digest(content.encode())
-    _publish(out, {"manifest.json": _json(manifest), "restored.json": content})
+    prepare_handoff(task=task, question=record.question, lock=lock, scope=scope, work_dir=args.work_dir,
+                    restored_ledger=baseline)
     print(_json({"status": "restored", "task": task, "lock": lock, "row_count": len(baseline["rows"])}), end="")
     return 0
 
@@ -1100,7 +1103,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sup.add_argument("--codex-bin")
     p_sup.add_argument("--timeout", type=int, default=1800)
 
-    restore = sub.add_parser("restore", help="Restore a reviewed HTML ledger for offline supplementation")
+    restore = sub.add_parser("restore", help="Restore a frozen task and HTML ledger for offline supplementation")
     restore.add_argument("--work-dir", type=Path, required=True)
     restore.add_argument("--report", type=Path, required=True)
     restore.add_argument("--lock", help="Compare against the original task lock")

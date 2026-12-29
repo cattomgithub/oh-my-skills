@@ -7,7 +7,7 @@ from pathlib import Path
 # Support discovery from either the repository or the skill directory.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts import review_record as rr
+from scripts import report_record
 from scripts.validate_report import CDN, ECONOMIES, inspect_html
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,16 +39,18 @@ HEAD = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 h1,h2,h3{line-height:1.4}h1{font-size:clamp(26px,4vw,40px)}h2{margin-top:2em}
 p,li,small,code,a,td,th{overflow-wrap:anywhere}p,ol,figure{max-width:740px;margin:1em auto}
 small,footer{color:#476172}a{color:#00695d}li{margin:0 0 12px}ol{padding-left:1.6em}
-#review-status{font-weight:bold;color:#004c46;border-block:1px solid;padding:.5em 0}
-#review-trail{font-size:14px}#review-trail li{border-top:1px solid #ccd6d9;padding-top:.7em;break-inside:avoid}
 code{font-size:12px}figure{margin-inline:auto}[data-chart]{height:260px}
 table{border-collapse:collapse;font-size:12px}th,td{padding:6px;border-bottom:1px solid #bdcbd2}
 .scroll{overflow:auto}button,input,select{font:inherit;margin:2px;padding:4px;max-width:100%}
+#report-mandate{margin:2em 0 0;border-top:1px solid #ccd6d9;padding-top:1.2em;font-size:1.125rem;overflow-wrap:anywhere}
+#report-mandate::before{content:"研究问题　";font-weight:bold;color:#00695d}
+time{white-space:nowrap}
+@media screen{table{min-width:56rem}th,td:nth-child(1),td:nth-child(4),td:nth-child(5),td:nth-child(10){white-space:nowrap}}
 .is-highlighted{background:#ffe487}[hidden]{display:none!important}
 @media print{body{color:black;background:white;padding:0}.controls{display:none}
 .scroll{overflow:visible}table{table-layout:fixed;width:100%;font-size:8pt}td,th{padding:2px}tr{break-inside:avoid}h2,h3{break-after:avoid}}
-</style></head><body><header><small>验收用虚构材料　·　时间均为模拟值，数据截至 2025-02-08 00:00 UTC</small>
-<h1>曲线的两端为何走出了不同方向</h1></header>"""
+</style></head><body><header><h1>曲线的两端为何走出了不同方向</h1>
+<small>本样本使用虚构数据，模拟截止时间为 <time datetime="2025-02-08T00:00Z">2025-02-08 00:00 UTC</time></small></header>"""
 
 
 def scope(long=False):
@@ -104,20 +106,20 @@ def row(
     return f"<tr {attrs}>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>"
 
 
-def make_rows(long=False, no_chart=False, wrong=False):
+def make_rows(long=False, no_chart=False):
     rows = [
         row(
             "N",
             "US-NFP",
             "就业新增",
-            "2024-10" if wrong else "2025-01",
+            "2025-01",
             12,
             "万人",
             status="preliminary",
             source="A",
             released="2025-02-07 14:00 UTC",
         ),
-        row("Q", "US-NFP", "就业调查", "2024-10" if wrong else "2025-01", None, "", "consensus", "missing"),
+        row("Q", "US-NFP", "就业调查", "2025-01", None, "", "consensus", "missing"),
     ]
     if not no_chart:
         for k, month, n in [("Nov", "11", 16), ("Dec", "12", 17)]:
@@ -242,22 +244,18 @@ def make_rows(long=False, no_chart=False, wrong=False):
     return rows
 
 
-def sample(long=False, no_chart=False, wrong=False, view="both"):
-    rows = make_rows(long, no_chart, wrong)
+def sample(long=False, no_chart=False):
+    rows = make_rows(long, no_chart)
     n = sum('data-status="missing"' in r for r in rows)
-    opinion = {
-        "first": "先检验供给压力，保留政策路径这一替代解释。",
-        "second": "优先检验政策路径，保留供给解释。",
-        "both": "两种假设并列，现有证据无法判定主次。",
-    }[view]
+    opinion = "两种假设并列，现有证据无法判定主次。"
     html = HEAD + '<section data-section="abstract">'
     if no_chart:
-        html += '<p id="employment" data-core-claim>仅能确认就业新增 12 万人。<a href="#audit-N">[N]</a></p>'
+        html += '<p id="employment" data-core-claim data-evidence="N">仅能确认就业新增 12 万人。<a href="#audit-N">[N]</a></p>'
     else:
         html += f"""<ol>
-<li id="employment">就业增量放缓，调查冻结时间不详，不能判断预期差。<a href="#audit-N">[N]</a> <a href="#audit-Q">[Q]</a></li>
-<li id="curve">长端上行推动曲线变陡。美日利差与美元兑日元明显背离。<a href="#audit-S0">[S0]</a> <a href="#audit-S">[S]</a> <a href="#audit-X0">[X0]</a> <a href="#audit-X">[X]</a> <a href="#audit-Y0">[Y0]</a> <a href="#audit-Y">[Y]</a></li>
-<li id="drivers">{opinion}<a href="#audit-D">[D]</a><a href="#audit-P">[P]</a></li></ol>"""
+<li id="employment" data-evidence="N Nov Dec">就业增量放缓，调查冻结时间不详，不能判断预期差。<a href="#audit-N">[N]</a> <a href="#audit-Q">[Q]</a></li>
+<li id="curve" data-evidence="U2 U20 U10 U100 J J0 S S0 X X0 Y Y0">长端上行推动曲线变陡。美日利差与美元兑日元明显背离。<a href="#audit-S0">[S0]</a> <a href="#audit-S">[S]</a> <a href="#audit-X0">[X0]</a> <a href="#audit-X">[X]</a> <a href="#audit-Y0">[Y0]</a> <a href="#audit-Y">[Y]</a></li>
+<li id="drivers" data-evidence="D Dprev P Pprev">{opinion}<a href="#audit-D">[D]</a><a href="#audit-P">[P]</a></li></ol>"""
     html += '<p data-confidence="低">全局置信度低。调查暂缺，跨资产校验受限。</p></section><section data-section="report-body">'
     spec = {"charts": []}
     if no_chart:
@@ -266,14 +264,14 @@ def sample(long=False, no_chart=False, wrong=False, view="both"):
         spec["noChartReason"] = reason
     else:
         summary = "2 月 3 日到 7 日，10 年减 2 年由 20bp 升至 40bp。"
-        html += f"""<h2 id="jobs">就业仍扩张，最新增量放缓</h2>
+        html += f"""<h2 id="jobs" data-evidence="N Nov Dec Novold Decold">就业仍扩张，最新增量放缓</h2>
 <p>11、12 月分别从 20、22 万下修至 16、17 万。1 月初值 12 万，较 12 月少增 5 万。缺少私人部门、参与率与工资资料。若放缓延续，宽松预期可能压低短端，但本周 2 年持平，不能将周内变化归因于就业发布。<a href="#audit-Nov">[Nov]</a> <a href="#audit-Dec">[Dec]</a> <a href="#audit-N">[N]</a></p>
-<h2 id="rates">期限结构由长端带动</h2>
+<h2 id="rates" data-evidence="U2 U20 U10 U100 R R0 J J0 S S0 X X0 Y Y0 E E0">期限结构由长端带动</h2>
 <p>美国 2 年持平于 4%，10 年从 4.20% 上升到 4.40%，呈熊陡。实际收益率也上升 20bp，名义减实际均为 2.30%，这是算术拆分。<a href="#audit-R">[R]</a></p>
 <figure><h3>名义斜率扩大 20 个基点</h3><div data-chart id="slope"></div>
 <p hidden id="fallback-slope">{summary}</p><figcaption>同日相减，单位 bp。<a href="#audit-S0">[S0]</a> <a href="#audit-S">[S]</a></figcaption></figure>
 <p>美日利差按两地各自收盘由 300 到 310bp，美元兑日元从 150 降至 148，欧元兑美元从 1.08 升到 1.09。22:00 为快照发布时刻，不代表两地同步交易。简单套息解释出现明显背离，未含对冲成本，无法推定实际资金流或平仓。<a href="#audit-X">[X]</a></p>
-<h2 id="debate">哪些机制值得检验</h2>
+<h2 id="debate" data-evidence="D Dprev P Pprev">哪些机制值得检验</h2>
 <p>{opinion} 周环比与周内端点未证实同窗。净发行 45→70 单位，若集中于长端且承接不足，或推高期限补偿。缺分期限和拍卖资料。若下一可比窗口长期供给回落、期限补偿未升，长端跟随平均预期短率上行，则削弱供给解释。</p>
 <p>远期政策定价从 4.10% 上升至 4.30%。若重估覆盖足够长的区间，或推高预期短率均值，但单点不能代表整个路径。若下个同窗平均预期短率不升，长期净供给超预期且期限补偿上升、长端仍涨，则削弱政策路径解释。</p>"""
         data = [
@@ -313,109 +311,5 @@ def sample(long=False, no_chart=False, wrong=False, view="both"):
 
 
 def start(task=TASK, **options):
-    return rr.begin(
-        sample(**options), task, QUESTION, rr.freeze(task, QUESTION, scope(options.get("long", False)))
-    )
-
-
-def add(raw, ticket, *events, task=TASK):
-    return rr.append(
-        raw, {"task": task, "version": rr.content_id(raw), "ticket": ticket, "events": list(events)}
-    )
-
-
-def ev(kind, note, **kw):
-    return dict(kind=kind, note=note, **kw)
-
-
-def ask(raw, ticket="B1"):
-    return add(raw, ticket, ev("ask", "按原始范围独立复核就业、收益率、跨资产解释与情景。"))
-
-
-LINKS = {
-    "C1": ("employment jobs", "N Nov Dec Novold Decold", "就业最新增量放缓，不能确认预期差。"),
-    "C2": (
-        "curve rates",
-        "U2 U20 U10 U100 R R0 J J0 S S0 X X0 Y Y0 E E0",
-        "斜率扩大，利差变化与汇率明显背离。",
-    ),
-    "C3": ("drivers debate", "D Dprev P Pprev", "两种解释均是待检验假设。"),
-}
-
-
-def checks(view=None):
-    for key, (positions, refs, note) in LINKS.items():
-        for ref in refs.split():
-            detail = {
-                "C1": "A 月报 2 月 7 日版，按月核对，未用 3 月数据。",
-                "C2": "M 各自收盘，复算同日斜率和利差。",
-                "C3": "D、P 周报，周际变化与周内窗口分别处理。",
-            }[key]
-            yield ev("evidence", detail, ref=ref, result="verified")
-        if key == "C1":
-            yield ev("evidence", "调查冻结时刻不明，未用作方向依据。", ref="Q", result="unavailable")
-        yield ev(
-            "claim",
-            view if view and key == "C3" else note,
-            key=key,
-            where=positions,
-            refs=refs,
-            result="supported",
-        )
-
-
-def complete(raw, ticket="B1", extra=()):
-    return add(
-        ask(raw, ticket),
-        ticket,
-        *checks(),
-        *extra,
-        ev("approve", "逐项核查完毕，证据支持剩余判断，已回答原始问题。"),
-    )
-
-
-def dispute(raw, key="M1", ticket="B1"):
-    return add(
-        raw,
-        ticket,
-        ev("issue", "远期报价上行，政策路径也有解释力。", key=key, claim="C3", level="P2"),
-        ev("reply", "短端持平，供给变化也可能影响长端，主次未定。", key=key),
-    )
-
-
-def refer(raw, key="M1", ticket="C1"):
-    return add(
-        raw,
-        ticket,
-        ev(
-            "refer",
-            "选择基准假设，影响政策与供给的情景排序。",
-            key=key,
-            option1="净融资增加，若长端供给增加且承接不足，可抬高期限补偿。反证是缺少分期限资料。",
-            option2="远期短率上移，若持续或推升预期短率均值。反证是两年期持平，单点不代表整条路径。",
-        ),
-    )
-
-
-def waiting():
-    raw = add(ask(start(view="first")), "B1", *checks())
-    return add(
-        refer(dispute(raw)),
-        "C1",
-        ev("rule", "缺同窗完整预期曲线、分期限发行与承接信息。", key="M1", result="undecided"),
-    )
-
-
-def revised(raw, **opts):
-    return rr.begin(
-        sample(**opts),
-        TASK,
-        QUESTION,
-        rr.freeze(TASK, QUESTION, scope()),
-        raw,
-        "已按决定修订摘要、驱动机制和反证。",
-    )
-
-
-def status(raw):
-    return rr.check(raw, inspect_html(raw))[0].status
+    lock = report_record.freeze(task, QUESTION, scope(options.get("long", False)))
+    return report_record.attach(sample(**options), task, QUESTION, lock)

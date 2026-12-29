@@ -7,7 +7,7 @@ import re
 import unittest
 from collections import Counter
 
-from review_samples import ROOT, inspect_html, row, sample, scope
+from report_samples import ROOT, inspect_html, row, sample, scope
 from scripts.fedwatch import PAGE
 from scripts.validate_report import ECONOMIES, SURVEY_METRICS, read_catalogue
 

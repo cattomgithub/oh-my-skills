@@ -10,13 +10,10 @@ function operate() {
   const fields = ["auditEconomyFilter", "auditStatusFilter", "auditSearchInput"].map(byId);
   const visible = el => !!el?.getClientRects().length && getComputedStyle(el).visibility !== "hidden";
   const require = (ok, label) => { if (!ok) throw Error(label); };
-  const trail = byId("review-trail");
-  const badge = byId("review-status");
-  const records = [...(trail?.querySelectorAll("[data-review-event]") || [])];
-  const reviewVisible = () => !trail || (visible(trail) && visible(badge) &&
-    records.length > 0 && records.every(visible));
+  const mandate = byId("report-mandate");
+  const mandateVisible = () => !mandate || visible(mandate);
   function check(predicate, label) {
-    require(reviewVisible(), label + " review hidden");
+    require(mandateVisible(), label + " report mandate hidden");
     const expected = rows.filter(predicate);
     require(rows.every(row => visible(row) === expected.includes(row)), label);
     require(byId("auditVisibleCount").textContent.includes(expected.length + " / " + rows.length), label + " count");
@@ -47,32 +44,21 @@ function operate() {
       link.click();
       require(visible(target) && target.classList.contains("is-highlighted"), "citation reveal/highlight");
     }
-    let reviewCitation = false;
-    if (trail) {
-      require(badge.querySelector('a[href="#review-trail"]') && badge.textContent.includes(
-        document.title.includes("【待审稿") ? "待审稿" : "正式报告"), "review status");
-      require(!trail.querySelector("[data-audit-row]"), "review polluted audit rows");
-      const a = trail.querySelector('a[href^="#audit-"]');
-      if (a) {
-        set(2, "__hidden_review__");
-        check(() => false, "hide review evidence");
-        const row = byId(a.hash.slice(1));
-        a.click();
-        require(visible(row) && row.classList.contains("is-highlighted"), "review evidence link");
-        reviewCitation = true;
-      }
-      require(trail.scrollWidth <= trail.clientWidth + 2, "review overflow");
+    if (mandate) {
+      require(mandate.textContent.trim(), "empty report mandate");
+      require(!mandate.querySelector("[data-audit-row]"), "report mandate contains audit rows");
+      require(mandate.scrollWidth <= mandate.clientWidth + 2, "report mandate overflow");
     }
     set(0, rows[0].dataset.economy);
     set(1, rows[0].dataset.status);
     set(2, "__print_no_match__");
     check(() => false, "pre-print filters");
     const before = fields.map(f => f.value);
-    const snapshot = () => ({ review: reviewVisible(), shown: rows.filter(visible).length, values: fields.map(f => f.value) });
+    const snapshot = () => ({ mandate: mandateVisible(), shown: rows.filter(visible).length, values: fields.map(f => f.value) });
     window.printChecks = { before, count: rows.length };
     window.addEventListener("beforeprint", () => { window.printChecks.during = snapshot(); });
     window.addEventListener("afterprint", () => { window.printChecks.after = snapshot(); });
-    return { citation: !!link, reviewCitation, records: records.length, rows: rows.length };
+    return { citation: !!link, mandate: !!mandate, rows: rows.length };
   } catch (err) {
     return { error: err.message };
   }
@@ -134,13 +120,12 @@ async function inspect(browser, openTab, html, width, offline) {
       }
     }
     const state = await tab.evaluate(() => window.printChecks);
-    if (!state.during?.review || !state.after?.review || state.during?.shown !== state.count || state.after?.shown !== 0 ||
+    if (!state.during?.mandate || !state.after?.mandate || state.during?.shown !== state.count || state.after?.shown !== 0 ||
         JSON.stringify(state.before) !== JSON.stringify(state.after?.values)) {
       throw Error("print visibility/restoration: " + JSON.stringify(state));
     }
     console.log("[PASS]", width, offline ? "offline" : "normal", result.count, "charts, filters, print",
-                flow.citation ? "and citation" : "", flow.rows, "data rows,", flow.records,
-                "review events", flow.reviewCitation ? "and review evidence link" : "");
+                flow.citation ? "and citation" : "", flow.rows, "data rows" + (flow.mandate ? ", report mandate visible" : ""));
   } finally {
     await tab.close();
   }

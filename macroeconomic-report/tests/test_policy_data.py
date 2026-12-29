@@ -4,10 +4,10 @@ import unittest
 from decimal import Decimal
 from datetime import date, timedelta
 
-from review_samples import row, scope
+from report_samples import row, scope
 from test_macro_metrics import extended_sample
 import test_macro_metrics as metrics
-from scripts import policy_data, policy_math, policy_rules, review_record
+from scripts import policy_data, policy_math, policy_rules, report_record
 from scripts.policy_charts import encode
 from scripts.validate_report import public_source
 
@@ -72,7 +72,7 @@ class PolicyTests(unittest.TestCase):
         raw = extended_sample([], [r]).replace(json.dumps(scope()), json.dumps(plan))
         self.check_html(raw, "restricted to personal")
         approved = dict(plan, purpose="personal-education")
-        self.assertNotEqual(review_record.freeze("T1", "研究", plan), review_record.freeze("T1", "研究", approved))
+        self.assertNotEqual(report_record.freeze("T1", "研究", plan), report_record.freeze("T1", "研究", approved))
         raw = raw.replace(json.dumps(plan), json.dumps(approved))
         self.check_html(raw, "visible personal")
         raw = raw.replace("<h2>数据与出处</h2>", "<p data-mpt-notice>仅限个人与教育用途</p>")

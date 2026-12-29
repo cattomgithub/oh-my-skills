@@ -17,11 +17,11 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 if __package__:
-    from . import review_record, policy_rules, us_calculate, cn_calculate, cn_rules
+    from . import report_record, policy_rules, us_calculate, cn_calculate, cn_rules
 else:
     import cn_calculate
     import cn_rules
-    import review_record
+    import report_record
     import policy_rules
     import us_calculate
 
@@ -1178,15 +1178,20 @@ def inspect_html(raw: bytes):
     return validation
 
 
-def validate_report(html_path: Path, target=None) -> int:
+def validate_report(html_path: Path) -> int:
     try:
         raw = html_path.read_bytes()
         v = inspect_html(raw)
         if not v.fails:
-            try:
-                review_record.check(raw, v, target)
-            except ValueError as exc:
-                v.log("FAIL", "ResearchReview", str(exc))
+            if report_record.has_record(v.doc):
+                try:
+                    record = report_record.read_record(raw, v)
+                    mode = "legacy, read-only" if record.legacy else "bound"
+                    print(f"[INFO] ReportRecord: task={record.task} lock={record.lock} ({mode})")
+                except ValueError as exc:
+                    v.log("FAIL", "ReportRecord", str(exc))
+            else:
+                print("[INFO] Unbound HTML: static checks only")
         print(f"Summary: {v.fails} FAIL, {v.warns} WARN")
         return int(v.fails > 0)
     except (OSError, ValueError, ArithmeticError, RecursionError, KeyError, TypeError) as exc:
@@ -1198,10 +1203,9 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("report", type=Path, nargs="?")
     cli.add_argument("--catalog", action="store_true")
-    cli.add_argument("--target", choices=("draft", "final"))
     args = cli.parse_args()
     if args.catalog:
-        if args.report or args.target:
+        if args.report:
             cli.error("--catalog must be used alone")
         for code, title in read_catalogue().items():
             if code in US_CONTEXT:
@@ -1216,7 +1220,7 @@ def main():
         return 0
     if not args.report:
         cli.error("expected report path")
-    return validate_report(args.report, args.target)
+    return validate_report(args.report)
 
 
 if __name__ == "__main__":

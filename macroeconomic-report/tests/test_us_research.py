@@ -6,7 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 
-from review_samples import row
+from report_samples import row
 from scripts import us_sources, us_calculate
 from scripts.fedwatch import PAGE
 from scripts.validate_report import US_CONTEXT, public_source, read_catalogue

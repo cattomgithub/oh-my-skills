@@ -1,0 +1,124 @@
+"""Report evidence, data consistency and graceful degradation with synthetic inputs."""
+
+import contextlib
+import io
+import re
+import unittest
+
+from report_samples import QUESTION, TASK, inspect_html, report_record, sample, scope, start
+
+
+class ReportQualityTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+        self.raw = sample()
+        self.lock = report_record.freeze(TASK, QUESTION, scope())
+
+    def attach(self, raw):
+        return report_record.attach(raw, TASK, QUESTION, self.lock)
+
+    def assert_rejected(self, old, new, message, *, raw=None):
+        base = self.raw if raw is None else raw
+        self.assertIn(old, base)
+        changed = base.replace(old, new, 1)
+        with contextlib.redirect_stdout(io.StringIO()) as logs:
+            validation = inspect_html(changed)
+        self.assertGreater(validation.fails, 0, logs.getvalue())
+        self.assertIn(message, logs.getvalue())
+        with self.assertRaises(ValueError):
+            self.attach(changed)
+
+    def test_derived_dependencies_and_calculation(self):
+        self.assert_rejected(b'data-inputs="U10 J"', b'data-inputs="U10 J0"', "Derivation")
+        self.assert_rejected(b">310bp<", b">311bp<", "expected 310")
+
+    def test_release_after_cutoff(self):
+        self.assert_rejected(
+            b'data-released="2025-02-07 14:00 UTC"', b'data-released="2025-03-07 14:00 UTC"',
+            "after report cutoff",
+        )
+
+    def test_divergence_limits_confidence(self):
+        self.assert_rejected(
+            b'"confidence": "\\u4f4e"', b'"confidence": "\\u9ad8"', "rating cannot exceed",
+        )
+
+    def test_chart_points_must_match_ledger(self):
+        for old, new in [
+            (b'"value": 20', b'"value": 21'),
+            (b'"audit": "S0"', b'"audit": "S"'),
+            (b'"period": "2025-02-03"', b'"period": "2025-02-04"'),
+            (b'"unit": "bp"', b'"unit": "%"'),
+        ]:
+            with self.subTest(field=old):
+                self.assert_rejected(old, new, "ChartPoint")
+
+    def test_missing_survey_can_be_cited_as_a_limitation(self):
+        raw = self.attach(self.raw)
+        report = report_record.base_validation(raw)
+        self.assertEqual(report.rows["Q"].status, "missing")
+        self.assertIn(b'href="#audit-Q"', raw)
+        self.assert_rejected(b'href="#audit-Q"', b'href="#audit-unknown"', "InBodyCitations")
+
+    def test_each_summary_item_and_chapter_needs_evidence(self):
+        positions = re.findall(rb'<(?:li|h2) id="[^"]+" data-evidence="[^"]+">', self.raw)
+        self.assertEqual(len(positions), 6)
+        for position in positions:
+            with self.subTest(position=position):
+                unbound = position.split(b" data-evidence")[0] + b">"
+                with self.assertRaisesRegex(ValueError, "evidence"):
+                    self.attach(self.raw.replace(position, unbound, 1))
+
+    def test_explicit_claims_and_alternative_summary_items_need_evidence(self):
+        for where, attr in [(b"</figure>", b"data-core-claim"), (b"</ol>", b"data-conclusion-item")]:
+            with self.subTest(attr=attr):
+                claim = f'<p id="turn" {attr.decode()}>长端收益率上行。</p>'.encode()
+                raw = self.raw.replace(where, where + claim)
+                with self.assertRaisesRegex(ValueError, "evidence"):
+                    self.attach(raw)
+                self.attach(raw.replace(attr, attr + b' data-evidence="U100 U10"'))
+
+    def test_blank_duplicate_unknown_or_missing_evidence_rejected(self):
+        for refs in [b"", b" ", b"N N", b"N unknown", b"N Q"]:
+            with self.subTest(refs=refs), self.assertRaisesRegex(ValueError, "evidence"):
+                self.attach(self.raw.replace(b'data-evidence="N Nov Dec"', b'data-evidence="' + refs + b'"'))
+
+    def test_changed_binding_invalidates_saved_report(self):
+        raw = self.attach(self.raw)
+        changed = raw.replace(b'data-evidence="N Nov Dec"', b'data-evidence="N Dec"')
+        self.assertNotEqual(raw, changed)
+        validation = report_record.base_validation(changed)
+        with self.assertRaises(ValueError):
+            report_record.read_record(changed, validation)
+
+    def test_circular_inputs_do_not_support_a_claim(self):
+        raw = self.raw.replace(b'id="audit-D"', b'id="audit-D" data-inputs="Dprev"')
+        raw = raw.replace(b'id="audit-Dprev"', b'id="audit-Dprev" data-inputs="D"')
+        self.assertEqual(inspect_html(raw).fails, 0)
+        with self.assertRaisesRegex(ValueError, "cycle"):
+            self.attach(raw)
+
+    def test_uncited_row_must_remain_portable_to_step_2(self):
+        for length in (80, 81):
+            name = b"L" * length
+            raw = self.raw.replace(b'id="audit-HSI"', b'id="audit-' + name + b'"')
+            raw = raw.replace(b"<td>HSI</td>", b"<td>" + name + b"</td>")
+            if length == 80:
+                self.assertEqual(report_record.extract(self.attach(raw)), raw)
+            else:
+                with self.assertRaisesRegex(ValueError, "row IDs"):
+                    self.attach(raw)
+
+    def test_no_chart_requires_reason_and_supported_fact(self):
+        raw = sample(no_chart=True)
+        saved = start(no_chart=True)
+        self.assertEqual(report_record.extract(saved), raw)
+        self.assert_rejected(b"data-no-chart", b"data-note", "ChartDataJSON", raw=raw)
+        for old, new in [
+            (b'data-evidence="N"', b""),
+            (b"data-core-claim", b"data-conclusion-item"),
+            (b'href="#audit-N"', b'hidden href="#audit-N"'),
+            (b'href="#audit-N"', b'href="#audit-Q"'),
+        ]:
+            with self.subTest(field=old, value=new), self.assertRaisesRegex(ValueError, "evidence"):
+                self.attach(raw.replace(old, new, 1))

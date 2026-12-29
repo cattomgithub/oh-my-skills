@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from test_codex_collect import AS_OF, _valid_handoff, _make_stub, codex_collect as cc, review_record
+from test_codex_collect import AS_OF, _valid_handoff, _make_stub, codex_collect as cc, report_record
 
 
 class WorkflowTests(unittest.TestCase):
@@ -20,7 +20,7 @@ class WorkflowTests(unittest.TestCase):
         self.scope = {"mode": "topic", "asOf": AS_OF, "metrics": ["XA-US10", "XA-US2"]}
         self.task = "T-workflow"
         self.question = "美债期限结构"
-        self.lock = review_record.freeze(self.task, self.question, self.scope)
+        self.lock = report_record.freeze(self.task, self.question, self.scope)
         self.manifest = cc.prepare_handoff(task=self.task, question=self.question, scope=self.scope,
                                            lock=self.lock, work_dir=self.work)
         self.payload = _valid_handoff(self.task, self.scope)
