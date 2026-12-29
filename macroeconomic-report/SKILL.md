@@ -76,7 +76,7 @@ STEP 1 先问后做（范围/窗口/主题）
 
 执行要求：
 
-1. 宿主先执行 `python3 "<skill_dir>/scripts/validate_report.py" --catalog`，按已确认范围和 [HTML 契约](./references/html-report-contract.md) 冻结 `report-scope`、必需核验项和关键项。所有模式均检索全部 XA 编号，覆盖利率、利差、汇率、股票、商品、波动率与信用风险。取数前按照[审阅规范](./references/research-review.md#取数前冻结任务)执行 `review_record.py freeze`，在原任务保留范围、任务编号和摘要值。随后调用 `python3 "<skill_dir>/scripts/codex_collect.py" run --task "$task" --question "$question" --scope "$scope" --lock "$lock" --work-dir "$tmp"` 启动本机 `gpt-6.3-astra (xhigh)` 采集与定量预处理，并在通过本地 `validate_report.py` 规则复验后接收 `$tmp/codex-handoff/{audit-rows.html, audit-disclosures.html, preprocessing.md}`。若返回退出码 `3`，按[委托规程](./references/codex-data-pipeline.md#4-退出码-3-与-chatgpt-desktop-人工交接-sop)暂停并走 ChatGPT Desktop 人工交接或征求用户显式降级授权，严禁静默回退。
+1. 宿主先执行 `python3 "<skill_dir>/scripts/validate_report.py" --catalog`，按已确认范围和 [HTML 契约](./references/html-report-contract.md) 冻结 `report-scope`、必需核验项和关键项。所有模式均检索全部 XA 编号，覆盖利率、利差、汇率、股票、商品、波动率与信用风险。取数前按照[审阅规范](./references/research-review.md#取数前冻结任务)执行 `review_record.py freeze`，在原任务保留范围、任务编号和摘要值。按[委托规程](./references/codex-data-pipeline.md#2-初次采集与自宿主)运行 `codex_collect.py prepare` 和 `run --manifest`，传入窗口、专题和获准材料。自宿主也须先 prepare，再本地执行及校验，避免递归。委派使用 Approve for me，允许子代理、实时搜索、隔离浏览器及外部材料读取。仅在本轮校验成功后接收台账及定量预处理摘要。
 2. 以下第 2–6 条为 `gpt-6.3-astra (xhigh)` 在 STEP 2 必须严格执行的取数与复算准则：政策类数据遵循[政策规范](./references/policy-data.md)，使用 [policy_data.py](./scripts/policy_data.py)。美国研究先读[美国取数流程](./references/us-research.md)，运行 [us_sources.py](./scripts/us_sources.py)，脚本失败转公开网页。按授权采集 [FedWatch](./scripts/fedwatch.py)、ISM 和房贷数据，按需使用 MPT。八项公布前预期尽可能查机构报告和其他公开网页，逐源列示。
    - 中国研究用 [cn_sources.py](./scripts/cn_sources.py) 的 `--catalog` 定位 80 个编号，按截止日选用适用的逆回购固定利率，常规中国当期 79 项。核查官方原文和七项公布前调查。海关直连失败先查原始 XLS，再查具名公开转引。用 [cn_markets.py](./scripts/cn_markets.py) 采集中间价（外汇局优先）、中国货币网、中债和标普全球公开稿。用 [cn_tma.py](./scripts/cn_tma.py) 优先采集 TMA 香港定盘，直连失败按[离岸人民币流程](./references/cn-research.md#离岸人民币)用浏览器核验官网，允许在本人授权范围内代为确认该公开行情页使用条款。按[中国研究流程](./references/cn-research.md)逐项回退，用 [cn_calculate.py](./scripts/cn_calculate.py) 复算同比、融资、逆回购和利差，用 [cn_housing.py](./scripts/cn_housing.py) 生成逐城分量及 70 城等权涨幅。降权不改变当期分母。
 3. 严格执行 [references/data-sources-guide.md](./references/data-sources-guide.md) 中的 **12 项特殊口径强制核验清单**，尤其是复合计算指标（如美国净流动性、零售销售控制组、PPI-CPI 剪刀差、M1-M2 剪刀差、主权利差、美日 10Y 同日利差）。
@@ -92,7 +92,7 @@ STEP 1 先问后做（范围/窗口/主题）
 - [references/analysis-framework.md](./references/analysis-framework.md)
 - [references/chart-playbook.md](./references/chart-playbook.md)
 
-若分析过程中发现缺证或需要补充采集、复算，调用 `python3 "<skill_dir>/scripts/codex_collect.py" supplement --work-dir "$tmp" --instructions "..."` 交回 `gpt-6.3-astra (xhigh)` 更新台账与预处理摘要。
+若分析中需要补采或复算，按[补采与单文件恢复](./references/codex-data-pipeline.md#3-补采复算与单文件恢复)执行 `codex_collect.py supplement`，更正旧行时逐条传 `--update-row`。核对实际变更及仍待补证项，自宿主使用 `--prepare-only`。
 
 严禁照指标清单逐条报流水账，按以下要求形成机构级深度研报骨架：
 
@@ -137,7 +137,7 @@ STEP 1 先问后做（范围/窗口/主题）
 
 1. 对原始工作稿运行 `validate_report.py`，修正失败项，用 `review_record.py start` 核对原任务并创建待审稿。草稿目标通过后才发起审阅。
 2. 使用宿主的独立任务工具，明确委派**与主笔 A 同模型、全新上下文**的宿主 B 只读审阅全部核心判断，独立回查和复算决定性证据（B 与仲裁 C 均保持宿主同模型独立任务，不得共享或复用 STEP 2 的 Codex 采集会话）。禁止假扮另一位审阅者或伪造回执。若独立任务无法建立、身份不符、超时或仅部分返回，保存已查和待查内容，标记未执行或未完成。
-3. 主笔逐项回应。P0 事实错误、P1 推理缺陷必须修正或补证；凡涉及重新抓数、补采或复算，先调用 `python3 "<skill_dir>/scripts/codex_collect.py" supplement --work-dir "$tmp" --instructions "..."`（优先 `resume` 原采集会话）更新并校验台账包后再修订 HTML。撤回或收窄无依据判断后，保留原分母和缺口，只有其余判断均有独立支持且仍能回答原问题才可通过。重要 P2 解释分歧经回应仍未解决时委派独立 C，未决时按规则提交用户。P3 表达建议记录处理理由。
+3. 主笔逐项回应。P0 事实错误、P1 推理缺陷必须修正或补证；凡涉及重新抓数、补采或复算，按 STEP 3 的补采规则核对更新后的台账和变动记录，再修订 HTML。撤回或收窄无依据判断后，保留原分母和缺口，只有其余判断均有独立支持且仍能回答原问题才可通过。重要 P2 解释分歧经回应仍未解决时委派独立 C，未决时按规则提交用户。P3 表达建议记录处理理由。
 4. 修改研究内容须保留历史，重跑静态检查并交 B 复审本版。初审后最多两轮修订复审，未解决或无进展则留待审稿。追加核验、修订、仲裁和必要的用户答复，全部随同一份 HTML 保存。B 的批准仅适用于当前内容版本。
 
 ### STEP 6 技术验收与交付
@@ -178,7 +178,7 @@ STEP 1 先问后做（范围/窗口/主题）
 
 ## ⚠️ 错误处理与降级规则
 
-- **Codex CLI 不可用或 STEP 2 执行失败**：严格按 [codex-data-pipeline.md](./references/codex-data-pipeline.md) 执行委托链（`PATH codex` → ChatGPT Desktop 内置 `codex-cli` → 瞬时故障或校验失败自动 `resume` 一次）。若仍失败或返回退出码 `3`，必须暂停并向用户提供 `prompt-desktop.md` 走 ChatGPT Desktop 人工交接回导；**未经用户明示同意，严禁静默回退由宿主模型直接采集**。
+- **Codex CLI 不可用或 STEP 2 执行失败**。按[委托规程](./references/codex-data-pipeline.md#4-退出码-3-与-chatgpt-desktop-人工交接-sop)处理。退出码 `3` 时暂停，提供本轮返回的 `desktop_prompt`（全量或增量），在人工回导前保留暂存目录。未经明示授权严禁静默回退由宿主模型直采。
 
 - **前端/图标外部 Skill 或运行环境缺失**：
   - 缺 `kubai-icons` 或 Node 18+：降级为纯排版/语义文字，禁止手搓伪造 SVG 或用 Emoji 充数，并在交付说明中显式披露。

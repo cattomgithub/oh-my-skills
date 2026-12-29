@@ -51,7 +51,8 @@ def public_route(metric, url):
     host = (u.hostname or "").lower().rstrip(".")
     path = unquote(u.path).lower()
     if (re.search(r"/(?:login|sign-in|signin|subscribe|paywall)(?:/|$)", path)
-            or any(k.lower() in {"token", "apikey", "api_key", "api-key", "access_token", "signature", "password"}
+            or any(k.lower() in {"token", "apikey", "api_key", "api-key", "access_token", "signature", "password",
+                                 "session_id", "thread_id", "sessionid", "threadid"}
                    for k, v in parse_qsl(u.query, keep_blank_values=True))):
         return False
     if metric == "US-FEDWATCH":
@@ -174,7 +175,8 @@ def audit(report, timestamp):
         identity = group, series, bucket, window
         check(identity not in seen, "duplicate policy observation")
         seen.add(identity)
-        if m not in {"US-IORB", "EU-DFR"}:
+        # XA-RVOL uses its last underlying observation's local trading day.
+        if m not in {"US-IORB", "EU-DFR", "XA-RVOL"}:
             check(r.period <= published, "release precedes observation")
         if m in PATHS | DISTS | MPT | {"US-DOTS"}:
             check(bool(horizon.strip()), "missing forecast horizon")

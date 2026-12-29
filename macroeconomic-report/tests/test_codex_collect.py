@@ -187,7 +187,12 @@ def _valid_handoff(task: str, scope: dict, *, extra_rows: list[dict] | None = No
 
 def _make_stub(directory: Path, name: str, script_body: str) -> Path:
     path = directory / name
-    path.write_text("#!/usr/bin/env python3\n" + script_body, encoding="utf-8")
+    help_stub = """import sys
+if "--help" in sys.argv:
+    print("--web-search --effort --output-schema --json --output-last-message --approve-for-me --subagents --approvals-reviewer")
+    raise SystemExit(0)
+"""
+    path.write_text("#!/usr/bin/env python3\n" + help_stub + script_body, encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
     return path
 
@@ -292,8 +297,9 @@ print(json.dumps({{"type": "thread.started", "thread_id": "thr-12345"}}))
             self.assertEqual(rc, 0)
             captured = json.loads(args_log.read_text(encoding="utf-8"))
             self.assertEqual(captured[0], "exec")
+            self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", captured)
             for flag in ("-m", "gpt-6.3-astra", "--effort", "xhigh", "--web-search", "live",
-                         "--subagents", "--dangerously-bypass-approvals-and-sandbox",
+                         "--subagents", "--approve-for-me", "sandbox_workspace_write.network_access=true",
                          "--skip-git-repo-check", "--output-schema", "--json", "-o"):
                 self.assertIn(flag, captured)
             session = json.loads((work / "codex-handoff" / "session.json").read_text(encoding="utf-8"))
@@ -342,9 +348,13 @@ print(json.dumps({{"type": "turn.completed"}}))
             self.assertEqual(rc, 0)
             calls = [json.loads(line) for line in calls_log.read_text(encoding="utf-8").splitlines()]
             self.assertEqual(len(calls), 2)
-            self.assertEqual(calls[1][:3], ["exec", "resume", "thr-transient"])
-            self.assertNotIn("-C", calls[1])
+            resume = calls[1].index("resume")
+            self.assertEqual(calls[1][resume + 1], "thr-transient")
+            self.assertIn("--approve-for-me", calls[1][:resume])
             self.assertNotIn("--subagents", calls[1])
+            self.assertNotIn("--approvals-reviewer", calls[1])
+            self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", calls[1])
+            self.assertNotIn("-C", calls[1])
 
     def test_run_validation_failure_auto_repairs_via_resume(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -429,9 +439,12 @@ raise SystemExit(1)
             payload = _valid_handoff("T-SUP", scope)
             payload_file = work / "fixture.json"
             payload_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-            (work / "codex-handoff" / "session.json").write_text(
-                json.dumps({"thread_id": "thr-existing"}), encoding="utf-8"
-            )
+            manifest = json.loads((work / "codex-handoff" / "manifest.json").read_text())
+            valid, errors, _ = codex_collect.validate_and_render(
+                payload, manifest, work, session={"thread_id": "thr-existing", "approval": "approve-for-me"})
+            self.assertTrue(valid, errors)
+            payload["rows"].append(dict(payload["rows"][1], id="Y-H", role="history", period="2026-12-23"))
+            payload_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
             calls_log = work / "sup-calls.jsonl"
             stub = _make_stub(
                 work,
@@ -455,10 +468,12 @@ print(json.dumps({{"type": "turn.completed"}}))
             ])
             self.assertEqual(rc, 0)
             calls = [json.loads(line) for line in calls_log.read_text(encoding="utf-8").splitlines()]
-            self.assertEqual(calls[0][:3], ["exec", "resume", "thr-existing"])
+            self.assertEqual(calls[0][calls[0].index("resume") + 1], "thr-existing")
 
             # Without session_id -> falls back to incremental exec
             (work / "codex-handoff" / "session.json").unlink()
+            payload["collector"]["collected_at"] = "2026-12-28T17:45:00Z"
+            payload_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
             rc2 = codex_collect.main([
                 "supplement", "--work-dir", str(work),
                 "--instructions", "无会话增量补采",
@@ -478,6 +493,7 @@ print(json.dumps({{"type": "turn.completed"}}))
                 task="T-DESK", question="桌面回导测试", scope=scope, lock=lock, work_dir=work
             )
             payload = _valid_handoff("T-DESK", scope)
+            payload["collector"]["channel"] = "chatgpt-desktop"
             fenced = work / "desktop_reply.txt"
             fenced.write_text("```json\n" + json.dumps(payload, ensure_ascii=False, indent=2) + "\n```\n", encoding="utf-8")
             rc = codex_collect.main(["import-desktop", "--work-dir", str(work), "--input", str(fenced)])

@@ -97,10 +97,12 @@
       "required": ["model", "effort", "channel", "collected_at"],
       "properties": {
         "model": {
-          "type": "string"
+          "type": "string",
+          "enum": ["gpt-6.3-astra"]
         },
         "effort": {
-          "type": "string"
+          "type": "string",
+          "enum": ["xhigh"]
         },
         "channel": {
           "type": "string",

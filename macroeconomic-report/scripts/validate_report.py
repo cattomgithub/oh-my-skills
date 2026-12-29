@@ -262,6 +262,14 @@ BASKETS = {
 }
 PUBLIC_OPTIONAL = {"US-OIS", "XA-MOVE"}
 OAS = {"XA-IGOAS", "XA-HYOAS"}
+# Trading and fixing dates belong to the local market, even when the source
+# publishes its file much later or the research cutoff uses another timezone.
+MARKET_ZONES = {
+    "XA-JP10": "Asia/Tokyo", "XA-NIKKEI": "Asia/Tokyo",
+    "XA-CSI300": "Asia/Shanghai", "XA-IRON": "Asia/Shanghai", "XA-HSI": "Asia/Hong_Kong",
+    "XA-GOLD": "Europe/London", "XA-SILVER": "Europe/London", "XA-COPPER": "Europe/London",
+    "XA-OIL": "America/Chicago", "XA-VIX": "America/Chicago",
+}
 RETAIL_COMPONENTS = us_calculate.COMPONENTS
 # Reading priorities never change audit coverage or declared critical metrics.
 US_CONTEXT = {
@@ -282,6 +290,21 @@ US_SURVEYS = {
 SURVEY_METRICS = US_SURVEYS | cn_rules.SURVEYS | {
     "EU-GDP", "EU-HICP", "EU-COREHICP", "UK-BANK", "JP-GDP", "JP-CORE", "JP-RATE",
 }
+
+
+def market_zone(metric, urls, reference):
+    """FX may use different fixing providers. Preserve the source offset for other quotes."""
+    if metric in {"XA-USDJPY", "XA-EURUSD"}:
+        for url in urls:
+            host = "." + (urlsplit(url).hostname or "").rstrip(".")
+            if host.endswith((".ecb.europa.eu", ".ecb.int")):
+                return ZoneInfo("Europe/Berlin")
+            if host.endswith(".boj.or.jp"):
+                return ZoneInfo("Asia/Tokyo")
+            if host.endswith((".stlouisfed.org", ".federalreserve.gov")):
+                return ZoneInfo("America/New_York")
+        return reference.tzinfo
+    return ZoneInfo(MARKET_ZONES.get(metric, "America/New_York"))
 
 
 def public_source(metric, role, source_type, urls):
@@ -383,9 +406,14 @@ class Validation:
             check(status in STATUS and state == STATUS.get(status), "status attribute and status cell must agree")
             released = timestamp(tr.get("data-released"))
             number = numeric(value, unit)
+            links = doc.cell_links[cells[8]]
+            urls = [a.get("href") for a in links]
             if status == "missing":
                 check(value == "暂缺" and len(basis) >= 4 and not tr.get("data-released"),
                       "missing rows require 暂缺 and a reason, no release")
+                for a, url in zip(links, urls):
+                    check(is_valid_public_url(url)[0] and policy_rules.public_route(metric, url)
+                          and a.text() and not a.hidden(), "invalid missing-row source link")
             else:
                 check(all(v not in EMPTY for v in [period, value, agency, source, retrieved]), "missing mandatory field")
                 check("暂缺" not in value and (number is not None if unit else not re.match(r"^[+−-]?\d", value)),
@@ -396,8 +424,6 @@ class Validation:
                 if released:
                     check(not checked or released <= checked, "retrieved before publication")
                     check(not self.as_of or released <= self.as_of, "publication after report cutoff")
-                links = doc.cell_links[cells[8]]
-                urls = [a.get("href") for a in links]
                 valid_source = public_source(metric, tr.get("data-role"), tr.get("data-source"), urls)
                 check(valid_source, f"{metric} requires its specified public source")
                 if tr.get("data-source") == "derived":
@@ -424,9 +450,18 @@ class Validation:
                               "requires personal-education purpose and a matching personal authorization")
                     else:
                         check(access == "free-anonymous", "declare free anonymous access")
+                    quote = timestamp(tr.get("data-quoted"))
                     if tr.get("data-quoted"):
-                        quote = timestamp(tr.get("data-quoted"))
                         check(quote and released and quote <= released, "quote time must precede availability")
+                    # Spreads, crosses and realized volatility bind their day to
+                    # these checked raw observations in the formula validators.
+                    if metric.startswith("XA-") and released:
+                        zone = market_zone(metric, urls if valid_source else [], quote or released)
+                        check(policy_rules.full_date(period)
+                              and period <= released.astimezone(zone).date().isoformat()
+                              and (not self.as_of or period <= self.as_of.astimezone(zone).date().isoformat())
+                              and (not quote or period == quote.astimezone(zone).date().isoformat()),
+                              "check market observation date against quote, availability and cutoff")
                     check(links, "no source link in cell 9")
                     for a in links:
                         ok, reason = is_valid_public_url(a.get("href"))
