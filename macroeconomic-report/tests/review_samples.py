@@ -74,9 +74,13 @@ def row(
     source="M",
     inputs="",
     released=None,
+    public_url=None,
+    series=None,
 ):
     econ = ECONOMIES[metric.split("-")[0]]
     attrs = f'id="audit-{key}" data-audit-row data-metric="{metric}" data-role="{role}" data-status="{status}" data-economy="{econ}"'
+    if series:
+        attrs += f' data-series="{series}"'
     display = {"verified": "已核验", "revised": "修订值", "preliminary": "初值", "missing": "暂缺"}[status]
     org = "合成材料"
     if status == "missing":
@@ -93,8 +97,9 @@ def row(
             basis, org = "同交易日之差，百分数之差乘100", "自行计算"
             origin = " ".join(f'<a href="#audit-{x}">[{x}]</a>' for x in inputs.split())
         else:
-            attrs += f' data-source="private" data-file="source.txt" data-locator="{source}" data-provided="{AS_OF}"'
-            origin = f"用户提供 source.txt {source}"
+            attrs += ' data-access="free-anonymous"'
+            url = public_url or "https://www.federalreserve.gov/"
+            origin = f'<a href="{url}">模拟来源 source.txt {source}，仅验证链接格式</a>'
     cells = [key, econ, name, period, text, basis, display, org, origin, AS_OF]
     return f"<tr {attrs}>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>"
 
@@ -206,11 +211,19 @@ def make_rows(long=False, no_chart=False, wrong=False):
         ("IGOAS", "投资级信用利差", 80, "bp"),
         ("HYOAS", "高收益债利差", 300, "bp"),
     ]:
+        if no_chart and code == "MOVE":
+            continue
         rows.append(row(code, "XA-" + code, name, "2025-02-07", value, unit,
-                        status="missing" if no_chart else "verified", source="M2"))
+                        status="missing" if no_chart else "verified", source="M2",
+                        public_url="https://www.investing.com/indices/ice-bofaml-move-historical-data"
+                        if code == "MOVE" else None))
     if long:
         for i, metric in enumerate(EXTRA):
-            rows.append(row("F" + str(i), metric, "仅规模测试", "2024-09", i, "点", source="规模样本"))
+            if metric == "US-ISSUE":
+                rows.append(row("F" + str(i), metric, "净融资", "2024Q3", i, "十亿美元",
+                                series="NET-MARKETABLE-PRIVATE"))
+            else:
+                rows.append(row("F" + str(i), metric, "仅规模测试", "2024-09", i, "点", source="规模样本"))
         for i, metric in enumerate(["US-GDP", "US-COREPCE", "US-CPI", "US-CORECPI", "US-UR"]):
             rows.append(row("G" + str(i), metric, "公布前调查", "2024-09", 0, "", "consensus", "missing"))
         for i in range(299 - len(rows)):
@@ -280,9 +293,11 @@ def sample(long=False, no_chart=False, wrong=False, view="both"):
     options = lambda values: (
         '<option value="all">全部</option>' + "".join(f'<option value="{v}">{v}</option>' for v in values)
     )
+    exclusion = '<p data-excluded-metric="XA-MOVE">XA-MOVE 无可验证公开记录</p>' if no_chart else ""
     return (
         html
         + f'''</section><section data-section="audit-trail">
+{exclusion}
 <h2>数据与出处</h2><p data-missing-disclosure data-missing-count="{n}">暂缺 {n} 项，调查或市场证据不足，限制置信度。</p>
 <div class="controls"><select aria-label="经济体" id="auditEconomyFilter">{options(["美国", "跨资产"])}</select>
 <select aria-label="状态" id="auditStatusFilter">{options(["verified", "preliminary", "missing", "revised"])}</select>

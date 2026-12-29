@@ -108,7 +108,10 @@ def freeze(task, question, scope):
     )
     public_text(question)
     plan = {k: scope.get(k) for k in ("mode", "asOf")}
-    for k in ("regions", "metrics", "critical"):
+    if "purpose" in scope:
+        require(scope["purpose"] in ("personal-education", "general"), "invalid purpose")
+        plan["purpose"] = scope["purpose"]
+    for k in ("regions", "metrics", "critical", "supplements"):
         values = scope.get(k, [])
         require(
             isinstance(values, list)
@@ -116,7 +119,8 @@ def freeze(task, question, scope):
             and len(values) == len(set(values)),
             f"invalid scope {k}",
         )
-        plan[k] = sorted(values)
+        if k != "supplements" or values:
+            plan[k] = sorted(values)
     return digest(json.dumps([task, question, plan], sort_keys=True, ensure_ascii=False).encode())
 
 

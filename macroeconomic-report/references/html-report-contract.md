@@ -120,10 +120,12 @@ node "<kubai-icons-dir>/styles/line/export.mjs" \
 {"mode":"region","regions":["US","CN"],"asOf":"2026-12-28 18:00 UTC+8","critical":["US-COREPCE","CN-CPI"],"flags":["partial"],"confidence":"中"}
 ```
 
-- `global` 覆盖 [metric.md](./metric.md) 末列的所有编号，不带子集；`region` 只填非空 `regions` 数组，取这些经济体全部编号；`topic` 只填非空 `metrics` 编号数组，按用户的专题确定。全部模式自动并入所有 XA 项。先运行 `python3 "<skill_dir>/scripts/validate_report.py" --catalog`，不可事后删掉难以取数的指标。跨时点的政策序列只在适用期记录数值，超出制度适用期的列保留并说明不适用。
+- `global` 覆盖 [metric.md](./metric.md) 末列的所有编号，不带子集；`region` 只填非空 `regions` 数组，取这些经济体全部编号；`topic` 只填非空 `metrics` 编号数组，按用户的专题确定。全部模式自动检索所有 XA 项。先运行 `python3 "<skill_dir>/scripts/validate_report.py" --catalog`，不可事后删掉难以取数的指标。跨时点的政策序列只在适用期记录数值，超出制度适用期的列保留并说明不适用。
+- 仅 `US-OIS` 和 `XA-MOVE` 可因公开渠道未取到当期值而剔除。保留冻结计划，附录表外逐项写可见说明，例如 `<p data-excluded-metric="US-OIS">US-OIS 已查公开曲线，仅有平价报价，剔除当期远期路径。</p>`。按实际查询记录来源、时间、原因，不写当期行，不计入分母。保留查到的历史行。有一个有效当期点即保留该项，注明覆盖限制，不能同时声明剔除。被指定为关键项时，缺证仍限制评级。
 - `critical` 列出主判断依赖的关键编号，可为空，任何关键项缺失时全局上限为低。按[置信度规则](./analysis-framework.md)填 `flags`，冲突、严重滞后、明显背离、离线导致证据不足依次为 `conflict`、`stale`、`divergent`、`offline-limited`，部分背离、估算为 `partial`、`estimated`。无额外风险填空数组。统计覆盖率后写 `confidence`。摘要内放唯一 `<p data-confidence="中">全局置信度中，…</p>`，评级随报告变化。附录展示分母、实得数、缺失行数和降级依据。
-- 每个应覆盖编号**恰好一条**当期行。历史序列和初次公布快照另开 `data-role="history"` 行，额外计算分量用 `input`。调查与预期差用 `consensus`、`surprise`。附加行沿用指标编号，各有独立行编号，不增加覆盖率。具体时点与计算见[数据源指南](./data-sources-guide.md)。
-- 目录标记的主要发布项有当期值时，须附同编号同统计期的调查行，无可靠调查也要登记暂缺。FedWatch 取下一次会议的一个目标区间概率作当期行，其余区间用 `input`，写明同一快照的会议日期及区间。OIS 的远期节点同样分行。跨市场利差、净投放及[全球流动性合计](./data-sources-guide.md#全球流动性合计的输入)须用 `data-source="derived"` 并按公式顺序链接全部分量。
+- 每个未剔除的应覆盖编号**恰好一条**当期行。历史序列和初次公布快照另开 `data-role="history"` 行，额外计算分量用 `input`。调查与预期差用 `consensus`、`surprise`。附加行沿用指标编号，各有独立行编号，不增加覆盖率。具体时点与计算见[数据源指南](./data-sources-guide.md)。
+- 目录标记的主要发布项有当期值时，须附同编号同统计期的一条或多条调查行，无可靠调查也要登记暂缺。SME、SMA 是独立调查，不占用这些行。US-FEDWATCH 不启用自动取数，保留当期暂缺与原因。OIS 节点分行。美元净流动性、零售控制组、收益率曲线斜率、跨市场及资金利差、净投放及[全球流动性合计](./data-sources-guide.md#全球流动性合计的输入)须用 `data-source="derived"` 并按公式顺序链接全部分量。
+- 按[政策数据契约](./policy-data.md)冻结 `supplements` 和用途。例如 `"supplements":["XA-US5","XA-US30","XA-RVOL"]`。这些编号只可作为 input 或 history，逐项披露，不计核心分母。MPT 还需明确个人或教育用途和可见使用声明。原任务未选的专题不得事后加入。
 
 ### 3.3 台账与交互控件
 
@@ -136,7 +138,7 @@ node "<kubai-icons-dir>/styles/line/export.mjs" \
 </tr>
 ```
 
-- 非缺失行必须用 `data-released` 标记所用版本的实际发布时间。数字行加 `data-unit`，数值格只放与单位一致的一个十进制数及单位，如 `data-unit="%"` 配 `+2.40%`。水平或比率没有自然单位时使用“点”“倍”等明确口径。文本事件可无单位，值用描述性文字开头，日期放统计期列。统计期使用规范字符串，日度 `YYYY-MM-DD`，月度 `YYYY-MM`，季度 `YYYYQn`。
+- 非缺失行必须用 `data-released` 标记所用版本的实际可得时间。原始数值须有免费匿名公开原件、`data-access="free-anonymous"` 和直接链接。禁用 private。延迟行情另写 `data-quoted`，满足报价 ≤ 公开可得 ≤ 截止和检索时间。数字行加 `data-unit`，数值格只放与单位一致的一个十进制数及单位，如 `data-unit="%"` 配 `+2.40%`。水平或比率没有自然单位时使用“点”“倍”等明确口径。文本事件可无单位，值用描述性文字开头，日期放统计期列。统计期使用规范字符串，日度 `YYYY-MM-DD`，月度 `YYYY-MM`，季度 `YYYYQn`。
 - 缺失行的第六格写具体原因。附录内 `<p data-missing-disclosure data-missing-count="1">…</p>` 统计所有状态为 missing 的行，包括历史行，说明哪些项暂缺及如何影响置信度。正文、筛选菜单或备注提到“暂缺”不改变状态。引用使用 `<a href="#audit-XA-01">[XA-01]</a>`。
 - 以下 ID 是 [交互脚本](../assets/report.js) 的接口。经济体与状态下拉框的第一项均为 `value="all"`，按行属性的实际值补全所有可选择项，经济体用中文全称，状态用英文值。按钮设 `type="button"`，为三个输入控件提供可访问名称。
 
@@ -166,7 +168,7 @@ node "<kubai-icons-dir>/styles/line/export.mjs" \
   ]}]}}]}
 ```
 
-- 每个数据点使用上述对象，`audit` 指向行编号，不带 `audit-`。数值、单位、统计期须与该行完全一致。时间轴类别使用完整统计期，禁用 T-1 等相对占位。真实缺口仅可用匹配 missing 行的 `value:null`，保留断点，不连线。无有效数值的系列不画。
+- 每个数据点使用上述对象，`audit` 指向行编号，不带 `audit-`。数值、单位、统计期须与该行完全一致。观察日轴用完整统计期。按预测期限作图时，`horizon` 与行的 data-horizon 和预测轴类别一致，period 仍为原观察日。政策调查分档点加 `bucket` 对应 data-bin，事件点加 `window` 对应 data-window。真实缺口仅可用匹配 missing 行的 `value:null`，保留断点，不连线。无有效数值的系列不画。
 - 支持 bar、line、scatter、heatmap、radar、sankey、treemap、boxplot、pie 和组合。多维数值按维度给等长的 `value`、`audit`、`period`、`unit` 数组；热力图的前两维是格子索引，仅第三维绑定单个观测。桑基图用 `data` 命名节点、`links` 绑定每条流量。树图逐层绑定。统计量、贡献值、分位、可视化所用衍生值也要先在台账记录并注明计算依据。只使用直接 series 数据，不用 dataset、encode、函数或替换数据的媒体配置。参考[图表手册](./chart-playbook.md)。
 - 当没有至少两个可比较的数值时允许无图。已有两个及以上数字但量纲、口径或时间窗无法合理比较时，另填 `notComparable: true` 并在原因中具体解释不兼容之处，人工复核。保留完整范围、缺失行、披露、控件和交互脚本。省略 CDN 与画布，改用 `{"charts":[],"noChartReason":"可核验的数值不足，无法进行图形比较"}`，正文用可见的 `<p data-no-chart>` 原样展示本次真实原因，全局置信度低。不得为过检编造值或放空图。
 

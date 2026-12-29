@@ -14,11 +14,13 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 if __package__:
-    from . import review_record
+    from . import review_record, policy_rules
 else:
     import review_record
+    import policy_rules
 
 ROOT = Path(__file__).resolve().parents[1]
 SECTIONS = ["abstract", "report-body", "audit-trail"]
@@ -236,6 +238,7 @@ class Observation:
 
 ECONOMIES = dict(US="美国", CN="中国", EU="欧元区", UK="英国", JP="日本", GL="全球先行", XA="跨资产")
 FORMULAS = {
+    **{code: (list(parts), "%", "bp", 100) for code, parts in policy_rules.SPREADS.items()},
     "US-NET": (["US-WALCL", "US-TGA", "US-RRP"], "百万美元", "百万美元", 1),
     "XA-SLOPE": (["XA-US10", "XA-US2"], "%", "bp", 100),
     "XA-SPREAD": (["XA-US10", "XA-JP10"], "%", "bp", 100),
@@ -259,11 +262,47 @@ BASKETS = {
         "CNY-PER-USD": "人民币/美元", "EUR-PER-USD": "欧元/美元", "JPY-PER-USD": "日元/美元",
     },
 }
-SURVEY_METRICS = {
+PUBLIC_OPTIONAL = {"US-OIS", "XA-MOVE"}
+OAS = {"XA-IGOAS", "XA-HYOAS"}
+RETAIL_COMPONENTS = ["TOTAL", "AUTO", "GAS", "BUILDING", "FOOD"]
+US_SURVEYS = {
     "US-GDP", "US-CPI", "US-CORECPI", "US-COREPCE", "US-NFP", "US-UR", "US-ISMMFG", "US-ISMSVC",
+}
+SURVEY_METRICS = US_SURVEYS | {
     "CN-GDP", "CN-PMI", "CN-CPI", "CN-PPI", "CN-IP", "CN-RETAIL", "CN-EXPORT",
     "EU-GDP", "EU-HICP", "EU-COREHICP", "UK-BANK", "JP-GDP", "JP-CORE", "JP-RATE",
 }
+
+
+def public_source(metric, role, source_type, urls):
+    """Check declared routes offline. The reviewer still verifies the published content."""
+    if source_type == "private" or metric == "US-FEDWATCH":
+        return False
+    if source_type != "derived" and (not urls or not all(
+            is_valid_public_url(url)[0] and policy_rules.public_route(metric, url) for url in urls)):
+        return False
+    if role == "surprise":
+        return True
+    nar_release = metric == "US-EXISTING" and role in {"", "current"}
+    if not (nar_release or metric in PUBLIC_OPTIONAL | {"US-SPMFG", "US-SPSVC", "US-FEDWATCH"}
+            or (role == "consensus" and metric in US_SURVEYS)):
+        return True
+    if source_type not in {"", "public", "secondary"} or not urls:
+        return False
+    for url in urls:
+        if not is_valid_public_url(url)[0]:
+            return False
+        parts = urlsplit(url)
+        host, path = parts.hostname.lower(), parts.path.lower().rstrip("/")
+        if nar_release and not (host == "nar.realtor" or host.endswith(".nar.realtor")):
+            return False
+        if metric in {"US-SPMFG", "US-SPSVC"}:
+            if not ((host in {"www.pmi.spglobal.com", "pmi.spglobal.com"}
+                     and re.fullmatch(r"/public/home/pressrelease/[a-z0-9-]+", path))
+                    or (host in {"press.spglobal.com", "www.spglobal.com", "spglobal.com"}
+                        and path and (host == "press.spglobal.com" or "/press-releases/" in path))):
+                return False
+    return True
 
 
 def read_catalogue():
@@ -362,20 +401,22 @@ class Validation:
                     check(not checked or released <= checked, "retrieved before publication")
                     check(not self.as_of or released <= self.as_of, "publication after report cutoff")
                 links = doc.cell_links[cells[8]]
+                check(public_source(metric, tr.get("data-role"), tr.get("data-source"),
+                                    [a.get("href") for a in links]),
+                      f"{metric} requires its specified public source")
                 if tr.get("data-source") == "derived":
                     inputs = tr.get("data-inputs").split()
-                    check((metric in FORMULAS or metric in BASKETS or tr.get("data-role") == "surprise") and inputs
+                    check((metric in FORMULAS or metric in BASKETS or metric == "US-RETAIL"
+                           or metric in policy_rules.CALCULATED
+                           or tr.get("data-role") == "surprise") and inputs
                           and [a.get("href") for a in links] == ["#audit-" + key for key in inputs]
                           and all(a.text() and not a.hidden() for a in links),
                           "derived source must link to each input row in order")
-                elif tr.get("data-source") == "private":
-                    file, locator = tr.get("data-file"), tr.get("data-locator")
-                    provided = timestamp(tr.get("data-provided"))
-                    check(file not in EMPTY and not re.search(r"[/\\]", file) and locator not in EMPTY
-                          and file in source and locator in source and "用户提供" in source
-                          and provided and checked and provided <= checked and not links,
-                          "private source requires visible file name, locator and valid provision time")
                 else:
+                    check(tr.get("data-access") == "free-anonymous", "declare free anonymous access")
+                    if tr.get("data-quoted"):
+                        quote = timestamp(tr.get("data-quoted"))
+                        check(quote and released and quote <= released, "quote time must precede availability")
                     check(tr.get("data-source") in {"", "public", "secondary"}, "unknown source type")
                     check(links, "no source link in cell 9")
                     for a in links:
@@ -411,6 +452,9 @@ class Validation:
 
         regions = names("regions", ECONOMIES.keys() - {"XA"})
         topics = names("metrics", catalogue)
+        supplements = names("supplements", policy_rules.EXTRAS)
+        if supplements & policy_rules.MPT:
+            self.require(plan.get("purpose") == "personal-education", "ReportScope", "MPT is restricted to personal/educational use")
         self.require(self.as_of, "ReportScope", "asOf needs a timestamp and timezone")
         expected = {k for k in catalogue if k.startswith("XA-")}
         if mode == "global":
@@ -432,23 +476,46 @@ class Validation:
             metric, node = row.metric, row.node
             prefix = metric.split("-")[0]
             role = node.get("data-role") or "current"
-            self.require(metric in catalogue and node.get("data-economy") == ECONOMIES.get(prefix),
+            self.require((metric in catalogue or metric in supplements and role in {"history", "input"})
+                         and node.get("data-economy") == ECONOMIES.get(prefix),
                          "MetricCoverage", f"{row.key}: unknown metric or wrong economy for {metric}")
             self.require(role in {"current", "history", "input", "consensus", "surprise"},
                          "MetricCoverage", f"{row.key}: unknown role {role}")
             if role == "current":
                 self.require(metric in expected and metric not in current, "MetricCoverage",
                              f"{row.key}: duplicate or out-of-scope current metric {metric}")
+                self.require(metric not in PUBLIC_OPTIONAL or row.status != "missing", "MetricCoverage",
+                             f"{metric}: disclose exclusion instead of a missing current row")
                 current[metric] = row
             if role in {"current", "history"}:
-                identity = (metric, row.period, row.basis, row.released)
+                identity = (metric, row.period, row.basis, row.released, node.get("data-series"),
+                            node.get("data-horizon"), node.get("data-panel"), node.get("data-bin"), node.get("data-window"))
                 self.require(identity not in seen, "MetricCoverage", f"{row.key}: duplicate observation")
                 seen.add(identity)
             if row.status != "missing":
                 self.derivation(row, role)
+        # Keep the frozen selection intact. Only two public series may drop out of the
+        # denominator, and only with a visible record of the failed lookup.
+        excluded = set()
+        for note in self.doc.nodes:
+            if "data-excluded-metric" not in note.attrs:
+                continue
+            code = note.get("data-excluded-metric")
+            if self.require(code in PUBLIC_OPTIONAL & expected and code not in current and code not in excluded
+                            and note.within(self.sections["audit-trail"]) and not note.hidden()
+                            and not note.ancestor("table") and code in note.text()
+                            and len(note.text().replace(code, "").strip()) >= 4,
+                            "MetricCoverage", f"{code}: invalid public source exclusion"):
+                excluded.add(code)
+        expected -= excluded
+        if excluded:
+            print(f"[INFO] PublicSourceExclusions: {', '.join(sorted(excluded))}")
         omitted = expected - current.keys()
         self.require(not omitted, "MetricCoverage", f"unreported: {', '.join(sorted(omitted))}")
         self.market_pricing()
+        self.require(supplements <= {r.metric for r in self.rows.values()}, "ReportScope", "unreported supplement")
+        policy_rules.audit(self, timestamp)
+        self.us_observations()
         self.survey_coverage(current)
         complete = {k for k in expected if k in current and current[k].status != "missing"}
         for region in sorted({k.split("-")[0] for k in expected} | {"ALL"}):
@@ -472,6 +539,32 @@ class Validation:
         self.require(len(badge) == 1 and badge[0].get("data-confidence") == rating
                      and isinstance(rating, str) and rating in badge[0].text() and not badge[0].hidden(),
                      "Confidence", "show the declared rating in the abstract")
+
+    def us_observations(self):
+        if not self.as_of:
+            return
+        end = self.as_of.astimezone(ZoneInfo("America/New_York")).date()
+        try:
+            start = end.replace(year=end.year - 3)
+        except ValueError:  # February 29
+            start = end.replace(year=end.year - 3, day=28)
+        for row in self.rows.values():
+            if row.status == "missing":
+                continue
+            if row.metric in OAS | {"XA-MOVE"}:
+                try:
+                    day = date.fromisoformat(row.period)
+                except ValueError:
+                    day = None
+                self.require(day and day.isoformat() == row.period and day <= end
+                             and row.released and day <= row.released.astimezone(ZoneInfo("America/New_York")).date()
+                             and (row.metric not in OAS or day > start)
+                             and row.unit == ("bp" if row.metric in OAS else "点") and row.number is not None,
+                             "MarketPricing", f"{row.key}: check trading date, unit and three-year OAS window")
+            if row.metric == "US-ISSUE" and row.node.get("data-role") in {"", "current", "history"}:
+                self.require(re.fullmatch(r"\d{4}Q[1-4]", row.period) and row.unit == "十亿美元"
+                             and row.node.get("data-series") == "NET-MARKETABLE-PRIVATE",
+                             "Treasury", f"{row.key}: expected quarterly privately held net marketable borrowing")
 
     def survey_coverage(self, current):
         required = {k for k in SURVEY_METRICS & current.keys() if current[k].status != "missing"}
@@ -514,7 +607,7 @@ class Validation:
                 try:
                     start = date.fromisoformat(r.node.get("data-start"))
                     end = date.fromisoformat(r.node.get("data-end"))
-                    valid = series not in EMPTY and r.released.date() < start < end
+                    valid = series.upper() in {"SOFR", "USD-SOFR"} and r.released.date() < start < end
                 except ValueError:
                     valid = False
                 self.require(valid, "MarketPricing", f"{r.key}: OIS needs a benchmark and forward dates")
@@ -534,6 +627,14 @@ class Validation:
             return
         if role == "consensus":
             actual = self.rows.get(row.node.get("data-for"))
+            if actual and actual.status == "missing" and row.metric in US_SURVEYS:
+                scheduled = timestamp(row.node.get("data-scheduled"))
+                check(actual.node.get("data-role") in {"", "current"}
+                      and (row.metric, row.period) == (actual.metric, actual.period)
+                      and row.period not in EMPTY and row.number is not None
+                      and scheduled and self.as_of and self.as_of < scheduled,
+                      "pending survey needs a matching period and future release time")
+                return
             check(actual and actual.node.get("data-role") in {"", "current", "history"}
                   and actual.status not in {"revised", "missing"} and actual.released and row.released
                   and row.released < actual.released and actual.number is not None and row.number is not None
@@ -552,6 +653,9 @@ class Validation:
         if row.metric in BASKETS:
             self.basket(row, role, sources, check)
             return
+        if row.metric == "US-RETAIL":
+            self.retail(row, role, sources, check)
+            return
         if row.metric not in FORMULAS:
             return
         metrics, in_unit, out_unit, factor = FORMULAS[row.metric]
@@ -561,7 +665,9 @@ class Validation:
                 and s.node.get("data-role") in {"", "current", "history", "input"} for s in sources),
                 f"need matching period, ordered {' '.join(metrics)} in {in_unit}"):
             return
-        if row.metric in {"CN-OMO", "CN-CREDIT", "CN-USSPREAD", "XA-SPREAD"}:
+        if row.metric in policy_rules.SPREADS:
+            check(all(s.node.get("data-series") == "RATE" for s in sources), "need same-day benchmark levels")
+        if row.metric in {"CN-OMO", "CN-CREDIT", "CN-USSPREAD", "XA-SPREAD", "XA-SLOPE", "US-NET"} | policy_rules.SPREADS.keys():
             check(row.node.get("data-source") == "derived" and row.released == max(s.released for s in sources),
                   "link the components and use their latest release time")
         if row.metric == "CN-OMO":
@@ -583,6 +689,34 @@ class Validation:
         result = (sources[0].number - sum(s.number * (1000 if s.unit == "十亿美元" else 1)
                                           for s in sources[1:])) * factor
         check(row.unit == out_unit and row.number == result, f"expected {result} {out_unit}")
+
+    @staticmethod
+    def retail(row, role, sources, check):
+        """Recompute the control group from the two monthly columns of one MARTS release."""
+        if not check(re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", row.period), "retail needs YYYY-MM"):
+            return
+        if role == "input":
+            check(not sources and row.node.get("data-series") in RETAIL_COMPONENTS
+                  and row.unit == "百万美元" and row.number is not None and row.number >= 0,
+                  "retail needs a seasonally adjusted component in million USD")
+            return
+        try:
+            previous = (date.fromisoformat(row.period + "-01") - timedelta(days=1)).isoformat()[:7]
+        except (ValueError, OverflowError):
+            check(False, "invalid retail month")
+            return
+        if not check(row.node.get("data-source") == "derived" and len(sources) == 10
+                     and [s.node.get("data-series") for s in sources] == RETAIL_COMPONENTS * 2
+                     and [s.period for s in sources] == [row.period] * 5 + [previous] * 5
+                     and all(s.metric == row.metric and s.node.get("data-role") == "input"
+                             and s.number is not None and s.released == row.released for s in sources),
+                     "need ordered current and previous month inputs from one retail release"):
+            return
+        current, prior = [sources[i].number - sum(s.number for s in sources[i+1:i+5]) for i in (0, 5)]
+        if not check(current > 0 and prior > 0, "retail control levels must be positive"):
+            return
+        result = ((current - prior) * 100 / prior).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        check(row.unit == "%" and row.number == result, f"expected retail control change {result}%")
 
     @staticmethod
     def basket(row, role, sources, check):
@@ -696,10 +830,19 @@ class Validation:
             return
         for value, ref, period, unit in zip(values, refs, periods, units):
             row = self.rows.get(ref) if isinstance(ref, str) else None
-            ok = (row and period == row.period and (axis_period is None or period == axis_period)
+            axis = point.get("horizon")
+            ok = (row and period == row.period and (axis_period is None or axis_period in (axis, period))
+                  and ("horizon" not in point or axis and axis == row.node.get("data-horizon"))
                   and ((row.status == "missing" and value is None and "value" in point)
                        or (row.status != "missing" and isinstance(value, Decimal) and value == row.number and unit == row.unit)))
             self.require(ok, "ChartPoint", f"{location}: {ref!r} unknown or mismatched value, period or unit")
+            if row and (row.metric in policy_rules.PATHS or row.metric in policy_rules.DISTS or row.metric in policy_rules.MPT or row.metric == "US-DOTS"):
+                self.require(point.get("horizon") == row.node.get("data-horizon") and point.get("horizon"),
+                             "ChartPoint", f"{location}: wrong forecast horizon")
+            if row and row.metric in policy_rules.EVENTS:
+                self.require(point.get("window") == row.node.get("data-window"), "ChartPoint", f"{location}: wrong event window")
+            if row and row.metric in policy_rules.DISTS:
+                self.require(point.get("bucket") == row.node.get("data-bin"), "ChartPoint", f"{location}: wrong probability bin")
         if "children" in point:
             if self.require(isinstance(point["children"], list), "ChartPoint", f"{location}: invalid children"):
                 for child in point["children"]:
@@ -741,6 +884,14 @@ class Validation:
                                 labels = categories
             for j, point in enumerate(data):
                 self.point(point, kind, f"{pos}.data[{j}]", labels[j] if labels else None)
+                if kind == "heatmap" and isinstance(point, dict) and "bucket" in point:
+                    coords = point.get("value")
+                    axes = as_list(option.get("xAxis"))
+                    categories = axes[0].get("data") if axes and isinstance(axes[0], dict) else None
+                    self.require(isinstance(coords, list) and len(coords) == 3 and isinstance(categories, list)
+                                 and isinstance(coords[0], Decimal) and 0 <= coords[0] < len(categories)
+                                 and coords[0] == int(coords[0]) and categories[int(coords[0])] == point["bucket"],
+                                 "ChartPoint", f"{pos}: heatmap column must match probability bin")
             self.require(any(isinstance(p, dict) and p.get("value") is not None for p in data),
                          "ChartSeries", f"{pos}: no observations")
 
@@ -882,6 +1033,8 @@ def main():
         for code, title in read_catalogue().items():
             if code in SURVEY_METRICS:
                 title += "〔附公布前一致预期〕"
+            if code in PUBLIC_OPTIONAL:
+                title += "〔仅查公开来源，查无当期值时说明并剔除〕"
             print(code, ECONOMIES[code.split("-")[0]], title, sep="\t")
         return 0
     if not args.report:

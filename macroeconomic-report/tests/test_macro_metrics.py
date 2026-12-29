@@ -8,6 +8,7 @@ import unittest
 from collections import Counter
 
 from review_samples import ROOT, inspect_html, row, sample, scope
+from scripts.fedwatch import PAGE
 from scripts.validate_report import ECONOMIES, SURVEY_METRICS, read_catalogue
 
 
@@ -35,32 +36,34 @@ class MetricTests(unittest.TestCase):
     def test_catalogue_and_source_mapping(self):
         catalog = read_catalogue()
         self.assertEqual(Counter(k.split("-")[0] for k in catalog),
-                         dict(US=60, CN=82, EU=26, UK=3, JP=30, GL=12, XA=22))
+                         dict(US=68, CN=82, EU=30, UK=3, JP=30, GL=12, XA=22))
         self.assertLessEqual(SURVEY_METRICS, catalog.keys())
         sources = (ROOT / "references/data-sources-guide.md").read_text().split("### 7.")[1].split("#### 公布前一致预期")[0]
         codes = []
         for line in sources.splitlines():
-            if re.match(r"^\| [A-Z]{2}-[A-Z0-9]+(?: |$)", line) and "https://" in line:
+            if re.match(r"^\| [A-Z]{2}-[A-Z0-9-]+(?: |$)", line) and "https://" in line:
                 codes.extend(line.split("|")[1].split())
         self.assertTrue(set(codes) <= catalog.keys(), set(codes) - catalog.keys())
         self.assertEqual(len(codes), len(set(codes)))
-        self.assertEqual(len(set(codes) - {"CN-TARGET"}), 83)
+        self.assertEqual(len(set(codes) - {"CN-TARGET"}), 95)
 
     def test_global_and_regional_coverage(self):
-        for mode, regions, size in [("global", [], 235), ("region", ["CN", "US"], 164)]:
+        for mode, regions, size in [("global", [], 247), ("region", ["CN", "US"], 172)]:
             with self.subTest(mode=mode):
                 plan = dict(scope(), mode=mode)
                 del plan["metrics"]
                 if regions:
                     plan["regions"] = regions
                 missing = [code for code in read_catalogue()
-                           if not code.startswith("XA-") and code != "US-NFP"
+                           if not code.startswith("XA-") and code not in {"US-NFP", "US-OIS"}
                            and (not regions or code.split("-")[0] in regions)]
                 rows = [row(f"Missing{i}", code, code, "—", None, "", status="missing")
                         for i, code in enumerate(missing)]
                 raw = extended_sample([], rows).replace(json.dumps(scope()), json.dumps(plan))
+                raw = raw.replace(
+                    '<h2>数据与出处</h2>', '<h2>数据与出处</h2><p data-excluded-metric="US-OIS">US-OIS 公开节点不足</p>')
                 raw = raw.replace('data-missing-count="1"', f'data-missing-count="{1 + len(rows)}"')
-                self.assertIn(f"ALL 23/{size}", self.check_html(raw))
+                self.assertIn(f"ALL 23/{size - 1}", self.check_html(raw))
                 self.check_html(raw.replace(rows[-1], ""), f"unreported: {missing[-1]}")
 
     def test_cross_assets_are_mandatory(self):
@@ -77,7 +80,7 @@ class MetricTests(unittest.TestCase):
     def test_consensus_period_and_release(self):
         raw = sample().decode()
         self.check_html(raw.replace('data-role="consensus"', 'data-role="input"'), "Consensus")
-        survey = row("Q", "US-NFP", "调查", "2025-01", 11, "万人", "consensus",
+        survey = row("Q", "US-NFP", "调查", "2025-01", 11, "万人", "consensus", public_url="https://economics.td.com/",
                      released="2025-02-07 13:00 UTC").replace("<tr ", '<tr data-for="N" ')
         raw = re.sub(r'<tr id="audit-Q".*?</tr>', survey, raw).replace('data-missing-count="1"',
                                                                       'data-missing-count="0"')
@@ -96,17 +99,21 @@ class MetricTests(unittest.TestCase):
     def test_policy_pricing(self):
         day = "2025-02-07"
         def fedwatch(key, target, pct, role):
-            return row(key, "US-FEDWATCH", "会议区间", day, pct, "%", role).replace(
+            return row(key, "US-FEDWATCH", "会议区间", day, pct, "%", role, public_url=PAGE).replace(
                 "<tr ", f'<tr data-meeting="2025-03-19" data-series="{target}" ')
 
         rows = [fedwatch("W1", "400-425bp", 20, "current"), fedwatch("W2", "425-450bp", 80, "input"),
-                row("O", "US-OIS", "远期", day, 4.1, "%").replace(
+                row("O", "US-OIS", "远期", day, 4.1, "%", public_url="https://pddata.dtcc.com/").replace(
                     "<tr ", '<tr data-series="SOFR" data-start="2025-03-20" data-end="2025-05-08" ')]
         raw = extended_sample(["US-FEDWATCH", "US-OIS"], rows)
-        self.check_html(raw)
+        self.check_html(raw, "specified public source")
+        self.check_html(raw.replace(PAGE, "https://www.cmegroup.com/market-data/market-data-api/fedwatch-api.html"),
+                        "specified public source")
         self.check_html(raw.replace(">20%<", ">120%<"), "target range and probability")
         self.check_html(raw.replace("425-450bp", "400-425bp"), "target range and probability")
         self.check_html(raw.replace(rows[1], ""), "sum to 100%")
+        raw = extended_sample(["US-OIS"], rows[2:])
+        self.check_html(raw)
         self.check_html(raw.replace("2025-03-20", day), "forward dates")
         self.check_html(raw.replace("2025-05-08", "2025-03-01"), "forward dates")
 
