@@ -83,7 +83,7 @@ STEP 1 先问后做（范围/窗口/主题）
 2. 以下第 2–6 条为 `gpt-6.3-astra (xhigh)` 在 STEP 2 必须严格执行的取数与复算准则：政策类数据遵循[政策规范](./references/policy-data.md)，使用 [policy_data.py](./scripts/policy_data.py)。美国研究先读[美国取数流程](./references/us-research.md)，运行 [us_sources.py](./scripts/us_sources.py)，脚本失败转公开网页。按授权采集 [FedWatch](./scripts/fedwatch.py)、ISM 和房贷数据，按需使用 MPT。八项公布前预期尽可能查机构报告和其他公开网页，逐源列示。
    - 中国研究用 [cn_sources.py](./scripts/cn_sources.py) 的 `--catalog` 定位 80 个编号，按截止日选用适用的逆回购固定利率，常规中国当期 79 项。核查官方原文和七项公布前调查。海关直连失败先查原始 XLS，再查具名公开转引。用 [cn_markets.py](./scripts/cn_markets.py) 采集中间价（外汇局优先）、中国货币网、中债和标普全球公开稿。用 [cn_tma.py](./scripts/cn_tma.py) 优先采集 TMA 香港定盘，直连失败按[离岸人民币流程](./references/cn-research.md#离岸人民币)用浏览器核验官网，允许在本人授权范围内代为确认该公开行情页使用条款。按[中国研究流程](./references/cn-research.md)逐项回退，用 [cn_calculate.py](./scripts/cn_calculate.py) 复算同比、融资、逆回购和利差，用 [cn_housing.py](./scripts/cn_housing.py) 生成逐城分量及 70 城等权涨幅。降权不改变当期分母。
    - 欧洲研究按冻结清单运行 [eu_sources.py](./scripts/eu_sources.py)，用 [eu_calculate.py](./scripts/eu_calculate.py) 复算四项利差。按[欧洲研究流程](./references/eu-research.md)执行 `browser_tasks` 和 `survey_search`。脚本失败由采集模型操作浏览器查 PMI 原稿、MPC 和 ONS，操作电脑查 ECB SMA 历次结果。核对 TTF 结算与换月，意法债必要时按本人许可自动采集 Boursorama，四项预期尽量多源核实。普通研究采用可比的最新可得版本，时点复盘核准历史版本。按研究增量选择正文，降权不减分母。
-   - 所有模式先运行 [xa_sources.py](./scripts/xa_sources.py) `--manifest`，同日复算利差，按授权读取中证和恒指动态页面，铁矿石按[大商所日行情](./references/global-research.md#铁矿石日行情)前一交易日持仓量选约，取当日结算价，无需 API。检查 `issues` 与 `browser_tasks`。冻结了 GL 编号时运行 [gl_sources.py](./scripts/gl_sources.py) `--manifest` 并按需加 `--browser`。BDI 仅查公开具名二手，SCFI 取官方综合值，全球制造业 PMI 取官方新闻稿。全球流动性采用四地同频同期的完整输入链，按[全球取数流程](./references/global-research.md)补证。
+   - 所有模式先运行 [xa_sources.py](./scripts/xa_sources.py) `--manifest`，同日复算利差，按授权读取中证和恒指动态页面，铁矿石按[大商所日行情](./references/global-research.md#铁矿石日行情)前一交易日持仓量选约，取当日结算价，无需 API。检查 `coverage`、`issues` 与 `browser_tasks`，按[时间补证](./references/global-research.md#时间补证与相对表现)核对可得性和空档。冻结了 GL 编号时运行 [gl_sources.py](./scripts/gl_sources.py) `--manifest` 并按需加 `--browser`。下载并解读[全球制造业 PMI 官方 PDF](./references/global-research.md#全球制造业-pmi-原稿)，可用 `--pmi-pdf` 回读。逐件复核中美欧关税公告、附件和生效阶段。BDI 仅查公开具名二手，SCFI 取官方综合值。四地流动性仅用同频完整共同期，拆分固定汇率货币变化、汇率贡献与分央行资产变化。
    - 日本区域或日本研究项另外运行 [jp_sources.py](./scripts/jp_sources.py) 读取冻结清单。按[日本研究流程](./references/jp-research.md)逐项回查原件、春斗轮次和三项事前调查。检查 e-Stat、Dashboard 和七项公开文件回退，核对 api.checks、supplement_releases 及原件时间。日本 A、B 级调查逐源列示，仅 A 级可算预期差，机构预测分开。工业生产回查公开工作簿，贸易明细与全国总额分列。使用 [jp_calculate.py](./scripts/jp_calculate.py) 复算两项名义 GDP 结构占比、一般会计财政收支、文件版剔软件投资及 JP-ETF 主值（月末账面净减少）。实际成交额有披露时单列。XA-USDJPY 首选日银东京 17 时买价，缺日用 ECB 同快照交叉复算。按[日本正文取舍](./references/jp-research.md#正文取舍)突出服务通胀、固定工资、进口价格传导与企业投资。本人 personal-education 可按许可自动采集、保存日经 225 历史并在私人报告中计算制图。
 3. 严格执行 [references/data-sources-guide.md](./references/data-sources-guide.md) 中的 **12 项特殊口径强制核验清单**，尤其是复合计算指标（如美国净流动性、零售销售控制组、PPI-CPI 剪刀差、M1-M2 剪刀差、主权利差、美日 10Y 同日利差）。
 4. 按数据源指南逐条记录十格台账和版本可得时间。美国派生项用 [us_calculate.py](./scripts/us_calculate.py) 计算，校验器按原始分量复核。依据目录标记逐项附[公布前一致预期](./references/data-sources-guide.md#公布前一致预期)，与 FedWatch、OIS 分列，无法核实调查快照时标暂缺，禁止计算或声称超预期。涉及[全球流动性合计](./references/data-sources-guide.md#全球流动性合计的输入)时列全同频同期分量、汇率及覆盖限制。
@@ -91,6 +91,8 @@ STEP 1 先问后做（范围/窗口/主题）
 6. **图表历史序列纪律**：若计划绘制时间序列折线图/柱状图，必须确保序列中**每一个点**均来自已核验来源；若历史序列不足，改用截面对比图或象限散点图，并在审计说明中注明，严禁补齐虚拟曲线。
 
 ### 🧠 STEP 3: 深度分析、核心结论提炼与多样式图表规划
+
+全球报告按[正文取舍](./references/global-research.md#正文取舍)处理 `research` 和 `comparisons`。GL-KR10、GL-INDIA、GL-CBASSETS、GL-MONEY、XA-NASDAQ、XA-SILVER 常规降权。GL-BDI、GL-SCFI、XA-IRON 专题优先。明确点题或构成关键反证时展开。保留全部核验项、关键项与完备率规则。
 
 开始分析前，必须完整读取：
 

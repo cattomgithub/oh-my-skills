@@ -244,11 +244,22 @@ def _build_cli_prompt(manifest: dict, work_dir: Path) -> str:
     manifest_path = work_dir / HANDOFF_DIRNAME / "manifest.json"
     markets = (f'\n所有任务都运行 "{sys.executable}" -B "{ROOT / "scripts" / "xa_sources.py"}" '
                f'--manifest "{manifest_path}"。按窗口设置 --periods，处理候选的时点、缺口和回退任务。'
+               '按 coverage 和 browser_tasks 逐项查原件。核准时刻后可用 --market-times 回读。'
                + handoff_desktop.XA_RULES)
     if any(m.startswith("GL-") for m in manifest["expected_metrics"]):
+        keep_pmi = ("GL-PMI" in manifest["expected_metrics"]
+                    and manifest["scope"].get("purpose") == "personal-education")
+        pdf_arg = f' --pmi-dir "{work_dir / "evidence"}"' if keep_pmi else ""
         markets += (f'\n全球先行运行 "{sys.executable}" -B "{ROOT / "scripts" / "gl_sources.py"}" '
-                    f'--manifest "{manifest_path}" --browser。检查原件、发布时间和全球合计的全套 input。'
+                    f'--manifest "{manifest_path}" --browser{pdf_arg}。检查原件、发布时间和全球合计的全套 input。'
+                    '检查 tariff_review、scfi_history 和 liquidity_coverage。已核准的分量版次可用 --liquidity-times 回读。'
                     + handoff_desktop.GL_RULES)
+        if keep_pmi:
+            markets += ('阅读保留的官方原稿。已下载的原名 PDF 沿用 --manifest，'
+                        '单独传 --offline --metrics GL-PMI --periods 1 --pmi-pdf FILE 回读。')
+    markets += ('\n核对 research 和 comparisons，至少两期可比时复核涨跌幅及贡献，'
+                '仅把已核的分析写进 spreads_and_divergences，row_ids 改绑正式台账全部输入。'
+                '不为比较结果新增核验编号。' + handoff_desktop.global_priorities(manifest["expected_metrics"]))
     japan = ""
     jp_metrics = sorted(set(manifest["expected_metrics"]) & jp_rules.SPEC.keys())
     if jp_metrics or jp_rules.SUPPLEMENTS.keys() & set(manifest["scope"].get("supplements", [])):
@@ -545,6 +556,10 @@ def _render_preprocessing_md(handoff: dict, info_lines: list[str]) -> str:
         lines.append(f"- {info}")
     for note in prep.get("coverage_notes", []):
         lines.append(f"- {note}")
+
+    priorities = handoff_desktop.global_priorities({r["metric"] for r in handoff["rows"]})
+    if priorities:
+        lines.extend(["", "## 全球先行与跨资产正文取舍", priorities])
 
     lines.extend(["", "## 关键边际变化"])
     changes = prep.get("marginal_changes", [])

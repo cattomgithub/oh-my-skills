@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 if __package__:
     from . import global_rules as rules, jp_sources as jp, policy_data, policy_rules, us_calculate
-    from . import validate_report as audit, xa_iron, xa_markets, xa_tables as tables
+    from . import validate_report as audit, xa_iron, xa_markets, xa_review, xa_tables as tables
 else:
     import global_rules as rules
     import jp_sources as jp
@@ -25,6 +25,7 @@ else:
     import validate_report as audit
     import xa_iron
     import xa_markets
+    import xa_review
     import xa_tables as tables
 
 
@@ -66,6 +67,8 @@ def catalog(end=None, count=3):
     for m in GRANTS:
         result[m]["access"] = "personal-authorized"
     for m, entry in result.items():
+        if m in rules.CONTEXT:
+            entry["research"] = rules.CONTEXT[m]
         if m in PAIRS:
             entry["source_type"] = "derived"
         else:
@@ -87,6 +90,7 @@ class Reader:
             self.codes.update(PAIRS[m])
         self.issues = {m: "本次未启用个人研究授权，不自动下载或导入" for m in self.blocked}
         self.cache, self.evidence, self.attempts = {}, {}, {}
+        self.input_last = {}
         self.browser_tasks, self.rows = [], []
 
     def record(self, url, raw_bytes, method="browser"):
@@ -182,7 +186,7 @@ class Reader:
         # Only the public market readers. Do not start e-Stat, regional reports or surveys.
         subset = self.codes & JAPAN.keys()
         config = argparse.Namespace(**(vars(self.args) | {"metrics": sorted(subset)}))
-        reader = jp.Reader(config)
+        reader = xa_review.JapanReader(config)
         for m in sorted(subset):
             group = JAPAN[m]
             try:
@@ -238,9 +242,13 @@ class Reader:
             if previous and (previous["series"] != r["series"] or previous["unit"] != r["unit"]
                              or jp.t.numeric(previous["value"]) != jp.t.numeric(r["value"])):
                 conflicts.add((m, p))
-            else:
+            elif not previous or not previous.get("released") and r.get("released"):
                 levels[m][p] = r
         latest = {m: max(days) for m, days in levels.items() if days}
+        # If the newest common day conflicts, older spreads are history only.
+        for m in self.wanted & PAIRS.keys():
+            left, right = PAIRS[m]
+            latest[m] = max(levels[left].keys() & levels[right].keys(), default=None)
         for m, p in sorted(conflicts):
             levels[m].pop(p, None)
             self.issues[m+"/"+p] = "同日观测冲突，已跳过，需复核原件"
@@ -248,9 +256,26 @@ class Reader:
         def ident(r):
             return r["metric"] + "-" + r["period"] + "-" + r["series"]
 
+        for p, row in list(levels["XA-USDJPY"].items()):
+            if row["series"] != "ECB-CROSS":
+                continue
+            parts = [components.get(i) for i in row["inputs"]]
+            if not all(parts):
+                del levels["XA-USDJPY"][p]
+                self.issues["XA-USDJPY/"+p] = "ECB 交叉汇率分量未在截止前同时可得"
+                continue
+            quotes = [audit.timestamp(part.get("quoted")) for part in parts]
+            if all(quotes) and quotes[0] != quotes[1]:
+                del levels["XA-USDJPY"][p]
+                self.issues["XA-USDJPY/"+p] = "两条 ECB 汇率报价时点不一致，停止交叉复算"
+            elif all(quotes) and all(part.get("released") for part in parts):
+                row["released"] = max((part["released"] for part in parts), key=audit.timestamp)
+                row["quoted"] = parts[0]["quoted"]
+
         for m in sorted(self.wanted & PAIRS.keys()):
             left, right = PAIRS[m]
             a, b = levels[left], levels[right]
+            self.input_last[m] = {left: max(a, default=None), right: max(b, default=None)}
             if a and b and max(a) != max(b):
                 self.issues[m] = "最新交易日不一致，仅保留共同日，不跨日补值"
             for p in sorted(a.keys() & b.keys())[-self.n:]:
@@ -282,32 +307,53 @@ class Reader:
                 keep[row["id"]] = row
             if 0 < len(periods) < self.n:
                 self.issues[m+"/history"] = f"取得 {len(periods)}/{self.n} 期，核对历史范围与市场日历"
-            if periods and (self.end - date.fromisoformat(periods[-1])).days > 4:
+            if not periods:
+                continue
+            last = levels[m][periods[-1]]
+            zone = audit.market_zone(m, [last.get("source", jp.ECB)], self.args.as_of)
+            if (self.args.as_of.astimezone(zone).date() - date.fromisoformat(periods[-1])).days > 4:
                 self.issues[m+"/lag"] = f"候选止于 {periods[-1]}，核查假期、发布滞后及该时点是否已有更新"
-            gaps = [(a,b) for a,b in zip(periods,periods[1:])
-                    if (date.fromisoformat(b)-date.fromisoformat(a)).days > 3]
-            if gaps:
-                self.issues[m+"/gaps"] = f"有 {len(gaps)} 段相隔超过三天，核对休市和历史缺口，勿跨缺口连线"
         return list(keep.values())
+
+    def reconcile_times(self):
+        """Supplement only existing raw records, before matching dates and computing spreads."""
+        matched, kept = set(), []
+        for row in self.rows:
+            r = xa_review.annotate(row, self.args.times, matched)
+            if "edition_day" in r and not r.get("released"):
+                # Latest EIA table vintage only, never infer the first publication of an old quote.
+                upper = datetime.fromisoformat(r["edition_day"]+"T23:59:59").replace(tzinfo=NY)
+                if upper > self.args.as_of:
+                    self.issues["XA-OIL/edition"] = "本版日表在截止后或同日时刻待核，请补截止前版本或实际公开时间"
+                    continue
+                r = dict(r, released=upper.isoformat(), precision="day", time_source=r["source"])
+            if r.get("released") and audit.timestamp(r["released"]) > self.args.as_of:
+                self.issues[r["metric"]+"/"+r["period"]] = "该版本实际公开晚于截止时间，已排除"
+                continue
+            if r.get("time_review_sha256"):
+                zone = audit.market_zone(r["metric"], [r["source"]], self.args.as_of)
+                if str(self.args.as_of.astimezone(zone).date()) == r["period"]:
+                    self.issues.pop(r["metric"]+"/cutoff", None)
+            kept.append(r)
+        self.rows = kept
+        for m, _, day, _ in self.args.times.keys()-matched:
+            self.issues[m+"/time/"+day] = "时间补证未匹配原件、数值、单位、日期或报价时刻，未采纳"
 
     def collect(self):
         self.fetch_all()
+        if self.args.times or "XA-OIL" in self.codes:
+            self.reconcile_times()
         rows = self.select()
         missing = sorted(self.wanted - {r["metric"] for r in rows if r["role"] == "current"})
-        assigned = {m for task in self.browser_tasks for m in task["metrics"]}
-        for m in missing:
-            if m in self.blocked or m in assigned:
-                continue
-            route = self.routes[m]
-            if m in PAIRS:
-                self.issues[m] = "缺少同日观测，检查 " + "、".join(PAIRS[m])
-            self.browser_tasks.append(dict(metrics=[m], source=route.get("source"),
-                                           inputs=route.get("inputs", []), fallback=route.get("fallback"),
-                                           action="核对发布日、原件和授权，使用同源文件补采。无证据保留缺口。"))
+        for m in set(missing) & PAIRS.keys():
+            self.issues[m] = "缺少可核实的同日观测，检查 " + "、".join(PAIRS[m])
         for r in rows:
             if not r.get("released"):
                 self.issues.setdefault(r["metric"]+"/time", "查证报价日、报价时刻与实际可得时刻，检索时间不可代填")
+        coverage = xa_review.coverage(self, rows)
         return dict(candidate_only=True, requested=sorted(self.wanted), as_of=self.args.as_of.isoformat(),
+                    coverage=coverage,
+                    research=rules.research(self.wanted), comparisons=rules.market_comparisons(rows),
                     purpose=self.args.purpose, rows=rows, missing=missing, deferred={},
                     evidence=self.evidence, attempts=self.attempts, issues=self.issues,
                     browser_tasks=self.browser_tasks,
@@ -325,6 +371,8 @@ def arguments(argv=None):
     cli.add_argument("--offline", action="store_true")
     cli.add_argument("--no-browser", action="store_true")
     cli.add_argument("--file", nargs=2, action="append", default=[], metavar=("URL", "FILE"))
+    cli.add_argument("--market-times", type=Path, metavar="FILE",
+                     help="reviewed UTF-8 CSV linked to raw observations: "+xa_review.TIME_FIELDS)
     args = cli.parse_args(argv)
     if args.manifest:
         if args.purpose or args.as_of is not None:
@@ -345,6 +393,17 @@ def arguments(argv=None):
     args.as_of = audit.timestamp(args.as_of) if args.as_of is not None else datetime.now(timezone.utc).replace(microsecond=0)
     if not args.as_of or not 1 <= args.periods <= 1200 or args.as_of.year < 1900:
         cli.error("expected zoned cutoff since 1900 and 1–1200 periods")
+    args.times = {}
+    if args.market_times:
+        raw = set(args.metrics) - PAIRS.keys()
+        for m in set(args.metrics) & PAIRS.keys():
+            raw.update(PAIRS[m])
+        if args.purpose != "personal-education":
+            raw -= GRANTS
+        try:
+            args.times = xa_review.read_times(args.market_times, raw, args.as_of)
+        except jp.ERRORS:
+            cli.error("invalid or out-of-scope --market-times CSV, expected "+xa_review.TIME_FIELDS)
     args.files = {url: Path(path) for url, path in args.file}
     if len(args.files) != len(args.file):
         cli.error("duplicate source URL")

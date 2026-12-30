@@ -6,6 +6,7 @@ import io
 import json
 import re
 import zipfile
+from calendar import monthrange
 from collections import defaultdict
 from datetime import datetime, time, timezone
 from decimal import Decimal, ROUND_HALF_UP
@@ -17,15 +18,16 @@ from xml.etree import ElementTree as ET
 from zoneinfo import ZoneInfo
 
 if __package__:
-    from . import jp_tables as t, policy_data, policy_tables
+    from . import global_rules, jp_tables as t, policy_data, policy_tables
     from .jp_calculate import previous
-    from .validate_report import BASKETS
+    from .validate_report import BASKETS, timestamp
 else:
+    import global_rules
     import jp_tables as t
     import policy_data
     import policy_tables
     from jp_calculate import previous
-    from validate_report import BASKETS
+    from validate_report import BASKETS, timestamp
 
 ASSETS, MONEY = "GL-CBASSETS", "GL-MONEY"
 BIS = "https://data.bis.org/bulkdownload"
@@ -70,6 +72,26 @@ def allowed(url):
             or any(p.fullmatch(url) for p in (BOOK, REPORT, DIRECTORY, MONEY_PDF)))
 
 
+def edition_times(path, metrics):
+    """Bind a checked publication instant to a whole edition, never a month or a rolling URL alone."""
+    result = {}
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        data = csv.reader(stream, strict=True)
+        if next(data, None) != ["source", "sha256", "released"]:
+            raise ValueError("expected source,sha256,released")
+        for url, digest, text in data:
+            instant = timestamp(text)
+            valid = (url == CBTA and ASSETS in metrics or MONEY in metrics and
+                     (url in (H6, FRED_TABLE, M2NS, M3, JP_API, XRU) or
+                      any(p.fullmatch(url) for p in (BOOK, REPORT, MONEY_PDF))))
+            if not valid or url in result or not re.fullmatch("[0-9a-f]{64}", digest) or not instant:
+                raise ValueError("invalid liquidity edition")
+            result[url] = (digest, instant)
+    if not result:
+        raise ValueError("empty liquidity edition list")
+    return result
+
+
 def component(series, period, value, basis, **extra):
     metric = ASSETS if series in BASKETS[ASSETS] else MONEY
     if not (MONTH.fullmatch(period) or metric == ASSETS and QUARTER.fullmatch(period)):
@@ -77,6 +99,10 @@ def component(series, period, value, basis, **extra):
     if t.numeric(value) <= 0:
         raise ValueError("invalid nonpositive liquidity input")
     return t.obs(metric, period, value, series, BASKETS[metric][series], role="input", basis=basis, **extra)
+
+
+def dollar_levels(values, rates):
+    return [values[0], *(level/rate for level, rate in zip(values[1:4], rates, strict=True))]
 
 
 def calculate(metric, rows):
@@ -91,8 +117,7 @@ def calculate(metric, rows):
     values = [t.numeric(r["value"]) for r in rows]
     if min(values) <= 0 or not (MONTH.fullmatch(period) or metric == ASSETS and QUARTER.fullmatch(period)):
         raise ValueError("need positive same-period levels")
-    amount = sum(values) if metric == ASSETS else values[0] + sum(
-        level / rate for level, rate in zip(values[1:4], values[4:]))
+    amount = sum(values) if metric == ASSETS else sum(dollar_levels(values, values[4:]))
     status = next((s for s in ("preliminary", "revised") if any(r.get("status") == s for r in rows)), "verified")
     result = t.obs(metric, period, amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
                    "FOUR-CB-USD" if metric == ASSETS else "FOUR-MONEY-USD", "十亿美元",
@@ -105,6 +130,34 @@ def calculate(metric, rows):
                       precision="day" if any(r.get("precision") == "day" for r in rows) else "instant")
     else:
         result["needs_release_check"] = True
+    return result
+
+
+def comparison(metric, prior, current):
+    """Use complete adjacent input sets before rounding. Keep analysis out of the ledger."""
+    old = [t.numeric(r["value"]) for r in prior]
+    new = [t.numeric(r["value"]) for r in current]
+    if metric == MONEY:
+        base = dollar_levels(old, old[4:])
+        fixed = dollar_levels(new, old[4:])
+        actual = dollar_levels(new, new[4:])
+    else:
+        base, fixed, actual = old, new, new
+    denominator = sum(base)
+
+    def pp(change):
+        return global_rules.rounded(change * 100 / denominator)
+
+    result = dict(start=prior[0]["period"], end=current[0]["period"],
+                  row_ids=[r["id"] for r in prior + current],
+                  change_pct=pp(sum(actual)-denominator),
+                  contributions_pp={r["series"]: pp(b-a) for r, a, b in zip(current[:4], base, fixed, strict=True)},
+                  needs_release_check=any(not r.get("released") or r.get("precision") == "day"
+                                          for r in prior + current))
+    if metric == MONEY:
+        result.update(fixed_fx_change_pct=pp(sum(fixed)-denominator), fx_pp=pp(sum(actual)-sum(fixed)),
+                      local_change_pct={r["series"]: global_rules.rounded((b/a-1)*100)
+                                        for r, a, b in zip(current[:4], old[:4], new[:4], strict=True)})
     return result
 
 
@@ -296,6 +349,8 @@ class Reader:
     def __init__(self, args):
         self.args = args
         self.rows, self.tasks = [], []
+        self.comparisons, self.coverage = {}, {}
+        self.times = getattr(args, "liquidity_times", None) or {}
         self.attempts, self.issues, self.evidence, self.cache = {}, {}, {}, {}
         self.end = previous(args.as_of.astimezone(ZoneInfo("America/New_York")).strftime("%Y-%m"))
         self.target = set(window(self.end, args.periods))
@@ -339,15 +394,35 @@ class Reader:
         # Commit each parsed document atomically. Later fallbacks fill holes only.
         rows = {}
         try:
-            for row in parser(self.get(url)):
+            raw = self.get(url)
+            reviewed = self.times.get(url)
+            if reviewed and reviewed[0] != self.evidence[url]["sha256"]:
+                raise ValueError("publication evidence does not match this source edition")
+            for row in parser(raw):
                 p, s = row["period"], row["series"]
                 end = p[:4] + f"-{3*int(p[-1]):02d}" if "Q" in p else p
+                if reviewed:
+                    # Check the entire edition, even periods outside the requested window.
+                    last_day = monthrange(int(end[:4]), int(end[5:]))[1]
+                    if reviewed[1].date().isoformat() < f"{end}-{last_day:02d}":
+                        raise ValueError("reviewed release predates the end of a period in this edition")
                 if end > self.end:
                     continue
                 row = dict(source_type="public", status="verified") | defaults | row
                 if day := row.pop("published", None):
                     stamp = datetime.combine(day, time(23, 59, 59), ZoneInfo(row.pop("zone")))
                     row.update(released=stamp.isoformat(), precision="day", publication_day=str(day))
+                if reviewed:
+                    stamp = reviewed[1]
+                    if row.get("released"):
+                        known = datetime.fromisoformat(row["released"])
+                        if row.get("precision") == "day":
+                            matches = stamp.astimezone(known.tzinfo).date() == known.date()
+                        else:
+                            matches = stamp == known
+                        if not matches:
+                            raise ValueError("reviewed time conflicts with source edition")
+                    row.update(released=stamp.isoformat(), precision="instant", reviewed_time=True)
                 if row.get("released"):
                     published = datetime.fromisoformat(row["released"])
                     if published > self.args.as_of:
@@ -467,33 +542,50 @@ class Reader:
         # Include the most recent partial period as evidence, never as a smaller basket.
         if all_periods and max(all_periods) > anchor:
             selected.add(max(all_periods))
-        absent, undated = set(), set()
+        absent, undated, day_bounds, complete_inputs = set(), set(), set(), {}
+        missing_inputs = {}
         for p in sorted(selected):
             inputs = []
             for series in names:
                 row = self.parts[series].get(p)
                 if row is None:
                     absent.add(series)
+                    missing_inputs.setdefault(p, []).append(series)
                     continue
                 if not row.get("released"):
                     undated.add(series)
+                elif row.get("precision") == "day":
+                    day_bounds.add(series)
                 entry = dict(row, id=f"L{len(self.rows)+1}")
                 self.rows.append(entry)
                 inputs.append(entry)
             if p in complete:
                 result = calculate(metric, inputs)
+                complete_inputs[p] = inputs
                 self.rows.append(dict(result, id=f"L{len(self.rows)+1}",
                                       role="current" if p == anchor else "history",
                                       retrieved=max(r["retrieved"] for r in inputs)))
+        self.coverage[metric] = dict(latest_common=max(complete, default=None),
+                                     latest_by_series={s: max((p for p in self.parts[s] if p in all_periods),
+                                                              default=None) for s in names},
+                                     missing_inputs=missing_inputs, undated_series=sorted(undated),
+                                     day_bounds=sorted(day_bounds))
+        if anchor in complete_inputs and self.args.periods >= 2:
+            _, prior = window(anchor, 2)
+            if prior in complete_inputs:
+                self.comparisons[metric] = comparison(metric, complete_inputs[prior], complete_inputs[anchor])
         if selected - complete:
             reasons.append("缺期 " + "、".join(sorted(selected - complete)) + "，缺分量 " + "、".join(sorted(absent)))
         if undated:
             reasons.append("需核实版本公开日与时刻 " + "、".join(sorted(undated)))
+        if day_bounds:
+            reasons.append("仅核到版次日期，日末上界不可作实际公开时间 " + "、".join(sorted(day_bounds)))
         if reasons:
             self.issues[metric] = "。".join(reasons)
             self.tasks.append(dict(metrics=[metric], source=catalog()[metric]["source"],
                                    public_pages=catalog()[metric]["public_pages"],
-                                   action=self.issues[metric] + "。核对原件后按同频同期复算，不能用检索时间代填。"))
+                                   action=self.issues[metric] + "。核对原件与实际可得时刻，核准整版发布时间后用 "
+                                   "--liquidity-times 回读。保留最新完整共同期，缺期不拼接。"))
 
 
 def collect(args):
@@ -504,5 +596,8 @@ def collect(args):
         else:
             reader.money()
         reader.publish(metric)
+    for url in reader.times.keys() - reader.evidence.keys():
+        reader.attempts.setdefault(url, dict(source=url, error="reviewed edition was not loaded"))
     return dict(rows=reader.rows, evidence=reader.evidence, attempts=reader.attempts,
+                coverage=reader.coverage, comparisons=reader.comparisons,
                 browser_tasks=reader.tasks, issues=reader.issues)

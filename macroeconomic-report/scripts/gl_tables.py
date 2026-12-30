@@ -10,9 +10,10 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 if __package__:
-    from . import global_rules
+    from . import gl_tariffs, global_rules
     from .policy_tables import Tables, csv_rows
 else:
+    import gl_tariffs
     import global_rules
     from policy_tables import Tables, csv_rows
 
@@ -72,16 +73,17 @@ def bdi(raw, history=False):
                         secondary_publisher="市況研究社（Shikyo-Kenkyusha）")
 
 
-def scfi(raw):
+def scfi(raw, *, snapshot=False):
     # Single-issue site: dates are in the header and the actual composite is below.
     # A reviewed, same-source export may include more weeks than the visible pair.
-    if raw.startswith((b"date,SCFI", b"\xef\xbb\xbfdate,SCFI")):
+    if not snapshot and raw.startswith((b"date,SCFI", b"\xef\xbb\xbfdate,SCFI")):
         for r in csv_rows(raw):
             if list(r) != ["date", "SCFI"] or date.fromisoformat(r["date"]).isoformat() != r["date"]:
                 raise ValueError("expected date,SCFI from SSE composite history")
             yield index("GL-SCFI", r["date"], r["SCFI"], reviewed_extract=True)
         return
-    if "上海出口集装箱运价指数" not in document(raw):
+    if not re.search(r"上海出口集装箱运价指数\s*(?:SHANGHAI CONTAINERIZED FREIGHT INDEX\s*)?航线 单位 权重",
+                     document(raw), re.I):
         raise ValueError("wrong shipping benchmark")
     table, = [t for t in Tables(raw).tables if t and t[0][:3] == ["航线", "单位", "权重"]]
     header = table[0]
@@ -94,7 +96,8 @@ def scfi(raw):
         if not m:
             raise ValueError("undated SCFI observation")
         days.append(m[1])
-    if days[0] >= days[1] or Decimal(row[4])-Decimal(row[3]) != Decimal(row[5]):
+    if (any(date.fromisoformat(day).isoformat() != day for day in days) or days[0] >= days[1]
+            or Decimal(row[4])-Decimal(row[3]) != Decimal(row[5])):
         raise ValueError("inconsistent SCFI dates or change")
     for i, when in enumerate(days, 3):
         yield index("GL-SCFI", when, row[i])
@@ -103,14 +106,21 @@ def scfi(raw):
 def pmi(raw):
     """The monthly headline may be embedded in prose, next to the prior reading."""
     text = document(raw).replace("®","").replace("™","")[:7000]
-    head = r"J\.\s*P\.\s*Morgan Global Manufacturing PMI\b"
-    embargo = re.search(r"Embargoed until [^()]{1,48}\(\s*(\d{4}) UTC\s*\)\s*(\d{1,2} \w+ 20\d\d)", text, re.I)
-    title = re.search(r"J\.\s*P\.\s*Morgan Global (Manufacturing|Composite|Services) PMI\b", text, re.I)
-    if not embargo or not title or title[1].lower() != "manufacturing" or "S&P Global" not in text:
+    sponsor = r"\bJ\.?\s*P\.?\s*Morgan Global "
+    head = sponsor + r"Manufacturing PMI\b"
+    embargoes = set(re.findall(r"Embargoed until [^()]{1,48}\(\s*(\d{4}) UTC\s*\)\s*(\d{1,2} \w+ 20\d\d)", text, re.I))
+    title = re.search(sponsor + r"(Manufacturing|Composite|Services) PMI\b", text, re.I)
+    if len(embargoes) != 1 or not title or title[1].lower() != "manufacturing" or "S&P Global" not in text:
         raise ValueError("need the J.P.Morgan global manufacturing release and embargo")
-    release = datetime.strptime(f"{embargo[2]} {embargo[1]} +0000", "%d %B %Y %H%M %z")
+    clock, day = embargoes.pop()
+    release = datetime.strptime(f"{day} {clock} +0000", "%d %B %Y %H%M %z")
     survey = release.date().replace(day=1) - timedelta(days=1)
     month = survey.strftime("%B")
+    # The first-page chart heading contains the survey year even when the
+    # headline itself names only a month. Do not accept a mismatched edition.
+    heading = re.search(r"\b([A-Za-z]+ 20\d\d) Index, sa, >50 = improvement", text[:1500], re.I)
+    if heading and heading[1].lower() != survey.strftime("%B %Y").lower():
+        raise ValueError("PMI survey heading disagrees with the embargo")
     # Some PDF text layers put the highlights before the embargo. Require agreement
     # with the named manufacturing headline when both are readable.
     hits = set(re.findall(r"\bGlobal Manufacturing PMI at (\d{1,3}\.\d) in "+month+r"\b", text, re.I))
@@ -251,13 +261,30 @@ def taiwan(raw):
 def tariff(raw, economy):
     """Extract the explicit CN implementation clause or read a reviewed official notice extract."""
     if raw.startswith((b"economy,", b"\xef\xbb\xbfeconomy,")):
+        required = ["economy", "product", "announced", "effective", "measure"]
+        announcement, release_time = None, None
         for row in csv_rows(raw):
-            if (list(row) != ["economy", "product", "announced", "effective", "measure"]
-                    or row["economy"] != economy or not all(s.strip() for s in row.values())):
+            if (list(row) not in (required, required + ["released"], required + ["released", "attachment"])
+                    or row["economy"] != economy or not all(row[k].strip() for k in required)):
                 raise ValueError("expected named economy, product and both dates for each announced tariff")
             for key in ("announced", "effective"):
                 if date.fromisoformat(row[key]).isoformat() != row[key]:
                     raise ValueError("tariff dates must be YYYY-MM-DD")
+            if announcement and row["announced"] != announcement:
+                raise ValueError("one announcement date per tariff source")
+            announcement = row["announced"]
+            if row.get("released"):
+                released = gl_tariffs.publication(economy, row["released"])
+                if released.date().isoformat() != row["announced"]:
+                    raise ValueError("local release date does not match tariff announcement")
+                if release_time and released != release_time:
+                    raise ValueError("conflicting release times for one tariff source")
+                release_time = released
+                row["released"] = released.isoformat()
+            else:
+                row.pop("released", None)
+            if row.get("attachment") and not gl_tariffs.attachment_ok(economy, row["attachment"]):
+                raise ValueError("expected an official tariff attachment of the same economy")
             yield dict(metric="GL-TARIFF", series="TARIFF", period=row["announced"], publication_day=row["announced"],
                        unit="", value=f"{economy} {row['product']} · {row['measure']}", reviewed_extract=True, **row)
         return

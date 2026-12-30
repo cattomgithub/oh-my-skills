@@ -5,9 +5,10 @@ import json
 from pathlib import Path
 
 if __package__:
-    from . import jp_rules
+    from . import global_rules, jp_rules
     from . import cn_calculate, cn_rules, policy_rules, report_record, validate_report
 else:
+    import global_rules
     import jp_rules
     import cn_calculate
     import cn_rules
@@ -30,16 +31,31 @@ XA_RULES = (
     "授权的 series 依次为 LBMA-GOLD-PM-USD、LBMA-SILVER-USD、LME-CU-CASH。"
     "标普、纳综、VIX、沪深300、恒指授权行用 SP500、NASDAQCOM、VIXCLS、000300、HSI 和点，"
     "经 FRED 取数标 secondary。两项 ICE OAS 仅查纽约截止日前滚动三年，按百分数乘 100 得 bp。"
+    "核对各序列实际首末日和空档，日债查下一营业日版本，美日利差只用共同日。日银同日稿须有真实公开时刻。"
+    "金银查定价日历，WTI 区分观察日与 EIA 更新日，MOVE 回查 Investing 与 EODData 可见收盘，断档不连线。"
+    "比较纳综相对标普、白银相对黄金的同区间涨跌幅差，写明起止共同日及定价时差。"
     "各项仅按冻结用途及来源适用授权，未获许可不可自动采集。"
 )
 GL_RULES = (
     "全球先行个人专项限 personal-education 和 personal-authorized。GL-BDI 只用具名公开二手来源，"
     "标 secondary、BDI。GL-SCFI 用上海航运交易研究所（筹）官方 SCFI 综合值，二者按发布日、点。"
-    "GL-PMI 用 S&P Global 官方 J.P.Morgan Global Manufacturing PMI 新闻稿，"
-    "series=JPM-GLOBAL-MFG、调查月、点，排除综合产出和地区 PMI。"
+    "SCFI 历史只用可核官方综合值，遇登录停止，缺周不补。"
+    "GL-PMI 从 S&P Global 发布目录下载 J.P.Morgan Global Manufacturing PMI 官方新闻稿 PDF，"
+    "也可回读所附官方 PDF。核对原稿链接、禁发截止、调查月和标题指数，按正文解读新订单、产出和价格，"
+    "series=JPM-GLOBAL-MFG、点，排除综合、产出和地区 PMI。"
     "韩国按前 10 日、前 20 日、全月及半导体分列，印度用不变价自然季度同比，台湾用外销订单。"
-    "关税按经济体、商品列公布与生效日，未生效不可写成已生效。"
+    "关税逐一回查中美欧公告、附件与阶段，按经济体、商品列公布与生效日，未生效不可写成已生效。"
+    "公告覆盖不全写明范围，不把旧公告当最新。四地合计限同频共同期，核实最后分量的真实可得时间。"
+    "有相邻完整期时，央行资产拆各地美元贡献，货币按前月末汇率拆本币变化和汇率贡献。"
 )
+
+
+def global_priorities(codes):
+    notes = global_rules.research(codes)
+    if not notes:
+        return ""
+    return ("全球常规正文与图表按研究增量取舍，降权和专题优先不改变采集、关键项或分母。"
+            "题目明确涉及或提供重要反证时展开。" + "".join(f"{m} {note}。" for m, note in notes.items()))
 # These instructions are shared with the CLI collector.
 CONFIDENCE_RULES = (
     "按未四舍五入的当期完备率评级。完备率 ≥ 80% 默认高，55% ≤ 完备率 < 80% 上限中，完备率 < 55% 上限低。"
@@ -349,6 +365,8 @@ def build_prompt(manifest: dict, *, instructions: str = "", baseline: dict | Non
              *_japan(codes, scope.get("purpose") == "personal-education"), *_policy(codes)]
     if any(code.startswith("GL-") for code in codes):
         rules.append(GL_RULES)
+    if priorities := global_priorities(codes):
+        rules.append(priorities)
     if scope.get("supplements"):
         rules.append("已冻结的 supplements 每项至少一条 input 或 history，查无证据也登记暂缺，不进入当期分母。")
     if scope.get("purpose") == "personal-education":

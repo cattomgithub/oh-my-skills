@@ -9,11 +9,12 @@ from http.client import HTTPException
 from zoneinfo import ZoneInfo
 
 if __package__:
-    from . import global_rules, xa_browser as browser
+    from . import global_rules, xa_browser as browser, xa_review
     from .policy_tables import Tables, csv_rows
 else:
     import global_rules
     import xa_browser as browser
+    import xa_review
     from policy_tables import Tables, csv_rows
 
 
@@ -29,6 +30,9 @@ CLOSE = r"(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}"
 CHI = ZoneInfo("Asia/Shanghai")
 HKT = ZoneInfo("Asia/Hong_Kong")
 LON = ZoneInfo("Europe/London")
+LBMA = "https://www.lbma.org.uk/prices-and-data/lbma-precious-metal-prices"
+WGC = "https://www.gold.org/goldhub/data/gold-prices"
+FIXES = {"XA-GOLD": "15:00", "XA-SILVER": "12:00"}
 
 
 def catalog():
@@ -36,6 +40,8 @@ def catalog():
                       source_type="public" if m in INDEXES else "secondary")
               for m, u in SOURCES.items()}
     routes["XA-MOVE"]["fallback"] = browser.EOD
+    routes["XA-GOLD"]["review_pages"] = [LBMA, WGC]
+    routes["XA-SILVER"]["review_pages"] = [LBMA]
     return routes
 
 
@@ -150,10 +156,26 @@ def precious(raw, codes):
                 raise ValueError("conflicting London fixes")
             continue
         seen[day] = row
-        for metric, col, clock in (("XA-GOLD", 2, "15:00"), ("XA-SILVER", 3, "12:00")):
+        for metric, col in (("XA-GOLD", 2), ("XA-SILVER", 3)):
+            clock = FIXES[metric]
             if metric in codes and row[col] not in {"", "—", "-", "N/A"}:
                 yield observation(metric, day, row[col], basis=f"GoldSilver 转引 LBMA，伦敦 {clock} 拍卖",
                                   auction_local=clock)
+
+
+def reviewed_fixes(raw, url, codes):
+    """Only checked public USD benchmark observations; WGC is gold-only."""
+    allowed = {SPECS[m][0]: m for m in codes & FIXES.keys()
+               if global_rules.source_ok(m, "secondary" if url == WGC else "public", url)}
+    for row in csv_rows(raw):
+        if list(row) != ["series", "date", "value"] or row["series"] not in allowed:
+            raise ValueError("expected the authorized LBMA USD series and source")
+        day = date.fromisoformat(row["date"])
+        if str(day) != row["date"]:
+            raise ValueError("invalid London fixing date")
+        metric = allowed[row["series"]]
+        yield observation(metric, day, row["value"], basis="官方基准或世界黄金协会同口径转引，已核公开日表",
+                          auction_local=FIXES[metric], reviewed_extract=True)
 
 
 def copper(raw, year=None):
@@ -234,8 +256,11 @@ def collect(reader):
         if count < args.periods:
             reader.browser_tasks.append(dict(metrics=[metric], source=url,
                 action=f"核对官网收盘与休市日。可用 --file 导入核准的 series,date,close CSV，代码 {SPECS[metric][0]}。"))
-    if codes & {"XA-GOLD", "XA-SILVER"}:
+    if codes & FIXES.keys():
         read(reader, browser.METALS, lambda raw: precious(raw, codes), render=True)
+        for url in (LBMA, WGC):
+            if url in args.files and (url == LBMA or "XA-GOLD" in codes):
+                read(reader, url, lambda raw: reviewed_fixes(raw, url, codes), secondary=url == WGC)
     if "XA-COPPER" in codes:
         year = args.as_of.astimezone(LON).year
         count = 0
@@ -247,6 +272,8 @@ def collect(reader):
             if count >= args.periods:
                 break
     if "XA-MOVE" in codes:
-        count = read(reader, browser.MOVE, move, render=True)
-        if count < args.periods:
+        read(reader, browser.MOVE, move, render=True)
+        days = sorted({r["period"] for r in reader.rows if r["metric"] == "XA-MOVE"})[-args.periods:]
+        if (len(days) < args.periods or browser.EOD in args.files
+                or any(xa_review.gaps(days + [reader.end.isoformat()]))):
             read(reader, browser.EOD, lambda raw: move(raw, eod=True), render=True)

@@ -155,7 +155,7 @@ OIS 保留来源时区和纽约日期，单位 `%`。按[美国取数流程](./u
 | JP-HHSPEND JP-REALCONS | [日本总务省家计调查](https://www.stat.go.jp/english/data/kakei/156.htm) | Two-or-more-person households，同版消费支出金额与实际同比 |
 | JP-IP | [日本经济产业省 IIP](https://www.meti.go.jp/statistics/tyo/iip/result-1.html)、[e-Stat 月报](https://www.e-stat.go.jp/stat-search/files?page=1&layout=dataset&toukei=00550300&tstat=000001022877&cycle=1&tclass1=000001078035&tclass2val=0) | Production 季调指数月变动，核查基年及速报、确报 |
 | JP-FXINT | [日本财务省外国為替平衡操作](https://www.mof.go.jp/policy/international_policy/reference/feio/index.html) | 保留每次月报起止日，不能强行改为自然月。季度逐日明细仅在披露后使用，零干预须有公告 |
-| GL-PMI | [J.P.Morgan / S&P Global PMI](https://www.spglobal.com/market-intelligence/en/solutions/products/pmi) | 个人许可与欧元区两项 PMI 相同。仅核对官方 J.P.Morgan Global Manufacturing PMI 新闻稿标题指数与调查月 |
+| GL-PMI | [J.P.Morgan / S&P Global PMI](https://www.pmi.spglobal.com/Public/Release/PressReleases?language=en) | 个人许可与欧元区两项 PMI 相同。按[原稿流程](./global-research.md#全球制造业-pmi-原稿)下载并解读 PDF，核调查月与 UTC 解禁时刻，仅以全球制造业标题指数入账 |
 | GL-BDI | [市況研究社](https://www.shikyo.biz/baltic_dry_index.htm)等具名公开二手来源 | 仅限本人获准采集、保存历史、计算与私人制图的 Baltic Dry Index，记发布日、原发布方和转引方 |
 | GL-SCFI | [上海航运交易研究所（筹）](https://www.sse.net.cn/index/singleIndex?indexType=scfi) | 本人按许可取 SCFI 综合指数，区分 CCFI 及单条航线美元运价 |
 | GL-CBASSETS | [BIS 央行总资产 CBTA](https://data.bis.org/topics/CBTA)、[BIS 批量数据](https://data.bis.org/bulkdownload) | 分别取美国、中国、欧元区、日本央行美元金额，核对频率、断点调整及欧元体系合并范围，禁止再加成员国央行 |
@@ -260,7 +260,7 @@ OIS 保留来源时区和纽约日期，单位 `%`。按[美国取数流程](./u
 | GL-CBASSETS | `US-CB CN-CB EA-CB JP-CB` | BIS 各地美元值统一为十亿美元，四项相加，不重复折汇 |
 | GL-MONEY | `US-M2 CN-M2 EA-M3 JP-M2 CNY-PER-USD EUR-PER-USD JPY-PER-USD` | 前四项单位依次为十亿美元、十亿元人民币、十亿欧元、十亿日元。后三项为每美元的本币数量，单位依次写人民币/美元、欧元/美元、日元/美元。美国余额加上其余三项各自除以相应汇率的结果。所有分量必须为正 |
 
-这些 `data-series` 只标识合计内的分量，不替换正式指标编号。即使名称相近，也要按合计所需口径单独核验。
+这些 `data-series` 只标识合计内的分量，不替换正式指标编号。即使名称相近，也要按合计所需口径单独核验。按[四地流动性](./global-research.md#四地流动性)补证整版时间，分解相邻完整期的本币变化、固定汇率贡献和央行资产变化，保留原始合计及全部输入。
 
 ## 五、标准审计台账字段规范
 

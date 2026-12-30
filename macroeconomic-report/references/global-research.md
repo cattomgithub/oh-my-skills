@@ -26,10 +26,27 @@ python3 -B scripts/xa_sources.py --purpose personal-education --metrics XA-CSI30
 python3 -B scripts/gl_sources.py --manifest "$manifest" --metrics GL-PMI --periods 1 --offline --file "$permalink" "$pdf"
 ```
 
-1. 仅在 `candidate_only` 结果中选择能够回查原件的行。核 `requested`、`rows`、`missing`、`evidence`、`issues`、`attempts`、`browser_tasks`。退出码 2 提示仍需复核或参数不合法，先看是否存在完整 JSON。历史零散时核交易日和版本，不能插值。新旧数值相同也需核对是否为过期行情。
+1. 仅在 `candidate_only` 结果中选择能够回查原件的行。核 `requested`、`rows`、`missing`、`evidence`、`issues`、`attempts`、`browser_tasks`。退出码 2 提示仍需复核或参数不合法，先看是否存在完整 JSON。即使 `missing` 为空，也须检查时间、最新一期和覆盖缺口。历史零散时核交易日和版本，不能插值。
 2. 浏览器未装或直连失败时，采集模型依据返回的入口和检索词，用公开网页工具查原始公告。遇登录、验证码或拒绝即停止该路径。可将合规取得的公开原件或页面可见文本保存在任务 evidence 下，用原稿 URL 回读。在报告中只列实际来源。不能将目录、搜索摘要、文件路径或浏览器快照哈希当作数值证据。
 3. 分清统计期、报价时刻 `quoted`、版本可得时刻 `released` 和检索时间 `retrieved`。程序按可验证的时间过滤。只有日级版本信息的时间上界（`precision=day`）只用于筛选，不能当作精确发布时刻。未确定可得时刻的候选需查原件及发布日历，不得用检索时刻或常规延迟代替。早于原版发布的历史复盘不可使用后来修订值。仍缺证据时登记暂缺。
 4. 采集脚本输出是中间结果。按[交接规程](./codex-data-pipeline.md)补全十列台账，`series` 等按 schema 写入 `extra_attrs`。合并多个批次后统一重编号，重建 `inputs` 及 `#audit-` 链接。跨资产同市场同序列同日只保留一份可比观测，日债区域编号与 XA 编号按要求分别入账。
+
+## 正文取舍
+
+两套采集器的 `research` 和 `validate_report.py --catalog` 标出下列取舍。全球常规研报仍核对 12 项 GL 和 22 项 XA。仅调整正文、图表和预处理重点，不减少采集、关键项、附录或完备率分母。专题明确涉及、数据出现重要背离或足以推翻判断时展开。
+
+| 常规降权的 6 项 | 何时使用 |
+|---|---|
+| GL-KR10 | 月初用前 10 日作预警。同月前 20 日公布后重点看前 20 日，月报发布后看全月及半导体。工作日错位、临时抢运时拆开比较，嵌套窗口不重复计证。 |
+| GL-INDIA | 用实际 GDP 确认印度内需，在新兴市场分化专题展开，避免据上季度数据判断当月全球制造业拐点。 |
+| GL-MONEY | 原始美元合计放附录。优先比较固定汇率变化、各地本币增速和汇率贡献。 |
+| GL-CBASSETS | 原始美元合计放附录。扩缩表和紧急投放时解释分央行贡献、资产结构及政策工具，区分总资产和可用流动性。 |
+| XA-NASDAQ | 标普 500 为美股大盘基准。纳综与其同向时合并解释，成长风格、集中度或实际利率敏感度变化时看相对表现。 |
+| XA-SILVER | 常规避险与工业需求分别参考黄金、铜。金银分化、光伏用银、库存和矿端冲击时展开。 |
+
+**另外 3 项专题优先。** GL-BDI 用于干散货、铁矿煤炭和运力周期。GL-SCFI 用于上海出口抢运、集装箱运力、绕航与物流成本。XA-IRON 用于中国地产、基建、钢铁和补库。三者只在相应专题或提供关键反证时重点展开。运价需结合运力和航线，铁矿石需结合库存和换月。
+
+有两期以上可比数据时核对 `comparisons`。每组的 `row_ids` 只指向本批候选，写入 `preprocessing.spreads_and_divergences` 前，先复核截止时间、初修版和口径，再绑定全部正式证据行。比较结果不新增当期编号或覆盖率，也不能冒充单项原值、作为未绑定的图表点。
 
 ## 全球先行的 12 个编号
 
@@ -39,11 +56,32 @@ python3 -B scripts/gl_sources.py --manifest "$manifest" --metrics GL-PMI --perio
 | GL-KRCHIP | [产业通商部门](https://english.motir.go.kr/eng/article/EATCLdfa319ada)月报的全月半导体出口同比。总出口、ICT、非半导体及目的地数据不得代填。 |
 | GL-INDIA | [MoSPI](https://www.mospi.gov.in/latest-releases) 英文 Quarterly Estimates 季报，不变价 GDP 同比。保留财年，财年 Q1 对应起始年自然 Q2，Q4 对应下一年自然 Q1。 |
 | GL-TWORDERS | [经济部统计处](https://www.moea.gov.tw/Mns/dos_e/home/Home.aspx) Export Orders 的美元总额同比，优先月报 Table 3 并核电子产品。分清新台币、美元、当月和累计。 |
-| GL-TARIFF | [中国财政部](https://gss.mof.gov.cn/gzdt/zhengcefabu/)、[USTR](https://ustr.gov/issue-areas/presidential-tariff-actions)、[欧委会](https://policy.trade.ec.europa.eu/news_en)公告和附件。自动提取可明确定位的中国公告。美欧及复杂分阶段政策逐商品核对，按原公告 URL 回读 UTF-8 CSV，表头 `economy,product,announced,effective,measure`，经济体用 CN/US/EU，两日期均为 YYYY-MM-DD。公布日入账，生效日另列，未来生效仅列为已宣布。缺少公告不能推断没有政策变化。 |
-| GL-PMI | [英文发布目录](https://www.pmi.spglobal.com/Public/Release/PressReleases?language=en)查 JPMorgan Global Manufacturing PMI 对应的 S&P Global 原稿。提取调查月、禁发截止时刻和制造业标题指数，序列 `JPM-GLOBAL-MFG`，单位点。排除全球综合、制造业产出及单一地区。 |
+| GL-TARIFF | [中国财政部](https://gss.mof.gov.cn/gzdt/zhengcefabu/)、[USTR](https://ustr.gov/issue-areas/presidential-tariff-actions)、[欧委会](https://policy.trade.ec.europa.eu/news_en)逐经济体核公告和附件，公布日和生效日分列。见下方回读流程。 |
+| GL-PMI | 从[英文发布目录](https://www.pmi.spglobal.com/Public/Release/PressReleases?language=en)下载 JPMorgan Global Manufacturing PMI 官方新闻稿 PDF，核调查月、UTC 解禁时刻与标题总指数，序列 `JPM-GLOBAL-MFG`，单位点。 |
 | GL-BDI | [市況研究社](https://www.shikyo.biz/baltic_dry_index.htm)和 [Investing 日表](https://www.investing.com/indices/baltic-dry-historical-data)的 Baltic Dry Index 综合点位。序列 `BDI`，按实际发布日、点入账。 |
-| GL-SCFI | [上海航运交易研究所（筹）](https://www.sse.net.cn/index/singleIndex?indexType=scfi)本期和上期综合指数，序列 `SCFI`，按周发布日、点入账。更长历史可将核对后的[官方历史](https://www.sse.net.cn/index/scfilist)按 `date,SCFI` 回读。不得改用 CCFI、SCFIS 或航线美元价。 |
+| GL-SCFI | [上海航运交易研究所（筹）](https://www.sse.net.cn/index/singleIndex?indexType=scfi)本期和上期综合指数，序列 `SCFI`，按周发布日、点入账。历史查询要求登录时停用该路径。不得改用 CCFI、SCFIS 或航线美元价。 |
 | GL-CBASSETS、GL-MONEY | 见下方四地复算。 |
+
+### 全球制造业 PMI 原稿
+
+目录命中后点击对应条目的 View More。浏览器触发下载时，读取下载的 PDF。即使没有可预览的网页，也要检查下载结果。保留该条目的 `/Public/Home/PressRelease/` 官方永久链接。直连失败时可用正常浏览器公开下载的原稿或用户提供的同稿回读，勿把目录、下载路径或阅读器内部地址写入台账。
+
+本人已授权且冻结 GL-PMI 时，在线命令加 `--pmi-dir "$tmp/evidence"`，将通过口径和截止时间检查的 PDF 按发布编号保存在本任务的证据目录，供浏览器关闭后阅读。核对 `evidence` 的 `retained_pdf` 和文件摘要，同名异版不覆盖。
+
+原始文件名为 32 位十六进制发布编号时，用 `--pmi-pdf` 回读，可重复传入多份。由文件名匹配的链接还须与目录原链接核对，文件名本身不能证明来源。改名文件用 `--file "$permalink" "$pdf"`。正式任务用冻结清单，独立诊断改用 `--purpose personal-education` 和带时区的截止时刻。
+
+```sh
+python3 -B scripts/gl_sources.py --manifest "$manifest" --metrics GL-PMI --periods 1 \
+  --offline --pmi-pdf "$pdf"
+```
+
+核对 PDF 第一页标题、调查月、禁发截止、摘要和正文总指数。结合原稿解读新订单、出口订单、产出、就业、交货时间和价格。区分扩张与扩张放缓，结合交货延迟和投入成本判断供给约束。分项只有方向时仅作定性解释。禁止用产出指数、年内平均、上月值、综合 PMI、地区数据或图形位置代替当月总指数。截止前尚未解禁的原稿不得入账。
+
+### 关税事件与运价历史
+
+- 关税先查 `tariff_review` 的 `directories`、`unscanned` 和 `pending`。对照命中与查阅数量，必要时继续翻查目录，逐一打开待核公告和官方附件。核准商品、税目、税率、原产地、豁免和各阶段生效时间，区分落款与公开时间。存在未核实的更新、同日或日期不明公告时，`blocked_current` 提示不能把旧记录当当期。离线仅检查所给材料，未查到不能推断没有调整。
+- 按原公告 URL 用 `--file URL FILE` 回读 UTF-8 CSV。每个商品和生效阶段一行，表头 `economy,product,announced,effective,measure`。经济体为 CN、US 或 EU，日期为 YYYY-MM-DD。可追加 `released` 或 `released,attachment`，前者用带时区的实际公开时刻，后者为该经济体官方附件链接。对照原件核实后再合并全部相关公告。尚未实施时只列已宣布，日内有明确生效时刻时按该时刻判定。
+- SCFI 先用公开的两期综合值。补历史可重复传 `--scfi-snapshot FILE` 回读此前保存的官方单期 HTML，或以 `--file https://www.sse.net.cn/index/scfilist FILE` 回读已核的官方 `date,SCFI` 历史 CSV。查 `scfi_history.periods` 和 `gaps`，超过一周的间隔核发布日历。同日冲突须回查，缺期不插值。
 
 ### 四地流动性
 
@@ -51,6 +89,8 @@ python3 -B scripts/gl_sources.py --manifest "$manifest" --metrics GL-PMI --perio
 
 - 央行资产取 [BIS CBTA](https://data.bis.org/topics/CBTA) 同频、断点调整的美元金额。美国为 `M.US.B.XDC.USD.B`，中、欧、日为 `M.{CN,XM,JP}.B.USD._Z.B`。核对数量级，不重复换汇或叠加欧元区成员国。只有任务允许且没有共同月时才能加 `--allow-quarterly` 统一取季末。
 - 货币代理取[美国 H.6](https://www.federalreserve.gov/releases/h6/current/)未季调 M2，可用 [FRED M2NS](https://fred.stlouisfed.org/data/M2NS.txt)同序列转引。[人民银行](https://www.pbc.gov.cn/diaochatongjisi/116219/index.html)取货币供应量工作簿或金融统计报告的 M2 余额。[ECB](https://data-api.ecb.europa.eu/service/data/BSI/M.U2.N.V.M30.X.1.U2.2300.Z01.E?format=csvdata)取未季调 M3 余额。[日银](https://www.boj.or.jp/en/statistics/money/ms/index.htm)取 MD02 的 MAM1NAM2M2MO 或月报。美日月均与中国、欧元区月末分列。用 [BIS XRU](https://data.bis.org/topics/XRU) 月末每美元本币数分别除人民币、欧元、日元余额后加上美国余额，注明汇率影响。
+- `liquidity_coverage` 列示最后共同期、各分量末期、缺项和待核时刻。对照实际工作簿或数据文件的发布页，确认整份文件的版次与公开时刻后，可传 `--liquidity-times FILE`，UTF-8 CSV 表头为 `source,sha256,released`。依次填原始公开 URL、`evidence` 中该文件的完整摘要和带时区的真实可得时间。源文件更新后须重新核实，离线可用 `--file` 指定对应版次。不得把当前版的时间当作历史月份的首发时刻。
+- `--periods` 至少为 2 且最近完整期与相邻前期输入齐备时，`comparisons` 返回用原始精度计算的 `change_pct` 及四地 `contributions_pp`。央行按各地美元增量除以上期总额。货币先用上月末汇率折算本月余额，给出 `local_change_pct`、固定汇率环比 `fixed_fx_change_pct` 与各地固定汇率贡献。实际环比减固定汇率环比为汇率贡献 `fx_pp`。增速单位为 %，贡献单位为百分点，均在末步保留四位。禁止跨缺期比较或把美元折算变化直接解释为政策松紧。
 
 ## 跨资产的 22 个编号
 
@@ -68,6 +108,13 @@ python3 -B scripts/gl_sources.py --manifest "$manifest" --metrics GL-PMI --perio
 | XA-IRON | [大商所日行情](http://www.dce.com.cn/dce/channel/list/168.html)选铁矿石期货，按前一交易日持仓量选约，取本交易日该合约的结算价。见下文。 |
 | XA-MOVE | [Investing](https://www.investing.com/indices/ice-bofaml-move-historical-data)及 [EODData](https://www.eoddata.com/stockquote/INDEX/MOVE.htm) 的 ICE MOVE 收盘，单位点。仅保留获准查得的日期，不跨断档连线。 |
 | XA-IGOAS、XA-HYOAS | 对应 FRED BAMLC0A0CM、BAMLH0A0HYM2，两者均须在请求前及解析后限制纽约截止日 D 的 (D−3年, D] 窗口。百分数乘 100 得 bp，保留原始精度。 |
+
+### 时间补证与相对表现
+
+1. 逐项检查 `coverage` 的实际首尾、期数、`gaps`、`missing_releases` 和 `day_bounds`。跨工作日间隔先查市场日历。利差的 `input_last` 反映分量末日，异地休市不得跨日填平。OAS 的 `allowed_first`、`allowed_last` 只限定允许窗口，实际首尾可能更短。按 `browser_tasks` 查验原件。
+2. 核对日债下一营业日可得版本和日银当日汇率稿的真实公开时间。ECB 交叉两项须为同一报价时刻。WTI 按 EIA 表的 `edition_day` 判断该版是否可用，`next_edition` 只作预告。金银空白日查伦敦定价日历。经核实后可用 `--file URL FILE` 回读 [LBMA](https://www.lbma.org.uk/prices-and-data/lbma-precious-metal-prices) 或[世界黄金协会](https://www.gold.org/goldhub/data/gold-prices)同基准公开摘录。表头 `series,date,value`，序列用上表名称，后者仅限黄金。MOVE 按两个具名来源核对缺口，不能把仅有历史数据当作当期。
+3. 用 `--market-times FILE` 回读 UTF-8 CSV，表头 `metric,series,period,value,unit,source,quoted,released`。一行只补一条原始观测，按候选的编号、序列、交易日、数值、单位、实际原件 URL 匹配，OAS 用 bp。两个时刻须带时区，未查实报价时刻可留空，实际可得时刻必填。利差和交叉汇率补原始分量，禁止给派生值另填时间。核对不匹配、晚于截止或仅有日级上界的记录，未核准不得作日内证据。
+4. `comparisons` 比较纳综相对标普、白银相对黄金。对每组取最近两个共同观测日，以终值除以起值减一，计算各自简单收益率，`excess_pp` 为两者之差（百分点）。`end_is_current=false` 表示共同末日未同时覆盖双方当期。检查实际日期和收盘或定价时差，不能宣称同步反应。共同日期不足时不生成该比较。
 
 ### 铁矿石日行情
 

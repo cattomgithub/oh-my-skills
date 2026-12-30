@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from datetime import date, timedelta
+from decimal import Decimal, ROUND_HALF_UP
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
@@ -23,6 +24,60 @@ PERSONAL_GRANTS = GL_SERIES.keys() | XA_SERIES.keys()
 FRED = {m: XA_SERIES[m][0] for m in ("XA-SP500", "XA-NASDAQ", "XA-VIX")}
 FRED.update({"XA-IGOAS": "BAMLC0A0CM", "XA-HYOAS": "BAMLH0A0HYM2"})
 GL_ZONES = {"GL-PMI": "Europe/London", "GL-SCFI": "Asia/Shanghai", "GL-BDI": "Europe/London"}
+
+# Editorial context only. Never use these groups to select sources or change coverage.
+LOW_PRIORITY = {
+    "GL-KR10": "月初预警，同月前 20 日或全月数据可得后不重复论证，抢出口和工作日错位时展开",
+    "GL-INDIA": "季报确认印度内需，新兴市场分化时展开",
+    "GL-CBASSETS": "美元总额放附录，扩缩表时分析各央行贡献与政策工具",
+    "GL-MONEY": "美元总额放附录，先拆分固定汇率增速、本币变化与汇率贡献",
+    "XA-NASDAQ": "与标普同向不重复计证，关注相对表现、成长风格和集中度",
+    "XA-SILVER": "金银分化、光伏用银、库存或供给冲击时展开",
+}
+TOPIC_PRIORITY = {
+    "GL-BDI": "干散货、矿石煤炭与运力周期，单独上涨不足以确认需求",
+    "GL-SCFI": "上海出口抢运、集装箱运力和物流通胀，核查绕航与附加费",
+    "XA-IRON": "中国钢铁、地产、基建与补库，核对港口库存和换月",
+}
+CONTEXT = {
+    **{m: "常规降权，" + note for m, note in LOW_PRIORITY.items()},
+    **{m: "专题优先，" + note for m, note in TOPIC_PRIORITY.items()},
+}
+
+
+def research(metrics):
+    return {m: note for m, note in CONTEXT.items() if m in metrics}
+
+
+def rounded(value):
+    return str(value.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))
+
+
+def market_comparisons(rows):
+    """Compare like closing prices over the same two dates, outside the audit denominator."""
+    out = {}
+    for left, right in (("XA-NASDAQ", "XA-SP500"), ("XA-SILVER", "XA-GOLD")):
+        quotes = {left: {}, right: {}}
+        for row in rows:
+            m = row["metric"]
+            if (m in quotes and row["role"] in {"current", "history"}
+                    and (row["series"], row["unit"]) == XA_SERIES[m]):
+                quotes[m][row["period"]] = row
+        days = sorted(quotes[left].keys() & quotes[right].keys())
+        if len(days) < 2:
+            continue
+        start, end = days[-2:]
+        inputs = [quotes[m][p] for m in (left, right) for p in (start, end)]
+        a, b, c, d = (Decimal(r["value"]) for r in inputs)
+        if min(a, b, c, d) <= 0:
+            continue
+        out[left] = dict(benchmark=right, start=start, end=end, row_ids=[r["id"] for r in inputs],
+                         return_pct=rounded((b/a-1)*100), benchmark_return_pct=rounded((d/c-1)*100),
+                         excess_pp=rounded((b/a-d/c)*100),
+                         end_is_current=all(r["role"] == "current" for r in inputs[1::2]),
+                         needs_release_check=any(not r.get("released") or r.get("precision") == "day"
+                                                 for r in inputs))
+    return out
 
 
 def oas_first(end):

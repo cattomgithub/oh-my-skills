@@ -9,7 +9,7 @@ import logging
 import re
 import sys
 from collections import defaultdict
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from hashlib import sha256
 from http.client import HTTPException
@@ -18,8 +18,10 @@ from urllib.parse import parse_qsl, urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
 if __package__:
+    from . import gl_tariffs
     from . import cn_markets, gl_liquidity, gl_pmi, gl_tables as tables, global_rules, policy_data, validate_report
 else:
+    import gl_tariffs
     import cn_markets
     import gl_liquidity
     import gl_pmi
@@ -50,8 +52,8 @@ DIRECTORIES = {
     "pmi": (gl_pmi.DIRECTORY, {"GL-PMI"},
             r"Global Manufacturing PMI", 'site:pmi.spglobal.com/Public/Home/PressRelease "J.P.Morgan Global Manufacturing PMI"'),
     "CN": (TARIFF["CN"], {"GL-TARIFF"}, r"关税税则委员会", "国务院关税税则委员会 公告 商品 生效"),
-    "US": (TARIFF["US"], {"GL-TARIFF"}, r"tariff|duty|proclamation|import surcharge", "site:ustr.gov tariff notice effective annex"),
-    "EU": (TARIFF["EU"], {"GL-TARIFF"}, r"tariff|duties|quota", "site:policy.trade.ec.europa.eu tariff regulation entry into force"),
+    "US": (TARIFF["US"], {"GL-TARIFF"}, r"tariff|dut(?:y|ies)|proclamation|import surcharge", "site:ustr.gov tariff notice effective annex"),
+    "EU": (TARIFF["EU"], {"GL-TARIFF"}, r"tariff|dut(?:y|ies)|quota", "site:policy.trade.ec.europa.eu tariff regulation entry into force"),
 }
 ZONES = {**global_rules.GL_ZONES, "GL-INDIA": "Asia/Kolkata", "GL-TWORDERS": "Asia/Taipei"}
 AGENCIES = {
@@ -66,10 +68,12 @@ ACTIONS = {
     "GL-KRCHIP": "查全月半导体出口同比，勿代入整个 ICT 行业。",
     "GL-INDIA": "查 MoSPI 季度 GDP 新闻稿或 PIB 原文，不变价同比，按自然季入账并列财年季。",
     "GL-TWORDERS": "查 MOEA 外销订单月报美元同比及电子产品分项，优先 Table 3，不得代用实际出口。",
-    "GL-PMI": "限本人授权。查 S&P 官方 J.P.Morgan 全球制造业总指数新闻稿，核发布日期与调查月。",
+    "GL-PMI": ("限本人授权。在 S&P 英文发布目录点 JPMorgan Global Manufacturing PMI 对应的 View More，"
+               "下载官方 PDF。核对原稿链接和文件名，原名用 --offline --pmi-pdf FILE，改名用 --offline "
+               "--file URL FILE。核对调查月、UTC 禁发时刻和制造业总指数，不用产出、综合指数或年均值。"),
     "GL-BDI": "限本人授权的具名公开二手 BDI 点位和发布日。保留断档，不能用单船型指数或付费终端。",
-    "GL-SCFI": "限本人授权。核 SCFI 综合点位和周发布日期。多期公开表按 date,SCFI 回读。",
-    "GL-TARIFF": "逐经济体核官方公告与附件，按商品和生效阶段分行整理 economy,product,announced,effective,measure。",
+    "GL-SCFI": "限本人授权。核 SCFI 综合点位和周发布日期。历史用 --scfi-snapshot 回读历次单期公开原表，或回读官方综合值 date,SCFI。遇登录即停，缺周不插值。",
+    "GL-TARIFF": "逐经济体核官方公告与附件，按商品和生效阶段分行整理 economy,product,announced,effective,measure，可追加 released,attachment。公告日和执行日分列，不用旧事件代表最新情况。",
 }
 ERRORS = (OSError, HTTPException, ValueError, ArithmeticError, TypeError, LookupError, RuntimeError, csv.Error)
 
@@ -85,6 +89,8 @@ def catalog():
             result[code].update(series=global_rules.GL_SERIES[code], unit="点", access="personal-authorized",
                                 source_type="secondary" if code == "GL-BDI" else "public")
     result.update(gl_liquidity.catalog())
+    for code, note in global_rules.research(result).items():
+        result[code]["research"] = note
     return result
 
 
@@ -127,6 +133,8 @@ def article(url):
     if host == "www.pib.gov.in" and re.fullmatch(r"/pressrel(?:easepage|easedetail|esedetailm)\.aspx", path) and query(
             "PRID lang reg", "PRID"):
         return "india"
+    if re.fullmatch(gl_tariffs.EU_LEGAL, url):
+        return "EU"
     if u.query:
         return None
     if host in {"www.mospi.gov.in", "mospi.gov.in"} and re.fullmatch(
@@ -186,6 +194,9 @@ class Reader:
         self.wanted = set(args.metrics)
         self.evidence, self.attempts, self.issues = {}, {}, {}
         self.candidates, self.rows, self.tasks = [], [], []
+        self.pending_tariffs = []
+        self.tariff_directories = {}
+        self.tariff_conflicts = set()
         self.explicit = defaultdict(list)
         self.browser = rendered if args.browser else None
         for url in dict.fromkeys(args.url + list(args.files)):
@@ -208,6 +219,12 @@ class Reader:
             raw = fetch(url)
         if not 0 < len(raw) <= 32_000_000:
             raise ValueError("invalid public file size")
+        if cn_markets.PRESS.fullmatch(url):
+            path = self.args.files.get(url)
+            if raw.startswith(b"%PDF") or path and Path(path).suffix.lower() == ".pdf":
+                gl_pmi.check_pdf(raw, url, path)
+                if path:
+                    method = "local-pdf"
         self.evidence[url] = dict(source=url, method=method, sha256=sha256(raw).hexdigest(),
                                   retrieved=datetime.now(timezone.utc).isoformat(timespec="seconds"))
         return raw
@@ -221,18 +238,48 @@ class Reader:
             error = f"HTTP {exc.code}"
         self.attempts[url] = dict(source=url, error=error)
 
-    def read(self, group, url):
+    def read(self, group, url, *, title="", snapshot=None):
+        raw = None
+        evidence = url
         try:
-            raw = self.get(url, group in {"customs", "trade", "taiwan", "pmi"} and ".ashx" not in url.lower())
-            rows = list(parse(raw, group, url))
+            if snapshot is not None:
+                with snapshot.open("rb") as stream:
+                    raw = stream.read(32_000_001)
+                if not 0 < len(raw) <= 32_000_000:
+                    raise ValueError("invalid SCFI snapshot size")
+                digest = sha256(raw).hexdigest()
+                evidence = url + "#" + digest
+                self.evidence[evidence] = dict(source=url, method="saved-single-issue", sha256=digest,
+                    retrieved=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+                rows = list(tables.scfi(raw, snapshot=True))
+            else:
+                raw = self.get(url, group in {"customs", "trade", "taiwan", "pmi"} and ".ashx" not in url.lower())
+                rows = list(parse(raw, group, url))
             if not rows:
                 raise ValueError("no matching observations in the public source")
+            if group in TARIFF and rows[0].get("reviewed_extract"):
+                if url not in self.args.files:
+                    raise ValueError("reviewed tariff CSV must be supplied locally")
+                if not self.args.offline:
+                    raw = fetch(url)
+                    evidence_url = url + "#notice"
+                    self.evidence[evidence_url] = dict(source=url, method="GET", sha256=sha256(raw).hexdigest(),
+                        retrieved=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+                    original = gl_tariffs.notice(raw, group, url, title, self.args.as_of)
+                    if original is None:
+                        return
+                    gl_tariffs.bind_extract(rows, original)
+                    for row in rows:
+                        row["notice_evidence"] = evidence_url
+            elif group == "CN":
+                note = gl_tariffs.notice(raw, group, url, title, self.args.as_of)
+                if note and note["attachments"]:
+                    raise ValueError("review the annex before entering product-level measures")
             for row in rows:
                 code = row["metric"]
                 if code not in self.wanted:
                     continue
-                zone = ZONES.get(code, {"US": "America/New_York", "EU": "Europe/Brussels",
-                                       "CN": "Asia/Shanghai"}.get(group, "Asia/Seoul"))
+                zone = ZONES.get(code, gl_tariffs.ZONES.get(group, "Asia/Seoul"))
                 end = self.args.as_of.astimezone(ZoneInfo(zone)).date()
                 if row.get("released") and datetime.fromisoformat(row["released"]) > self.args.as_of:
                     continue
@@ -246,6 +293,9 @@ class Reader:
                 if licensed and (self.args.purpose != "personal-education" or
                                  not global_rules.source_ok(code, source_type, url)):
                     raise ValueError("wrong private research source")
+                if code == "GL-PMI" and self.args.pmi_dir and raw.startswith(b"%PDF-"):
+                    gl_pmi.retain(self.args.pmi_dir, url, raw)
+                    self.evidence[evidence]["retained_pdf"] = True
                 if group in TARIFF:
                     row["effective_after_cutoff_day"] = row["effective"] > end.isoformat()
                     if row.get("effective_at"):
@@ -254,19 +304,28 @@ class Reader:
                     row["agency"] = "Baltic Exchange，经"+row["secondary_publisher"]+"转引"
                 elif group == "US" and urlsplit(url).hostname == "www.whitehouse.gov":
                     row["agency"] = "美国白宫"
+                elif group == "EU" and urlsplit(url).hostname == "eur-lex.europa.eu":
+                    row["agency"] = "欧盟官方公报（EUR-Lex）"
                 else:
                     row["agency"] = AGENCIES[group]
-                self.candidates.append(dict(row, source=url, evidence=url, retrieved=self.evidence[url]["retrieved"],
+                self.candidates.append(dict(row, source=url, evidence=evidence, retrieved=self.evidence[evidence]["retrieved"],
                                        source_type=source_type, access="personal-authorized" if licensed else "free-anonymous"))
         except ERRORS as exc:
-            self.fail(url, exc)
+            if group in TARIFF:
+                pending = gl_tariffs.notice(raw, group, url, title, self.args.as_of)
+                if pending is None:
+                    return
+                self.pending_tariffs.append(pending)
+                self.tasks.append(dict(metrics=["GL-TARIFF"], **pending, action=ACTIONS["GL-TARIFF"]))
+            self.fail(evidence, exc)
 
     def discover(self, group):
         directory = DIRECTORIES[group][0]
         if group in self.explicit:
             for url in self.explicit[group]:
                 self.read(group, url)
-            return
+            if group not in TARIFF or self.args.offline and directory not in self.args.files:
+                return
         try:
             raw = self.get(directory, group not in TARIFF)
             pages = {url: title for url, title in links(raw, group) if article(url) == group}
@@ -275,18 +334,41 @@ class Reader:
         except ERRORS as exc:
             self.fail(directory, exc)
             return
-        # Multi-stage US and EU actions require product-by-product review before entry.
-        for url, title in list(pages.items())[:min(12, self.args.periods*3+2)]:
+        # Always scan the current directory even when reviewing one older announcement.
+        subset = list(pages.items())[:min(12, self.args.periods*3+2)]
+        if group in TARIFF:
+            self.tariff_directories[group] = dict(source=directory, matched=len(pages), inspected=len(subset))
+        for url, title in subset:
+            if url in self.explicit.get(group, ()):
+                continue
             if group == "customs":
                 within_month = re.search(r"[~∼-]\s*\d+월\s*(10|20)일", title)
                 code = "GL-KR"+within_month[1] if within_month else "GL-KREXPORT"
                 if code not in self.wanted:
                     continue
-            if group not in ("US", "EU"):
-                self.read(group, url)
-            if group in TARIFF and (group != "CN" or url in self.attempts):
-                self.tasks.append(dict(metrics=["GL-TARIFF"], source=url, economy=group, title=title,
-                                       action=ACTIONS["GL-TARIFF"]))
+            self.read(group, url, title=title)
+
+    def tariff_review(self):
+        rows = [r for r in self.rows if r["metric"] == "GL-TARIFF"]
+        current = next((r for r in rows if r["role"] == "current"), None)
+        economies = {r["economy"] for r in rows}
+        pending = self.pending_tariffs
+        unscanned = TARIFF.keys() - self.tariff_directories.keys()
+        blocked = (bool(unscanned and not self.args.offline) or
+                   any(not current or not p.get("announced") or p["announced"] >= current["announced"]
+                       for p in pending) or
+                   any(not current or day >= current["announced"] for day in self.tariff_conflicts))
+        if blocked:
+            for r in rows:
+                r["role"] = "history"
+        self.issues["GL-TARIFF"] = (self.issues.get("GL-TARIFF", "") +
+            (" 离线仅核所供材料，附件归属和目录完整性须另核。" if self.args.offline else "") +
+            (" 公告目录、事件或日期尚待核实，已识别事件仅作历史。" if blocked else "") +
+            " 仅覆盖已识别事件，须逐经济体核对原文与附件，不能推断没有其他调整。").strip()
+        return dict(mode="offline" if self.args.offline else "public-sample",
+                    directories=self.tariff_directories, unscanned=sorted(unscanned),
+                    pending=pending, blocked_current=blocked, economies_with_rows=sorted(economies),
+                    economies_without_rows=sorted(TARIFF.keys()-economies))
 
     def select(self):
         grouped = defaultdict(list)
@@ -300,8 +382,11 @@ class Reader:
         for (code, period, *_), rows in grouped.items():
             final = [r for r in rows if r.get("vintage") == "final"]
             best = final or rows
-            values = {r["value"] if code == "GL-TARIFF" else Decimal(r["value"]) for r in best}
+            values = {(r["measure"], r.get("effective_at")) if code == "GL-TARIFF"
+                      else Decimal(r["value"]) for r in best}
             if len(values) != 1:
+                if code == "GL-TARIFF":
+                    self.tariff_conflicts.add(period)
                 self.issues[code] = f"{period} 同版来源冲突，核实前不采用"
                 continue
             row = max(best, key=lambda r: ("electronics_yoy" in r, "released" in r))
@@ -312,13 +397,17 @@ class Reader:
                 if r["period"] not in dates:
                     continue
                 role = "current" if not i and r["period"] == latest[code] else "history"
-                if code == "GL-TARIFF" and i and r["period"] == dates[0]:
+                if code == "GL-TARIFF" and i and r["period"] == latest[code]:
                     role = "input"
                 self.rows.append(dict(r, id=f"G{len(self.rows)+1}", role=role))
                 if not r.get("released"):
                     self.issues.setdefault(code, "核对版本和实际发布时间，检索时刻不得代填")
             if len(dates) < self.args.periods:
                 self.issues[code] = self.issues.get(code, "")+f" 仅取得 {len(dates)} 个期间，核缺口并按实际日期保留"
+            if code == "GL-PMI":
+                cutoff = self.args.as_of.astimezone(ZoneInfo(ZONES[code])).date()
+                if dates[0] < (cutoff.replace(day=1) - timedelta(days=1)).strftime("%Y-%m"):
+                    self.issues[code+"/lag"] = "调查月早于上月，核对发布目录及后续原稿是否已解禁"
             gaps = [(b, a) for a, b in zip(dates, dates[1:]) if separated(code, a, b)]
             if gaps:
                 lo, hi = gaps[0]
@@ -333,8 +422,16 @@ class Reader:
         for code, group, default in (("GL-BDI", "bdi", BDI), ("GL-SCFI", "scfi", SCFI)):
             if code not in active:
                 continue
-            for url in self.explicit.get(group, [default]):
+            urls = list(self.explicit.get(group, [default]))
+            if group == "scfi" and not self.args.offline and SCFI not in urls:
+                urls.insert(0, SCFI)
+            if group == "scfi" and self.args.offline and group not in self.explicit and self.args.scfi_snapshot:
+                urls = []
+            for url in urls:
                 self.read(group, url)
+            if group == "scfi":
+                for path in self.args.scfi_snapshot:
+                    self.read(group, SCFI, snapshot=path)
             if group == "bdi" and group not in self.explicit and not self.args.offline and len(
                     {r["period"] for r in self.candidates if r["metric"] == code}) < self.args.periods:
                 self.read(group, BDI_MORE)
@@ -342,20 +439,32 @@ class Reader:
             if active & codes:
                 self.discover(group)
         self.select()
+        review = self.tariff_review() if "GL-TARIFF" in active else {}
+        history = {}
+        if "GL-SCFI" in active:
+            days = sorted(r["period"] for r in self.rows if r["metric"] == "GL-SCFI")
+            history = dict(requested=self.args.periods, periods=days, shortfall=self.args.periods - len(days),
+                           gaps=[[a, b] for a, b in zip(days, days[1:]) if separated("GL-SCFI", b, a)])
         routes = catalog()
         for code in sorted(active & ACTIONS.keys()):
             matches = [r for r in self.rows if r["metric"] == code]
             if not matches or not any(r["role"] == "current" for r in matches) or len(
                     {r["period"] for r in matches}) < self.args.periods or code == "GL-TARIFF" or (
+                    code == "GL-SCFI" and history["gaps"]) or code+"/lag" in self.issues or (
                     code == "GL-TWORDERS" and "electronics_yoy" not in matches[0]) or (
                     code in {"GL-KR10", "GL-KR20"} and "working_days" not in matches[0]):
-                self.tasks.append(dict(metrics=[code], **routes[code]))
+                task = dict(metrics=[code], **routes[code])
+                if code == "GL-PMI":
+                    task["pdf_links"] = [u for u in self.attempts if cn_markets.PRESS.fullmatch(u)]
+                self.tasks.append(task)
         liquidity = sorted(self.wanted & gl_liquidity.catalog().keys())
+        coverage, comparisons = {}, {}
         if liquidity:
             args = argparse.Namespace(**vars(self.args))
             args.metrics = liquidity
             args.files = {u: p for u, p in self.args.files.items() if gl_liquidity.allowed(u)}
             result = gl_liquidity.collect(args)
+            coverage, comparisons = result["coverage"], result["comparisons"]
             self.rows.extend(result["rows"])
             self.tasks.extend(result["browser_tasks"])
             self.evidence.update(result["evidence"])
@@ -363,6 +472,9 @@ class Reader:
             self.attempts.update(result["attempts"])
         missing = sorted(self.wanted-{r["metric"] for r in self.rows if r.get("role", "current") == "current"})
         return dict(candidate_only=True, purpose=self.args.purpose, as_of=self.args.as_of.isoformat(),
+                    tariff_review=review, scfi_history=history,
+                    research=global_rules.research(self.wanted),
+                    liquidity_coverage=coverage, comparisons=comparisons,
                     requested=sorted(self.wanted), rows=self.rows, evidence=self.evidence, missing=missing,
                     issues=self.issues, attempts=self.attempts, browser_tasks=self.tasks,
                     needs_web_check=bool(self.tasks or missing or self.issues or self.attempts))
@@ -408,8 +520,9 @@ def rendered(url):
         with sync_playwright() as pw:
             browser = pw.chromium.launch(channel="chrome", headless=True)
             try:
-                page = browser.new_page(accept_downloads=False, service_workers="block")
-                if article(url) == "pmi":
+                is_pmi_pdf = article(url) == "pmi"
+                page = browser.new_page(accept_downloads=is_pmi_pdf, service_workers="block")
+                if is_pmi_pdf:
                     return gl_pmi.press(page, url)
                 response = page.goto(url, wait_until="domcontentloaded", timeout=22000)
                 if not response or not response.ok or page.url.rstrip("/") != url.rstrip("/"):
@@ -443,8 +556,16 @@ def arguments(argv=None):
     cli.add_argument("--metrics", nargs="+", choices=sorted(catalog()))
     cli.add_argument("--periods", type=int, default=3)
     cli.add_argument("--allow-quarterly", action="store_true", help="allow common quarter ends for GL-CBASSETS")
+    cli.add_argument("--liquidity-times", type=Path, metavar="FILE",
+                     help="checked edition timestamps CSV: source,sha256,released")
     cli.add_argument("--file", nargs=2, action="append", default=[], metavar=("URL", "FILE"))
+    cli.add_argument("--pmi-pdf", type=Path, action="append", default=[], metavar="FILE",
+                     help="official GL-PMI download with original 32-hex filename, repeat for history")
+    cli.add_argument("--pmi-dir", type=Path, metavar="DIR",
+                     help="retain eligible official PMI PDFs for analysis in an existing evidence directory")
     cli.add_argument("--url", action="append", default=[], help="specific release permalink, repeat for history")
+    cli.add_argument("--scfi-snapshot", action="append", type=Path, default=[],
+                     help="saved official SCFI single-issue HTML table, repeat for previous weeks")
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument("--offline", action="store_true")
     mode.add_argument("--browser", action="store_true", help="render public release directories using Playwright and Chrome")
@@ -470,10 +591,28 @@ def arguments(argv=None):
     args.as_of = validate_report.timestamp(args.as_of) if args.as_of is not None else datetime.now(timezone.utc)
     if not args.as_of or not 1 <= args.periods <= 365:
         cli.error("specify a zoned cutoff and 1–365 periods")
+    if args.pmi_dir:
+        if ("GL-PMI" not in args.metrics or args.purpose != "personal-education"
+                or not args.pmi_dir.is_dir() or args.pmi_dir.is_symlink()):
+            cli.error("saving PMI releases requires authorized GL-PMI and an existing evidence directory")
+        if args.manifest and args.pmi_dir.resolve() != args.manifest.resolve().parent.parent / "evidence":
+            cli.error("use the frozen task's evidence directory for PMI releases")
+    for pdf in args.pmi_pdf:
+        try:
+            args.file.append((gl_pmi.permalink(pdf), str(pdf)))
+        except ValueError as exc:
+            cli.error(str(exc))
     args.files = dict(args.file)
+    if args.scfi_snapshot and ("GL-SCFI" not in args.metrics or args.purpose != "personal-education"):
+        cli.error("SCFI snapshots require GL-SCFI and the personal research grant")
+    if args.liquidity_times:
+        try:
+            args.liquidity_times = gl_liquidity.edition_times(args.liquidity_times, args.metrics)
+        except (OSError, ValueError, csv.Error):
+            cli.error("expected unique checked liquidity editions with source,sha256,released and a timezone")
     urls = args.url+list(args.files)
     if len(set(urls)) != len(args.file)+len(args.url) or args.offline and args.url:
-        cli.error("one --file or --url per URL, --url requires online mode")
+        cli.error("one --file, --pmi-pdf or --url per URL, --url requires online mode")
     for url in urls:
         group = article(url)
         if not group and url in args.files:

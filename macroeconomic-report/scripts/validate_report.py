@@ -1503,6 +1503,8 @@ def main():
                 title += f"〔中国常规研报 · {cn_rules.CONTEXT[code]}〕"
             if code in jp_rules.CONTEXT:
                 title += f"〔日本常规研报 · {jp_rules.CONTEXT[code]}〕"
+            if code in global_rules.CONTEXT:
+                title += f"〔全球研报 · {global_rules.CONTEXT[code]}〕"
             if code in SURVEY_METRICS:
                 title += "〔附公布前一致预期〕"
             if code in PUBLIC_OPTIONAL:

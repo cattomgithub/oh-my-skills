@@ -76,8 +76,19 @@ def vix(raw):
 def oil(raw):
     """EIA rows are Mon–Fri. Preserve blanks and allow negative WTI prices."""
     page = policy_tables.Tables(raw)
-    if not re.search(r"Cushing,\s*OK WTI Spot Price FOB\s*\(Dollars per Barrel\)", " ".join(page.words), re.I):
+    text = " ".join(" ".join(page.words).split())
+    if not re.search(r"Cushing,\s*OK WTI Spot Price FOB\s*\(Dollars per Barrel\)", text, re.I):
         raise ValueError("expected EIA Cushing WTI spot USD/barrel")
+    # These dates describe the edition of the whole table, not the original
+    # release time for each observation. The next issue is a schedule only.
+    edition = {}
+    for label, value in re.findall(r"\b(Next )?Release Date:\s*(\d{1,2}/\d{1,2}/\d{4})\b", text, re.I):
+        field = "next_edition" if label else "edition_day"
+        if field in edition:
+            raise ValueError("ambiguous EIA edition")
+        edition[field] = datetime.strptime(value, "%m/%d/%Y").date().isoformat()
+    if edition.get("next_edition", "9999-12-31") <= edition.get("edition_day", ""):
+        raise ValueError("inconsistent EIA edition dates")
     table, = [rows for rows in page.tables if rows and rows[0] == ["Week Of","Mon","Tue","Wed","Thu","Fri"]]
     for row in table[1:]:
         if not any(row):
@@ -92,4 +103,7 @@ def oil(raw):
             raise ValueError("misaligned EIA weekday range")
         for i, cell in enumerate(row[1:]):
             if cell not in {"", "-", "--", "NA", "W"}:
-                yield t.obs("XA-OIL", str(start + timedelta(days=i)), cell, "RWTCD", "美元/桶")
+                period = str(start + timedelta(days=i))
+                if period > edition.get("edition_day", "9999-12-31"):
+                    raise ValueError("WTI quotation after table edition")
+                yield t.obs("XA-OIL", period, cell, "RWTCD", "美元/桶", **edition)
