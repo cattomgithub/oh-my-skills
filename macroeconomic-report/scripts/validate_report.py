@@ -67,14 +67,81 @@ class Element:
     def text(self):
         return " ".join(self.raw().split())
 
-    def hidden(self):
+    def hidden(self, *, reveal=()):
         node = self
         while node:
-            if ("hidden" in node.attrs or (node.tag == "details" and "open" not in node.attrs)
+            if (("hidden" in node.attrs and node.get("id") not in reveal)
+                    or (node.tag == "details" and "open" not in node.attrs)
                     or re.search(r"(display\s*:\s*none|visibility\s*:\s*hidden)", node.get("style"), re.I)):
                 return True
             node = node.parent
         return False
+
+
+def visible_text(node, *, reveal=()):
+    """Read text in DOM order, including direct section text and split inline labels."""
+    def chunks(element):
+        if element.tag in {"script", "style", "template"} or element.hidden(reveal=reveal):
+            return
+        for child in element.children:
+            if isinstance(child, str):
+                yield child
+            else:
+                if child.tag in {"br", "p", "li", "td", "th", "div", "h2", "h3"}:
+                    yield " "
+                yield from chunks(child)
+    if node.ancestor("template"):
+        return ""
+    return " ".join("".join(chunks(node)).split())
+
+
+def footnote_tokens(text, rows):
+    """Distinguish references to known rows or metric IDs from ordinary bracketed prose."""
+    yield from re.findall(r"#audit-[A-Za-z0-9_-]+", text)
+    for match in re.finditer(r"[\[［【]([^\[\]［］【】]+)[\]］】]", text):
+        ids = re.split(r"[\s,，、;；/|]+", match[1].strip())
+        if any(key in rows or re.fullmatch(r"(?:US|CN|EU|UK|JP|GL|XA)-[A-Za-z0-9_-]+", key) for key in ids):
+            yield match[0]
+
+
+def chart_caption_text(option):
+    """Inspect displayed ECharts labels, never serialize raw coordinates or audit bindings."""
+    for component in ("title", "xAxis", "yAxis", "legend", "graphic", "series", "tooltip"):
+        for item in as_list(option.get(component)):
+            if not isinstance(item, dict) or item.get("show") is False or item.get("invisible") or item.get("ignore"):
+                continue
+            if component == "title":
+                for field in ("text", "subtext"):
+                    if isinstance(item.get(field), str):
+                        yield item[field]
+                for field in ("link", "sublink"):
+                    if isinstance(item.get(field), str) and item[field].strip().startswith("#audit-"):
+                        yield item[field]
+            if component in {"xAxis", "yAxis", "series"} and isinstance(item.get("name"), str):
+                yield item["name"]
+            if component == "graphic":
+                style = item.get("style")
+                if isinstance(style, dict) and isinstance(style.get("text"), str):
+                    yield style["text"]
+                for group in ("elements", "children"):
+                    if group in item:
+                        yield from chart_caption_text({"graphic": item[group]})
+            labels = [item.get("label"), item.get("axisLabel")]
+            if component == "tooltip":
+                labels.append(item)
+            if component == "series":
+                labels.extend(p.get("label") for p in as_list(item.get("data")) if isinstance(p, dict))
+            for label in labels:
+                if isinstance(label, dict) and label.get("show") is not False and isinstance(label.get("formatter"), str):
+                    yield label["formatter"]
+            if component in {"legend", "xAxis", "yAxis"}:
+                if isinstance(item.get("axisLabel"), dict) and item["axisLabel"].get("show") is False:
+                    continue
+                for label in as_list(item.get("data")):
+                    if isinstance(label, dict):
+                        label = label.get("name" if component == "legend" else "value")
+                    if isinstance(label, str):
+                        yield label
 
 
 class MacroReportParser(HTMLParser):
@@ -201,6 +268,25 @@ def timestamp(value):
         return datetime.fromisoformat(m[1]).replace(tzinfo=timezone(offset))
     except ValueError:
         return None
+
+
+def research_publication_iso(value: str, as_of: datetime) -> str:
+    """Use the same cutoff and HTML time value in handoffs and finished reports."""
+    if not isinstance(as_of, datetime) or as_of.utcoffset() is None:
+        raise ValueError("a report cutoff with timezone is required")
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        day = date.fromisoformat(value)
+        if day > as_of.date():
+            raise ValueError("publication date after report cutoff")
+        if day == as_of.date():
+            raise ValueError("cutoff-day research needs a publication time and timezone")
+        return day.isoformat()
+    published = timestamp(value)
+    if published is None:
+        raise ValueError("expected YYYY-MM-DD or a publication timestamp with timezone")
+    if published > as_of:
+        raise ValueError("publication time after report cutoff")
+    return published.isoformat()
 
 
 def strict_json(raw):
@@ -968,6 +1054,57 @@ class Validation:
                      "Interactions", "inline assets/report.js at end of body after controls, data and ECharts")
         return True
 
+    def research_references(self):
+        """Check each cited publication, including those added by the author in STEP 3."""
+        if __package__:
+            from . import handoff_checks
+        else:
+            import handoff_checks
+
+        doc, trail = self.doc, self.sections["audit-trail"]
+        check = "PublicResearchRefs"
+        blocks = [n for n in doc.nodes if "data-research-refs" in n.attrs]
+        count, start = 0, self.fails
+        for block in blocks:
+            if not self.require(block.within(trail) and block.tag in {"div", "section", "ol", "ul"}
+                                and not block.hidden() and not block.ancestor("template")
+                                and not block.ancestor("table") and not any(t.within(block) for t in doc.by_tag["table"])
+                                and not any(block.within(b) for b in blocks),
+                                check, f"L{block.line}: use a visible appendix list separate from the ledger"):
+                continue
+            entries = [li for li in doc.by_tag["li"] if li.within(block)]
+            empty = [n for n in doc.nodes if "data-research-empty" in n.attrs and n.within(block)]
+            self.require(not (empty and entries), check, f"L{block.line}: remove the empty research notice")
+            links = defaultdict(list)
+            dates = defaultdict(list)
+            for a in doc.by_tag["a"]:
+                if a.within(block):
+                    item = a.ancestor("li")
+                    self.require(item in entries and not a.ancestor("template") and visible_text(a)
+                                 and not handoff_checks.private_url(a.get("href")), check,
+                                 f"L{a.line}: expected a visible title and public link without credentials")
+                    links[item].append(a)
+            for t in doc.by_tag["time"]:
+                if t.within(block):
+                    dates[t.ancestor("li")].append(t)
+            for item in entries:
+                if not self.require(not item.hidden() and not item.ancestor("template") and links[item]
+                                    and len(dates[item]) == 1, check,
+                                    f"L{item.line}: each publication needs a visible title link and one publication date"):
+                    continue
+                t = dates[item][0]
+                try:
+                    published = research_publication_iso(t.get("datetime"), self.as_of)
+                    shown = research_publication_iso(visible_text(t), self.as_of)
+                except ValueError as exc:
+                    self.log("FAIL", check, f"L{t.line}: invalid research publication date ({exc})")
+                    continue
+                self.require(not t.ancestor("template") and published == shown, check,
+                             f"L{t.line}: displayed publication date must match datetime")
+                count += 1
+        if self.fails == start:
+            self.quality(count, check, f"{count} public research references")
+
     def quality_checks(self):
         doc = self.doc
         abstract, body = self.sections["abstract"], self.sections["report-body"]
@@ -981,51 +1118,20 @@ class Validation:
                        for n in doc.by_tag["h3"])
         self.quality(len(paragraphs) >= 10 and count >= 2500 and headings >= 2, "AnalyticalDepth",
                      f"{len(paragraphs)} paragraphs, {count} chars, {headings} subsections")
-        num_pat = re.compile(r"(?<![A-Za-z0-9_])[+−-]?\d+(?:,\d{3})*(?:\.\d+)?(?:%|bp|百分点|万|亿|美元|元|点)?")
         if len(paragraphs) >= 6 and count >= 800:
+            # Count readings joined to abbreviations (GDP5%, PMI50), but keep
+            # the digits in single-letter labels such as M2 and Q1 out.
+            num_pat = re.compile(
+                r"(?:(?<![A-Za-z0-9_])|(?<=[A-Za-z]{2}))"
+                r"[+−-]?\d+(?:,\d{3})*(?:\.\d+)?(?:%|bp|百分点|万|亿|美元|元|点)?"
+            )
             para_stats = [(len(re.sub(r"\s+", "", p)), len(num_pat.findall(p))) for p in paragraphs]
             total_nums = sum(n for _, n in para_stats)
             density = total_nums * 100 / count
             short_stat_ratio = sum(length < 60 and n >= 2 for length, n in para_stats) / len(paragraphs)
             self.quality(density <= 4.5 and short_stat_ratio <= 0.4, "ProseDataDensity",
                          f"{density:.2f} numbers/100 chars, short-stat paragraphs {short_stat_ratio:.0%}")
-        all_audit_links = [a.get("href")[7:] for a in doc.by_tag["a"] if a.get("href").startswith("#audit-")]
-        broken = set(all_audit_links) - self.rows.keys()
-        self.require(not broken, "BrokenAuditLinks", f"unresolved: {sorted(broken)}")
-        body_audit_links = [a.get("href")[7:] for a in doc.by_tag["a"]
-                            if (a.within(abstract) or a.within(body)) and a.get("href").startswith("#audit-")]
-        text_chunks = []
-        for node in doc.nodes:
-            if not (node.within(abstract) or node.within(body)):
-                continue
-            if node.tag in {"script", "style", "template"} or node.ancestor("script") or node.ancestor("style") or node.ancestor("template"):
-                continue
-            for child in node.children:
-                if isinstance(child, str):
-                    text_chunks.append(child)
-        body_text = "\n".join(text_chunks)
-        key_alts = "|".join(re.escape(k) for k in sorted(self.rows.keys(), key=len, reverse=True))
-        footnote_re = re.compile(
-            r"\[(?:(?:US|CN|EU|UK|JP|GL|XA)-[A-Za-z0-9_-]+" + (f"|{key_alts}" if key_alts else "") + r")\]"
-        )
-        body_footnote_tokens = sorted(set(footnote_re.findall(body_text)))
-        if not legacy_report.marked(doc):
-            self.require(not body_audit_links and not body_footnote_tokens, "NoBodyFootnotes",
-                         f"remove data footnotes from abstract/report-body: links={body_audit_links[:5]}, tokens={body_footnote_tokens[:5]}")
-        trail = self.sections["audit-trail"]
-        ref_blocks = [n for n in doc.nodes if "data-research-refs" in n.attrs
-                      and n.within(trail) and not n.hidden() and not n.ancestor("table")]
-        valid_ref_links = []
-        for block in ref_blocks:
-            for a in doc.by_tag["a"]:
-                if not a.within(block):
-                    continue
-                ok, reason = is_valid_public_url(a.get("href"))
-                if self.require(ok and a.text() and not a.hidden(), "PublicResearchRefs",
-                                f"L{a.line}: invalid public research reference link ({reason})"):
-                    valid_ref_links.append(a.get("href"))
-        self.quality(bool(valid_ref_links), "PublicResearchRefs",
-                     f"{len(valid_ref_links)} public research references")
+        self.research_references()
         icons = doc.by_tag["svg"]
         self.quality(icons and all(i.get("data-icon-source") == "kubai" for i in icons),
                      "InlineIcons", f"{len(icons)} inline SVGs, check Kubai source")
@@ -1112,6 +1218,33 @@ class Validation:
             self.require(any(isinstance(p, dict) and p.get("value") is not None for p in data),
                          "ChartSeries", f"{pos}: no observations")
 
+    def check_footnotes(self, charts):
+        abstract, body = self.sections["abstract"], self.sections["report-body"]
+        # report.js reveals only these containers on a chart/CDN failure. Their
+        # descendants may still have permanent hidden attributes of their own.
+        reveal = {"fallback-" + s["id"] for s in charts if isinstance(s, dict) and isinstance(s.get("id"), str)}
+        broken, links = set(), set()
+        for a in self.doc.by_tag["a"]:
+            href = re.sub(r"[\r\n\t]", "", a.get("href")).strip()
+            if not href.startswith("#audit-") or a.ancestor("template") or a.hidden(reveal=reveal):
+                continue
+            if href[7:] not in self.rows:
+                broken.add(href[7:])
+            if a.within(abstract) or a.within(body):
+                links.add(href)
+        self.require(not broken, "BrokenAuditLinks", f"unresolved: {sorted(broken)}")
+        if legacy_report.marked(self.doc):
+            return
+        tokens = set()
+        for section in (abstract, body):
+            tokens.update(footnote_tokens(visible_text(section, reveal=reveal), self.rows))
+        for spec in charts:
+            if isinstance(spec, dict) and isinstance(spec.get("option"), dict):
+                for text in chart_caption_text(spec["option"]):
+                    tokens.update(footnote_tokens(text, self.rows))
+        self.require(not links and not tokens, "NoBodyFootnotes",
+                     f"remove data footnotes from abstract/report-body: links={sorted(links)[:5]}, tokens={sorted(tokens)[:5]}")
+
     def charts(self):
         doc = self.doc
         body = self.sections["report-body"]
@@ -1119,6 +1252,7 @@ class Validation:
         charts = payload.get("charts")
         if not self.require(isinstance(charts, list), "ChartDataJSON", "expected charts array"):
             return
+        self.check_footnotes(charts)
         containers = [n for n in doc.nodes if "data-chart" in n.attrs]
         libraries = [n for n in doc.by_tag["script"] if n.get("src")]
         if not charts:
@@ -1213,10 +1347,15 @@ def classify_chart_archetype(option):
     return "+".join(types + modifiers), len(types) == 1 and not modifiers
 
 
-def inspect_html(raw: bytes):
+def parse_html(raw: bytes):
     doc = MacroReportParser()
     doc.feed(raw.decode("utf-8"))
     doc.close()
+    return doc
+
+
+def inspect_html(raw: bytes):
+    doc = parse_html(raw)
     validation = Validation(doc)
     validation.inspect()
     return validation

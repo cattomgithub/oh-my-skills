@@ -39,7 +39,7 @@ python3 "$collect" supplement --work-dir "$tmp" --instructions "$instructions"
 
 - `restore` 离线核验 HTML、原任务与内容版本，恢复原问题、截止时点、十格台账、编号与披露。使用保留任务信息的原文件，不能从 HTML 推断此前的模型、会话或采集时间。无任务信息的工作稿无法自动恢复。
 - 补采默认可以增加新行，禁止删除或随意改写旧行。更正旧值或填补已有暂缺行时，逐行追加 `--update-row XA-09`，相关派生行也要逐项列出。保留原编号、经济体、指标与角色。向新会话提供已验证的原始基线。自宿主或只准备 Desktop 包时追加 `--prepare-only`，按返回的提示操作，自宿主仍用独立候选文件验证。
-- 区分按要求新增、修订与复核后无变化。逐项检查 `changes.added`、`changes.updated` 和 `changes.ledger_changed`。重复提交原包会被拒绝。复核后仍无数据变更时须如实登记新的核验时间，不能宣称补回了缺失数据。复算正确但证据仍缺时，保留暂缺并说明。更新 HTML 后按 STEP 5–6 重新自检和验收。
+- 区分按要求新增、修订与复核后无变化。逐项检查 `changes.added`、`changes.updated` 和 `changes.ledger_changed`。重复提交原包会被拒绝。补采已有交接包时保留原 `public_research` 的每个 URL，逐条核对 `changes.research.added` 和 `changes.research.updated`（无文献变化时省略）。仅从 HTML 恢复时，工作副本保留既有参考文献，补采不推断历史预处理摘要。复核后仍无数据变更时须如实登记新的核验时间，不能宣称补回了缺失数据。复算正确但证据仍缺时，保留暂缺并说明。更新 HTML 后按 STEP 5–6 重新自检和验收。
 
 ## 4. 退出码 3 与 ChatGPT Desktop 人工交接 SOP
 
@@ -55,10 +55,10 @@ python3 "$collect" import-desktop --work-dir "$tmp" --input "$returned_json"
 
 ## 5. 验收与交付边界
 
-本地按照 [交接 Schema](./data-handoff.schema.json) 核查全部字段及类型，复用原报告的来源、日期、派生和覆盖率规则。行号最多 80 个 ASCII 字符。70 城本地证据通过校验后展开保存，已核验包不再依赖可变的源文件。预处理须能从台账复核最新值、前值、差额、方向与单位。风险除 `other` 外同步到 `flags` 并受原置信度上限约束。图表候选引用同单位的非暂缺数值。主笔仍须回查原文和文字判断。
+本地按照 [交接 Schema](./data-handoff.schema.json) 核查全部字段及类型，复用原报告的来源、日期、派生和覆盖率规则。行号最多 80 个 ASCII 字符。70 城本地证据通过校验后展开保存，已核验包不再依赖可变的源文件。预处理须能从台账复核最新值、前值、差额、方向与单位。风险除 `other` 外同步到 `flags` 并受[置信度上限](./analysis-framework.md#5-置信度评级标准)约束。图表候选引用同单位的非暂缺数值。主笔仍须回查原文和文字判断。
 
 脚本为每次 CLI 输出分配新文件，整包通过后才发布。失败不覆盖上一份已核验包。以**本次命令退出码及结果**判定本轮成功，不能把旧版 `completed` 作为本轮证明。成功后在 `$tmp/codex-handoff/` 使用以下文件。
 
-- `audit-rows.html` 放入核验表的 tbody，`audit-disclosures.html` 与 `research-refs.html`（公开研报参考清单，STEP 3 可继续补充）放在表外。
+- `audit-rows.html` 放入核验表的 tbody，`audit-disclosures.html` 与 `research-refs.html` 放在表外。研报的 `published_date` 写 `YYYY-MM-DD` 或带时区的真实发布时间，截止日当天必须填写具体时刻和时区。STEP 3 补充文献与 STEP 2 适用相同的日期、链接和隐私检查。
 - `preprocessing.md`（含定量预处理与 `public_research` 公开研报观点摘要）供 STEP 3 阅读，`validation-summary.json` 用于核对覆盖、评级、摘要与本轮变动。
 - `handoff.json` 是已核验的交接基线。过程文件、日志、原始证据、设备路径和会话编号均不进入 HTML。最终对话摘要如实披露执行模型、强度、通道和未核实项。

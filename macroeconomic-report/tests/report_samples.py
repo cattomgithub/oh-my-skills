@@ -303,7 +303,7 @@ def sample(long=False, no_chart=False):
 <output id="auditVisibleCount"></output><button id="printReportBtn" type="button">打印</button></div>
 <div class="scroll"><table><thead><tr>{"".join("<th>" + x + "</th>" for x in ["编号", "经济体", "名称", "统计期", "数值", "口径", "状态", "机构", "来源", "检索时间"])}</tr></thead>
 <tbody>{"".join(rows)}</tbody></table></div>
-<div data-research-refs><h3>参考研报与公开文献</h3><ul><li><a href="https://www.bis.org/">BIS 季度评论示例</a> — BIS（2025-02）：长端期限溢价与套息交易传导框架参考。</li></ul></div></section>
+<div data-research-refs><h3>参考研报与公开文献</h3><ul><li><a href="https://www.bis.org/">BIS 季度评论示例</a> — BIS（<time datetime="2025-02-06">2025-02-06</time>）：长端期限溢价与套息交易传导框架参考。</li></ul></div></section>
 <footer data-disclaimer>免责声明　虚构验收样本，不代表市场事实或投资建议。</footer>
 <script type="application/json" id="report-scope">{json.dumps(scope(long))}</script>
 <script type="application/json" id="report-chart-data">{json.dumps(spec, ensure_ascii=False)}</script>

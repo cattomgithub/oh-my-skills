@@ -98,6 +98,11 @@ def private_text(value: str, work_dir: Path, root: Path) -> bool:
     return bool(_private(value, _directories(work_dir, root)))
 
 
+def private_url(value: str) -> bool:
+    """Check a complete external reference, including its query and fragment."""
+    return value.startswith("#") or bool(_private(value, (), href=True))
+
+
 def privacy_errors(handoff: dict, work_dir: Path, root: Path) -> list[str]:
     """Inspect all strings, treating public web paths separately from local paths."""
     errors = []
@@ -111,7 +116,7 @@ def privacy_errors(handoff: dict, work_dir: Path, root: Path) -> list[str]:
             for index, item in enumerate(value):
                 walk(item, f"{path}[{index}]")
         elif isinstance(value, str) and not re.fullmatch(r"housing_imports\[\d+\]\.file", path):
-            if _private(value, directories, href=path.endswith(".href")):
+            if _private(value, directories, href=path.endswith((".href", ".url"))):
                 errors.append(f"[FAIL] Privacy: {path} contains a private locator, credential or invalid URL")
 
     walk(handoff, "")
@@ -258,11 +263,22 @@ def preprocessing_errors(handoff: dict, rows: dict) -> list[str]:
         if any(key not in rows for key in risk["row_ids"]):
             fail(path, "unknown row_id")
 
+    as_of = validate_report.timestamp(handoff["scope_snapshot"]["asOf"])
+    seen_urls = set()
     for index, ref in enumerate(prep["public_research"]):
         path = f"public_research[{index}]"
-        if not ref["title"].strip() or not ref["institution"].strip() or not ref["key_viewpoint"].strip():
-            fail(path, "title, institution and key_viewpoint must be non-empty")
-        ok, reason = validate_report.is_valid_public_url(ref["url"])
-        if not ok:
-            fail(path, f"invalid public research URL ({reason})")
+        for key, value in ref.items():
+            if key in {"title", "institution", "key_viewpoint"} and not value.strip():
+                fail(f"{path}.{key}", "must be non-empty")
+            elif validate_report.TOKEN.search(value):
+                fail(f"{path}.{key}", "contains a placeholder")
+        try:
+            validate_report.research_publication_iso(ref["published_date"], as_of)
+        except ValueError as exc:
+            fail(f"{path}.published_date", str(exc))
+        if private_url(ref["url"]):
+            fail(f"{path}.url", "invalid public research URL")
+        if ref["url"] in seen_urls:
+            fail(f"{path}.url", "duplicate public research URL")
+        seen_urls.add(ref["url"])
     return errors

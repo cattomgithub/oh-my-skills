@@ -4,26 +4,88 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-function operate() {
+// The second call verifies the result of a real pointer click sent through CDP.
+function operate(clickedId) {
   const byId = id => document.getElementById(id);
   const rows = [...document.querySelectorAll("[data-audit-row]")];
   const fields = ["auditEconomyFilter", "auditStatusFilter", "auditSearchInput"].map(byId);
-  const visible = el => !!el?.getClientRects().length && getComputedStyle(el).visibility !== "hidden";
+  const visible = el => el?.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+    && [...el.getClientRects()].some(r => r.width > 0 && r.height > 0);
   const require = (ok, label) => { if (!ok) throw Error(label); };
   const mandate = byId("report-mandate");
   const mandateVisible = () => !mandate || visible(mandate);
   function check(predicate, label) {
     require(mandateVisible(), label + " report mandate hidden");
-    const expected = rows.filter(predicate);
-    require(rows.every(row => visible(row) === expected.includes(row)), label);
-    require(byId("auditVisibleCount").textContent.includes(expected.length + " / " + rows.length), label + " count");
+    const expected = new Set(rows.filter(predicate));
+    require(rows.every(row => visible(row) === expected.has(row)), label);
+    require(byId("auditVisibleCount").textContent.includes(expected.size + " / " + rows.length), label + " count");
   }
   function set(i, value) {
     fields[i].value = value;
     require(fields[i].value === value, "filter option " + value);
     fields[i].dispatchEvent(new Event(i === 2 ? "input" : "change", { bubbles: true }));
   }
-  try {
+  function checkText() {
+    const keys = new Set(rows.map(row => row.id.slice(6)));
+    function checkFootnotes(text) {
+      require(!/#audit-[A-Za-z0-9_-]+/.test(text), "unexpected footnote in abstract/report-body");
+      for (const [, group] of text.matchAll(/[\[［【]([^\[\]［］【】]+)[\]］】]/g)) {
+        const ids = group.trim().split(/[\s,，、;；/|]+/);
+        require(!ids.some(id => keys.has(id) || /^(US|CN|EU|UK|JP|GL|XA)-[A-Za-z0-9_-]+$/.test(id)),
+                "unexpected footnote in abstract/report-body: " + group);
+      }
+    }
+    for (const section of document.querySelectorAll('[data-section="report-body"], [data-section="abstract"]')) {
+      checkFootnotes(section.innerText);
+      for (const a of section.querySelectorAll("a[href]")) {
+        require(!visible(a) || !a.getAttribute("href").trim().replace(/[\r\n\t]/g, "").startsWith("#audit-"),
+                "unexpected footnote link in abstract/report-body");
+      }
+      // Canvas text does not appear in innerText. Inspect the rendered display list,
+      // not chart data arrays or the invisible row bindings in the JSON payload.
+      for (const slot of section.querySelectorAll("[data-chart]")) {
+        const chart = window.echarts?.getInstanceByDom(slot);
+        if (!chart) continue;
+        for (const part of chart.getZr().storage.getDisplayList(true)) {
+          if (!part.invisible && !part.ignore && typeof part.style?.text === "string") checkFootnotes(part.style.text);
+        }
+      }
+    }
+    for (const li of document.querySelectorAll('[data-section="audit-trail"] [data-research-refs] li')) {
+      const readable = el => visible(el) && el.innerText.trim();
+      const titles = [...li.querySelectorAll("a")];
+      require(readable(li) && titles.length && titles.every(readable) && readable(li.querySelector("time")),
+              "public research reference, title or date hidden");
+    }
+  }
+  function prepareClick() {
+    const links = document.querySelectorAll('[data-section="audit-trail"] [data-audit-row] a[href^="#audit-"]');
+    for (const link of links) {
+      require(visible(link) && getComputedStyle(link).pointerEvents !== "none", "citation not clickable");
+    }
+    for (const link of links) {
+      const source = link.closest("[data-audit-row]");
+      const target = byId(link.getAttribute("href").slice(1));
+      require(rows.includes(target), "missing citation target");
+      const targetText = [...target.cells].map(cell => cell.textContent.toLowerCase());
+      // A short ID may also appear in the target. Use any distinguishing cell.
+      const query = [...source.cells].map(cell => cell.textContent.trim().toLowerCase())
+        .find(value => value && !targetText.some(text => text.includes(value)));
+      if (!query) continue;
+      set(2, query);
+      check(row => [...row.cells].some(cell => cell.textContent.toLowerCase().includes(query)), "filter citation target");
+      require(visible(source) && visible(link) && !visible(target), "citation source/target visibility");
+      link.scrollIntoView({ behavior: "instant", block: "center", inline: "center" });
+      for (const rect of link.getClientRects()) {
+        const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+        if (link.contains(document.elementFromPoint(x, y))) return { x, y, id: target.id };
+      }
+      throw Error("citation not clickable");
+    }
+    require(!links.length, "no filter can isolate a citation target");
+    return null;
+  }
+  function exerciseControls() {
     check(() => true, "initial visibility");
     for (const [i, key] of ["economy", "status"].entries()) {
       for (const value of new Set(rows.map(row => row.dataset[key]))) {
@@ -36,20 +98,22 @@ function operate() {
     check(row => [...row.cells].some(c => c.textContent.toLowerCase().includes(fields[2].value.toLowerCase())), "search");
     byId("auditResetBtn").click();
     check(() => true, "reset");
-    const bodyFootnote = document.querySelector('[data-section="report-body"] a[href^="#audit-"], [data-section="abstract"] a[href^="#audit-"]');
-    require(!bodyFootnote, "unexpected footnote link in abstract/report-body");
-    const link = document.querySelector('[data-section="audit-trail"] a[href^="#audit-"]');
-    if (link) {
-      set(2, "__no_audit_match__");
-      check(() => false, "hide citation");
-      const target = byId(link.getAttribute("href").slice(1));
-      link.click();
-      require(visible(target) && target.classList.contains("is-highlighted"), "citation reveal/highlight");
-    }
+    checkText();
     if (mandate) {
       require(mandate.textContent.trim(), "empty report mandate");
       require(!mandate.querySelector("[data-audit-row]"), "report mandate contains audit rows");
       require(mandate.scrollWidth <= mandate.clientWidth + 2, "report mandate overflow");
+    }
+  }
+  try {
+    if (!clickedId) {
+      exerciseControls();
+      const point = prepareClick();
+      if (point) return { point };
+    } else {
+      const target = byId(clickedId);
+      require(visible(target) && target.classList.contains("is-highlighted"), "citation reveal/highlight");
+      check(() => true, "citation reset");
     }
     set(0, rows[0].dataset.economy);
     set(1, rows[0].dataset.status);
@@ -60,7 +124,7 @@ function operate() {
     window.printChecks = { before, count: rows.length };
     window.addEventListener("beforeprint", () => { window.printChecks.during = snapshot(); });
     window.addEventListener("afterprint", () => { window.printChecks.after = snapshot(); });
-    return { citation: !!link, mandate: !!mandate, rows: rows.length };
+    return { citation: !!clickedId, mandate: !!mandate, rows: rows.length };
   } catch (err) {
     return { error: err.message };
   }
@@ -102,7 +166,14 @@ async function inspect(browser, openTab, html, width, offline) {
       console.warn("[WARN] CDN unavailable. Live charts unverified.");
       process.exitCode = 2;
     }
-    const flow = await tab.evaluate(operate);
+    let flow = await tab.evaluate(operate);
+    if (flow.point) {
+      const { x, y, id } = flow.point;
+      for (const type of ["mousePressed", "mouseReleased"]) {
+        await tab.call("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+      }
+      flow = await tab.evaluate(operate, id);
+    }
     if (flow.error) throw Error(flow.error);
     if (!flow.citation) console.warn("[WARN] No citation to exercise");
     const { stream } = await tab.call("Page.printToPDF", { transferMode: "ReturnAsStream" });

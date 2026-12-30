@@ -15,6 +15,20 @@ else:
 
 
 SCHEMA_PATH = Path(__file__).resolve().parents[1] / "references" / "data-handoff.schema.json"
+# These instructions are shared with the CLI collector.
+CONFIDENCE_RULES = (
+    "按未四舍五入的当期完备率评级。完备率 ≥ 80% 默认高，55% ≤ 完备率 < 80% 上限中，完备率 < 55% 上限低。"
+    "缺失 1 项 critical 或存在 estimated、stale 时上限中，缺失至少 2 项 critical 或存在 conflict、offline-limited 时上限低。"
+    "剔除的关键项仍算缺失，取最严格上限。preliminary、secondary、partial、divergent 不自动下调置信度。"
+)
+RESEARCH_RULES = (
+    "检索 3–8 篇与本期相关的近期免费公开宏观研报、央行专栏、工作论文、BIS、IMF、OECD 或智库报告，"
+    "将观点和辩题整理到 public_research（title、institution、published_date、公开 url、topic、key_viewpoint、debate_or_framework），"
+    "无合适文献填 []。只用 asOf 时已公开的版本，published_date 填 YYYY-MM-DD 或带时区的发布时间，"
+    "截止日当天须核实具体时刻和时区。链接不得携带凭据、会话或本机路径。"
+    "按数据源指南区分观点与可核验数据。机构观点不得充当实值。研报中符合口径、时序和来源要求的公布前调查按来源分行写入 "
+    "consensus，机构自身预测可单列并标明性质，不得冒充市场共识。专项允许的同口径具名转引标 secondary。"
+)
 ROW_ATTRS = {
     "audit-row", "metric", "status", "economy", "role", "unit", "source",
     "access", "released", "quoted", "inputs",
@@ -277,8 +291,8 @@ housing_imports 必须为 []，逐行写入 rows。下列 {len(expected)} 个编
 
 ## 定量预处理
 
-- coverage_notes 说明核验数及分母。仅计算未剔除的当期项。覆盖率低于 55%、缺失至少 2 项关键项（含剔除）或存在 conflict、offline-limited 时上限为低；覆盖率在 55%–80%、缺失单个关键项或存在 estimated、stale 时上限为中；初值（preliminary）、合规转引（secondary）、局部缺口（partial）和跨资产背离（divergent）不自动下调置信度。data_risks 中除 other 外的 flag 全部同步到 scope_snapshot.flags。
-- public_research 可同步整理 3–8 篇近期免费公开宏观研报、央行货币政策报告专栏/工作论文、BIS/IMF/OECD 报告、大行/券商公开宏观研报或智库文章（含 title、institution、published_date、公开 url、topic、key_viewpoint、debate_or_framework），仅用于分析框架与多空辩题参考，严禁混入 10 列官方数值台账；无则填 []。
+- coverage_notes 说明核验数及分母。仅计算未剔除的当期项。{CONFIDENCE_RULES}data_risks 中除 other 外的 flag 全部同步到 scope_snapshot.flags。
+- {RESEARCH_RULES}
 - marginal_changes 的 metric、latest、prior 与所引实值数值行及单位相符。compare_row_id 须同指标、同单位、同系列、同口径，来自较早期或同期较早版本。change 为最新值减基准的精确差额和单位，% 之差可用百分点或 bp，direction 依正负或零填 up、down、flat。
 - 无对比时 compare_row_id 和 prior 为 null，change 填「—」且 direction=mixed，或仅对已复算的派生差额填本行差额和相应方向。spreads_and_divergences 绑定实际值。chart_candidates 各系列只绑定匹配单位、非暂缺的数值行。没有适用记录的数组填 []。
 {supplement}

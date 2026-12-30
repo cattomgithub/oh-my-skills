@@ -205,8 +205,19 @@ def attach(raw, task, question, lock):
 
 
 def extract(raw):
-    _, editable = _unpack(raw, base_validation(raw))
-    require(not has_record(base_validation(editable).doc), "unexpected metadata in editable copy")
+    record, editable = _unpack(raw, base_validation(raw))
+    if record.legacy:
+        # The original and journal are verified above. Preserve the author's old
+        # citations in the editable draft. Attaching it still requires current rules.
+        if __package__:
+            from .validate_report import parse_html
+        else:
+            from validate_report import parse_html
+        doc = parse_html(editable)
+        require(not doc.errors, "malformed editable copy")
+    else:
+        doc = base_validation(editable).doc
+    require(not has_record(doc), "unexpected metadata in editable copy")
     return editable
 
 

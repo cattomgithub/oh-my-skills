@@ -2,10 +2,11 @@
 
 import contextlib
 import io
+import json
 import re
 import unittest
 
-from report_samples import QUESTION, TASK, inspect_html, report_record, sample, scope, start
+from report_samples import QUESTION, TASK, inspect_html, report_record, row, sample, scope, start
 
 
 class ReportQualityTests(unittest.TestCase):
@@ -38,55 +39,71 @@ class ReportQualityTests(unittest.TestCase):
             "after report cutoff",
         )
 
+    def assert_confidence_cap(self, maximum, *, complete=23, total=23, critical=(), flags=()):
+        # The sample has 23 complete current metrics. Only change uncited,
+        # non-input rows so valid ratings must also pass evidence binding.
+        extra = ("US-GDP US-CPI US-CONS US-EQUIP US-NX US-GDPNOW US-SEP-GDP US-SEP-PCE "
+                 "US-ISMMFG US-ISMSVC US-DURABLE US-IP US-PCE US-COREPCE US-CORECPI "
+                 "US-PPI US-PRIVATE").split()[:total - 23]
+        plan = scope()
+        plan["metrics"].extend(extra)
+        plan["critical"].extend(critical)
+        plan["flags"].extend(flags)
+        html = self.raw.decode().replace('data-access="free-anonymous"',
+                                         'data-source="secondary" data-access="free-anonymous"', 1)
+        additions = "".join(row(code, code, code, "2025-01", None, "", status="missing") for code in extra)
+        html = html.replace("</tbody>", additions + "</tbody>")
+        for key in ("SP500", "HSI", "IRON", "SILVER")[:23 - complete]:
+            missing = row(key, "XA-" + key, key, "2025-02-07", None, "", status="missing")
+            html = re.sub(rf'<tr id="audit-{key}" .*?</tr>', missing, html, count=1)
+
+        lock = report_record.freeze(TASK, QUESTION, plan)
+        constraints = {"conflict": "来源冲突尚未消解", "offline-limited": "断网限制证据核实",
+                       "estimated": "部分判断依赖估算", "stale": "关键数据滞后"}
+        limit = next((text for flag, text in constraints.items() if flag in flags),
+                     "关键项缺失" if critical else "当期覆盖不足")
+        levels = ["低", "中", "高"]
+        for rating in levels:
+            with self.subTest(coverage=(complete, total), critical=critical, flags=flags, rating=rating):
+                plan["confidence"] = rating
+                draft = html.replace(json.dumps(scope()), json.dumps(plan))
+                reason = "" if rating == "高" else f"，{limit}。"
+                if levels.index(rating) < levels.index(maximum):
+                    reason = "，公布前调查证据不足，主动下调评级。"
+                draft = re.sub(r'<p data-confidence="低">.*?</p>',
+                               f'<p data-confidence="{rating}">全局置信度{rating}{reason}</p>', draft)
+                gaps = total - complete + 1  # Include the missing survey in disclosure only.
+                draft = re.sub(r'<p data-missing-disclosure .*?</p>',
+                               f'<p data-missing-disclosure data-missing-count="{gaps}">暂缺 {gaps} 项，'
+                               f'当期覆盖 {complete}/{total}，全局置信度{rating}{reason}</p>', draft)
+                raw = draft.encode()
+                with contextlib.redirect_stdout(io.StringIO()) as logs:
+                    validation = inspect_html(raw)
+                self.assertIn(f"MetricCoverage: ALL {complete}/{total} ", logs.getvalue())
+                if levels.index(rating) <= levels.index(maximum):
+                    self.assertEqual(validation.fails, 0, logs.getvalue())
+                    bound = report_record.attach(raw, TASK, QUESTION, lock)
+                    self.assertEqual(report_record.extract(bound), raw)
+                else:
+                    self.assertEqual(validation.fails, 1, logs.getvalue())
+                    self.assertIn(f"[FAIL] Confidence: rating cannot exceed {maximum}", logs.getvalue())
+                    with self.assertRaisesRegex(ValueError, "static errors"):
+                        report_record.attach(raw, TASK, QUESTION, lock)
+
     def test_pragmatic_confidence_rules(self):
-        # preliminary + secondary + partial + divergent at 100% coverage still allow 高.
-        upgraded = (
-            self.raw
-            .replace(b'"flags": ["divergent"]', b'"flags": ["divergent", "partial"]')
-            .replace(b'"confidence": "\\u4f4e"', b'"confidence": "\\u9ad8"')
-            .replace('data-confidence="低">全局置信度低'.encode(), 'data-confidence="高">全局置信度高'.encode())
-            .replace(b'data-access="free-anonymous"', b'data-source="secondary" data-access="free-anonymous"', 1)
-        )
-        self.assertEqual(inspect_html(upgraded).fails, 0)
-        # estimated / stale cap at 中 (reject 高, allow 中).
-        for flag in (b'"estimated"', b'"stale"'):
-            with self.subTest(flag=flag):
-                high_cap = upgraded.replace(b'"flags": ["divergent", "partial"]', b'"flags": [' + flag + b']')
-                self.assert_rejected(b'"flags": ["divergent", "partial"]', b'"flags": [' + flag + b']',
-                                     "rating cannot exceed", raw=upgraded)
-                mid_ok = (high_cap.replace(b'"confidence": "\\u9ad8"', b'"confidence": "\\u4e2d"')
-                          .replace('data-confidence="高">全局置信度高'.encode(), 'data-confidence="中">全局置信度中'.encode()))
-                self.assertEqual(inspect_html(mid_ok).fails, 0)
-        # conflict / offline-limited cap at 低 (reject 中 and 高).
-        for flag in (b'"conflict"', b'"offline-limited"'):
-            with self.subTest(flag=flag):
-                self.assert_rejected(b'"flags": ["divergent", "partial"]', b'"flags": [' + flag + b']',
-                                     "rating cannot exceed", raw=upgraded)
-        # Missing 1 critical metric caps at 中; missing >=2 critical metrics caps at 低.
-        one_crit_missing = (
-            upgraded
-            .replace(b'data-status="preliminary"', b'data-status="missing"', 1)
-            .replace('<td>12万人</td><td>合成值，时间为模拟发布与检索</td><td>初值</td>'.encode(),
-                     '<td>暂缺</td><td>当期就业数据尚未核实</td><td>暂缺</td>'.encode(), 1)
-            .replace(b' data-released="2025-02-07 14:00 UTC"', b'', 1)
-            .replace(b'data-missing-count="1"', b'data-missing-count="2"')
-        )
-        self.assertGreater(inspect_html(one_crit_missing).fails, 0)
-        one_crit_mid = (one_crit_missing.replace(b'"confidence": "\\u9ad8"', b'"confidence": "\\u4e2d"')
-                        .replace('data-confidence="高">全局置信度高'.encode(), 'data-confidence="中">全局置信度中'.encode()))
-        self.assertEqual(inspect_html(one_crit_mid).fails, 0)
-        two_crit = (
-            one_crit_mid
-            .replace(b'"critical": ["US-NFP"]', b'"critical": ["US-NFP", "XA-US2"]')
-            .replace(b'id="audit-U2" data-audit-row data-metric="XA-US2" data-role="current" data-status="verified"',
-                     b'id="audit-U2" data-audit-row data-metric="XA-US2" data-role="current" data-status="missing"')
-            .replace('<td>4%</td><td>合成值，时间为模拟发布与检索</td><td>已核验</td>'.encode(),
-                     '<td>暂缺</td><td>当期美债数据尚未核实</td><td>暂缺</td>'.encode(), 1)
-        )
-        with contextlib.redirect_stdout(io.StringIO()) as logs:
-            v = inspect_html(two_crit)
-        self.assertGreater(v.fails, 0)
-        self.assertIn("rating cannot exceed 低", logs.getvalue())
+        # Preliminary, secondary and divergent are present in every case.
+        for flag, maximum in (("partial", "高"), ("estimated", "中"), ("stale", "中"),
+                              ("conflict", "低"), ("offline-limited", "低")):
+            self.assert_confidence_cap(maximum, flags=[flag])
+        self.assert_confidence_cap("中", total=24, critical=["US-GDP"])
+        self.assert_confidence_cap("低", total=25, critical=["US-GDP", "US-CPI"])
+        self.assert_confidence_cap("低", total=24, critical=["US-GDP"], flags=["estimated", "conflict"])
+
+    def test_confidence_coverage_boundaries(self):
+        for complete, total, maximum in ((20, 25, "高"), (19, 25, "中"), (22, 40, "中"), (21, 40, "低")):
+            self.assert_confidence_cap(maximum, complete=complete, total=total)
+        self.assert_confidence_cap("中", complete=20, total=25, flags=["stale"])
+        self.assert_confidence_cap("低", complete=22, total=40, flags=["offline-limited"])
 
     def test_no_body_footnotes_and_broken_appendix_links(self):
         # Footnote links or bracketed row IDs in abstract/body/figure are rejected.
@@ -94,11 +111,47 @@ class ReportQualityTests(unittest.TestCase):
             ("企业扩招动能边际降温。".encode(), '企业扩招动能边际降温。<a href="#audit-N">[N]</a>'.encode()),
             ("这是算术拆分。".encode(), "这是算术拆分。[US-01]".encode()),
             ("来源：美国财政部。".encode(), "来源：美国财政部。[S]".encode()),
+            (b'data-section="abstract">', b'data-section="abstract">[US-01]'),
+            (b'data-section="report-body">', b'data-section="report-body">#audit-N'),
+            (b"</figcaption>", b"<sup>[<span>S</span>]</sup></figcaption>"),
+            (b"</ol>", b"<li>[N, S]</li></ol>"),
+            (b"</figure>", "<span>【S、S0】</span></figure>".encode()),
+            (b"</figure>", b'<a href=" #audit-S ">Source</a></figure>'),
         ]:
             with self.subTest(new=new):
                 self.assert_rejected(old, new, "NoBodyFootnotes")
         # Broken derived-row link inside audit-trail is still rejected.
         self.assert_rejected(b'href="#audit-U10"', b'href="#audit-unknown"', "BrokenAuditLinks")
+
+    def test_footnotes_ignore_permanent_hidden_content_but_check_offline_summary(self):
+        inert = (b'<span hidden><a href="#audit-N">[N]</a></span>'
+                 b'<template><a href="#audit-unknown">[S]</a></template>'
+                 b'<span style="visibility:hidden">[S]</span>'
+                 b'<span style="display:none">#audit-N</span> [baseline] [3.5, 4.5]')
+        draft = self.raw.replace(b"</figure>", inert + b"</figure>")
+        self.assertEqual(report_record.extract(self.attach(draft)), draft)
+        # The actual HTML and the JSON summary match, so only the footnote check fails.
+        end = "升至 40bp。".encode()
+        self.assertEqual(self.raw.count(end), 2)
+        with contextlib.redirect_stdout(io.StringIO()) as logs:
+            v = inspect_html(self.raw.replace(end, end + b"[S]"))
+        self.assertEqual(v.fails, 1, logs.getvalue())
+        self.assertIn("NoBodyFootnotes", logs.getvalue())
+        self.assert_rejected(b"</p><figcaption>", b'<a href="#audit-S"></a></p><figcaption>', "NoBodyFootnotes")
+
+    def test_no_chart_caption_footnotes_and_no_scanning_raw_bindings(self):
+        marker = b'"animation": false'
+        for option in (
+            b'"title":{"subtext":"[S] [S0]"}',
+            b'"title":[{"text":"[S]"}]',
+            b'"graphic":{"elements":[{"type":"text","style":{"text":"#audit-S"}}]}',
+            b'"legend":{"data":["[S0, S]"]}',
+        ):
+            with self.subTest(option=option):
+                self.assert_rejected(marker, option + b', ' + marker, "NoBodyFootnotes")
+        draft = self.raw.replace(marker, b'"title":{"show":false,"text":"[S]"}, ' + marker)
+        draft = draft.replace(b'"audit": "S"', b'"audit": "S", "metadata": "[S]"')
+        self.assertEqual(report_record.extract(self.attach(draft)), draft)
 
     def test_prose_data_density_and_public_research_refs(self):
         # Invalid URL inside [data-research-refs] fails validation.
@@ -111,6 +164,61 @@ class ReportQualityTests(unittest.TestCase):
             v = inspect_html(dense)
         self.assertEqual(v.fails, 0, logs.getvalue())
         self.assertIn("[WARN] ProseDataDensity", logs.getvalue())
+
+    def test_prose_density_counts_abbreviated_readings_but_not_metric_labels(self):
+        def density(text):
+            chunk = ("<p>" + text * 6 + "</p>") * 15
+            marker = b'</section><section data-section="audit-trail">'
+            with contextlib.redirect_stdout(io.StringIO()) as logs:
+                validation = inspect_html(self.raw.replace(marker, chunk.encode() + marker))
+            self.assertEqual(validation.fails, 0, logs.getvalue())
+            return next(line for line in logs.getvalue().splitlines() if "ProseDataDensity" in line)
+
+        joined = density("GDP5%、CPI2%、PPI1%、PMI50、PCE3%、M2同比8%。")
+        self.assertIn("[WARN]", joined)
+        self.assertEqual(joined, density("GDP 5%、CPI 2%、PPI 1%、PMI 50、PCE 3%、M2同比8%。"))
+        self.assertIn("[PASS]", density("M1与M2剪刀差在Q1收窄，观察G7经济体信贷传导。"))
+
+    def test_research_entries_require_visible_links_separate_from_the_ledger(self):
+        title = "BIS 季度评论示例".encode()
+        for old, replacement in [
+            (b"</li></ul>", b"</li><li>Missing reference</li></ul>"),
+            (title, b"<span hidden>" + title + b"</span>"),
+            (title, b"<template>" + title + b"</template>"),
+            (b"<div data-research-refs>", b"<div hidden data-research-refs>"),
+            (b"<div data-research-refs>", b"<div data-research-refs><p data-research-empty>None</p>"),
+            (b"<table>", b"<table data-research-refs>"),
+        ]:
+            with self.subTest(replacement=replacement):
+                self.assert_rejected(old, replacement, "PublicResearchRefs")
+        block = re.search(rb'<div data-research-refs>.*?</div>', self.raw)[0]
+        self.assert_rejected(block, b"<template>" + block + b"</template>", "PublicResearchRefs")
+        no_chart = re.sub(rb'<div data-research-refs>.*?</div>', b"", sample(no_chart=True))
+        self.assert_rejected(b"<table>", b"<table data-research-refs>", "PublicResearchRefs", raw=no_chart)
+
+    def test_supplemental_research_rejects_private_urls_without_echoing_them(self):
+        for suffix in (b"?access_token=demo-secret", b"?session%5Fid=demo-secret",
+                       b"?a=1&amp;api_key=demo-secret", b"#/Users/example/demo-secret"):
+            raw = self.raw.replace(b"https://www.bis.org/", b"https://www.bis.org/doc" + suffix)
+            with self.subTest(suffix=suffix), contextlib.redirect_stdout(io.StringIO()) as logs:
+                with self.assertRaisesRegex(ValueError, "static errors"):
+                    self.attach(raw)
+                self.assertIn("[FAIL] PublicResearchRefs", logs.getvalue())
+                self.assertNotIn("demo-secret", logs.getvalue())
+
+    def test_supplemental_research_must_have_a_matching_publication_time_by_cutoff(self):
+        stamp = b'<time datetime="2025-02-06">2025-02-06</time>'
+        for replacement in (b"", b"2025-02-06", stamp.replace(b"<time ", b"<time hidden "),
+                            stamp.replace(b">2025-02-06", b">2025-02-05"),
+                            stamp.replace(b"2025-02-06", b"2025-02-30"),
+                            stamp.replace(b"2025-02-06", b"2025-02-09"),
+                            stamp.replace(b"2025-02-06", b"2025-02-08"),
+                            stamp.replace(b"2025-02-06", b"2025-02-08T08:01:00+08:00")):
+            with self.subTest(replacement=replacement):
+                self.assert_rejected(stamp, replacement, "PublicResearchRefs")
+        at_cutoff = b'<time datetime="2025-02-08T08:00:00+08:00">2025-02-08 08:00 UTC+8</time>'
+        draft = self.raw.replace(stamp, at_cutoff)
+        self.assertEqual(report_record.extract(self.attach(draft)), draft)
 
     def test_chart_points_must_match_ledger(self):
         for old, new in [

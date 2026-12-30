@@ -33,7 +33,7 @@ description: 生成、恢复或修订全球、美国、中国、欧元区、英�
    - **可核验出处**（原始材料或具名转引的实际 HTTP(S) 链接，自行计算的结果回指分量，禁止伪造 URL）
    - **检索时间戳**（格式 `YYYY-MM-DD HH:MM TZ`，如 `2026-12-29 02:50 UTC+8`）
 4. **强制遵循指标口径**：严格执行 [references/metric.md](./references/metric.md) 与 [references/data-sources-guide.md](./references/data-sources-guide.md) 中的 12 项特殊口径核验规则（如美元净流动性同日周三计算、中国 M1 2025 年 1 月新口径、中国 7 天期与 2026 年 11 月 2 日起隔夜固定利率分列、社融与贷款“余额变动≠当月新增”等）。
-5. **务实置信度评级与立足现有数据**：常规初值（`preliminary`）、合规具名转引（`secondary`）、局部缺口（`partial`）与跨资产背离（`divergent`）**不自动下调置信度**；仅当完备率偏低（`< 80%` 上限中、`< 55%` 上限低）、缺失关键项（缺失 1 项上限中、`≥ 2` 项上限低）或存在 `conflict` / `offline-limited` / `estimated` / `stale` 时才按[置信度标准](./references/analysis-framework.md#5-置信度评级标准)下调。正文应立足现有数据深入分析，不反复渲染未获取数据的影响；全部缺失明细统一沉淀在文末附录。
+5. **务实置信度评级与立足现有数据**：按未四舍五入的当期完备率确定基础评级。**完备率 ≥ 80% 默认高，55% ≤ 完备率 < 80% 上限中，完备率 < 55% 上限低**。常规初值（`preliminary`）、合规具名转引（`secondary`）、局部缺口（`partial`）与跨资产背离（`divergent`）**不自动下调置信度**；缺失关键项（缺失 1 项上限中、`≥ 2` 项上限低）或存在 `conflict` / `offline-limited` / `estimated` / `stale` 时按[置信度标准](./references/analysis-framework.md#5-置信度评级标准)取最严格上限。无图降级仍评低。正文应立足现有数据深入分析，不反复渲染未获取数据的影响；全部缺失明细统一沉淀在文末附录。
 6. **结论边界**：输出宏观周期定位、政策路径判断、跨资产交叉验证、大类资产方向倾向（`偏多` / `中性偏多` / `中性` / `中性偏空` / `偏空`）及证伪条件与风险，不给出具体交易点位。
 
 ## 🔄 六步工作流
@@ -96,7 +96,7 @@ STEP 1 先问后做（范围/窗口/主题）
 
 严禁照指标清单逐条报流水账，按以下要求形成机构级深度研报骨架：
 
-1. **公开研报融合 + 主线提纲与多空辩论先行**：先研读 STEP 2 移交的 `preprocessing.md`（含定量变化与 `public_research` 公开研报摘要），再针对本期核心争议点**自主联网补充检索近期权威公开研报**（央行货币政策执行报告专栏/工作论文、BIS/IMF/OECD 报告、大行/券商公开宏观研报、PIIE/Bruegel/CF40 等智库文章）。动笔前先确定 **1～2 个核心宏观矛盾**与 **2～3 个市场焦点辩题（主流共识 vs 本报告预期差 vs 证伪信号）**，据此起草**券商首席“核心结论”体摘要**（1 句加粗总判断 + 3～5 条结构化核心结论，无数据脚注 + 末尾 1 行置信度提示，评「高」时不提轻微缺项）。
+1. **公开研报融合 + 主线提纲与多空辩论先行**：先研读 STEP 2 移交的 `preprocessing.md`（含定量变化与 `public_research` 公开研报摘要），再针对本期核心争议点**自主联网补充检索截止时点前已公开的近期权威研报**（央行货币政策执行报告专栏/工作论文、BIS/IMF/OECD 报告、大行/券商公开宏观研报、PIIE/Bruegel/CF40 等智库文章）。研报中的[公布前调查与具名转引](./references/data-sources-guide.md#公布前一致预期)按原取数规则处理，新增台账数据走补采。动笔前先确定 **1～2 个核心宏观矛盾**与 **2～3 个市场焦点辩题（主流共识 vs 本报告预期差 vs 证伪信号）**，据此起草**券商首席“核心结论”体摘要**（1 句加粗总判断 + 3～5 条结构化核心结论，无数据脚注 + 末尾 1 行置信度提示，评「高」时不提轻微缺项）。
 2. **正文数据极简、论理优先 & 零正文脚注**：`metric.md` 全量台账归入文末核验附录，**正文严禁平铺指标或充当表格复读机**；每段（180～320 字）原则上仅留 **1～3 个关键锚点数字**，≥75% 篇幅用于“原因（结构/基数/修订）→ 部门博弈与传导机制 → 政策反应函数 → 资产定价与预期差”。**摘要、正文与图注严禁出现 `[编号]` / `#audit-*` 数据脚注**；正文默认不讨论未获取数据，立足现有数据把逻辑讲透。
 3. **四层论证 + 五大深化视角（正文更详尽丰富）**：每大章（`<h2>`）围绕一个核心辩题拆为 **2～3 个递进二级小节（`<h3>`）**，辅以少量核心论点提炼框（`<blockquote>`），以连贯中文论证段落展开“**立论 → 结构/修订/剪刀差拆解 → 机制与政策反应函数 → 定价校验与反面证伪**”，并自然融入公开研报的框架交锋（Steelman + Critique）与五大深化视角：**历史纵深与周期坐标、四部门资产负债表与传导摩擦、市场共识 vs 预期差、基准/上行/下行三情景闭环推演、章节层次丰满化**。篇幅参考：单专题约 **4,000～6,500 字**，全球全景约 **6,000～10,000 字**。
 4. **规划多样式嵌入式图表**：严格对照 [references/chart-playbook.md](./references/chart-playbook.md) 规划单专题 **3～5 张**、全球全景 **5～8 张**嵌入正文的图表。报告 ≥3 张图时**至少混搭 3 种不同图表构型**，相邻两图不得重复同一种单一基础构型；优先选用双轴组合、堆叠/瀑布拆解、剪刀差/走廊带、四象限散点、修订哑铃、横向排序+基准线、热力矩阵、雷达/桑基、单图多 `grid` 复合面板及小型多图（Small Multiples）。每张图明确**观点式图题 + 自然语言口径/统计期/来源机构副标题（无编号角标） + 1～2 句读图要点 + 相邻正文呼应**。
@@ -125,7 +125,7 @@ STEP 1 先问后做（范围/窗口/主题）
    - 严格落实 [references/html-report-contract.md](./references/html-report-contract.md) 的全部强约束契约：HTML5 基础、零占位符/零 `TBD`/`TODO`，以及全部 3 个顶层 `data-section`：
      - `abstract`（核心结论式摘要：1 句加粗总判断 + 3～5 条结构化 `<li>` 核心结论，无数据脚注 + 末尾 1 行置信度提示，评「高」时不提轻微缺项）
      - `report-body`（深度研报正文：`<h2>` + 2～3 个 `<h3>` 递进层次 + 饱满 `<p>` 论证段落 + 少量 `<blockquote>` 论点提炼框 + **全部多样式/复合 ECharts 图表直接嵌入其内部**，复杂复合/多 `grid` 图高度推荐 `340–460px`，支持 `"group"` 联动小型多图；**正文与图注严禁出现 `[编号]` / `#audit-*` 数据脚注**）
-     - `audit-trail`（文末指标数据与出处核验 + 参考研报附录：**默认展开**，优先直接嵌入经 `codex_collect.py` 确定性渲染并通过核验的 `$tmp/codex-handoff/audit-rows.html`、`audit-disclosures.html` 与 `research-refs.html`（可追加 STEP 3 主笔补查的公开研报至 `<div data-research-refs>`），避免手工转录台账出错；每行 `<tr id="audit-US-01" data-audit-row data-status="verified" data-economy="美国" data-metric="US-CPI" data-unit="%" data-released="…">` 含完整 10 字段、可核验出处与检索时间戳，支持经济体/状态/关键词三重筛选与计数对账）
+     - `audit-trail`（文末指标数据与出处核验 + 参考研报附录：**默认展开**，优先直接嵌入经 `codex_collect.py` 确定性渲染并通过核验的 `$tmp/codex-handoff/audit-rows.html`、`audit-disclosures.html` 与 `research-refs.html`（按[文献格式](./references/html-report-contract.md#33-台账与交互控件)逐条补入 STEP 3 参考资料，填写可见标题、公开链接与发布时间，添加首篇时移除空清单提示），避免手工转录台账出错；每行 `<tr id="audit-US-01" data-audit-row data-status="verified" data-economy="美国" data-metric="US-CPI" data-unit="%" data-released="…">` 含完整 10 字段、可核验出处与检索时间戳，支持经济体/状态/关键词三重筛选与计数对账）
    - 按[判断与证据绑定](./references/html-report-contract.md#判断与证据绑定)为摘要结论、正文每个 `h2` 和额外核心判断写不可见的 `data-evidence` 属性（**不写可见正文角标**）。
    - 有可比数据时加载 ECharts 5 CDN。按契约原样内联 [assets/report.js](./assets/report.js)，始终包含范围 JSON `report-scope` 和合法 `<script id="report-chart-data" type="application/json">`（每个数据点绑定行编号、统计期、数值与单位，按需用 [policy_charts.py](./scripts/policy_charts.py) 从台账生成带预测期限、事件窗口或档位的配置，每张图含 `fallbackSummary` 及独立 HTML 降级容器；含 `group` 时自动 `echarts.connect`）、附录派生行分量点击跳转与对应审计行高亮、`beforeprint` 自动取消筛选打印全量核验表并重绘图表、`@media print` 白底深字打印样式、缺失披露 `[data-missing-disclosure]` 与免责声明 `[data-disclaimer]`。
 4. **文件命名、落盘与清理**：

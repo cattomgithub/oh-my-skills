@@ -42,7 +42,7 @@ class WorkflowTests(unittest.TestCase):
 
     def files(self):
         return {name: (self.out / name).read_bytes() for name in (
-            "handoff.json", "audit-rows.html", "audit-disclosures.html", "preprocessing.md",
+            "handoff.json", "audit-rows.html", "audit-disclosures.html", "research-refs.html", "preprocessing.md",
             "validation-summary.json", "session.json")}
 
     def test_reject_missing_or_inconsistent_collector_without_fabricating_fields(self):
@@ -74,9 +74,69 @@ class WorkflowTests(unittest.TestCase):
             real_replace(src, dst)
 
         self.payload["rows"].append(dict(self.payload["rows"][-1], id="H-2", period="2026-11-30"))
+        self.payload["preprocessing"]["public_research"][0]["key_viewpoint"] = "待发布的新摘要"
         with patch.object(cc.os, "replace", side_effect=replace):
             self.desktop(expect=1)
         self.assertEqual(self.files(), original)
+
+    def test_research_dates_render_with_machine_readable_cutoffs_and_escaped_text(self):
+        refs = self.payload["preprocessing"]["public_research"]
+        refs.append(dict(refs[0], title="风险与收益 <研究>", url="https://www.bis.org/publ/study?a=1&b=2",
+                         published_date="2026-12-28 18:00 UTC+8"))
+        result = self.desktop()
+        rendered = Path(result["outputs"]["research_refs"]).read_text()
+        self.assertIn('<time datetime="2026-12-15">2026-12-15</time>', rendered)
+        self.assertIn('<time datetime="2026-12-28T18:00:00+08:00">2026-12-28 18:00 UTC+8</time>', rendered)
+        self.assertIn("风险与收益 &lt;研究&gt;", rendered)
+        self.assertIn("study?a=1&amp;b=2", rendered)
+        self.assertNotIn("data-research-empty", rendered)
+        # The generated fragment is copied verbatim into the report appendix.
+        doc = cc.validate_report.MacroReportParser()
+        doc.feed(f'<section data-section="audit-trail">{rendered}</section>')
+        doc.close()
+        self.assertFalse(doc.errors or doc.tokens)
+        validation = cc.validate_report.Validation(doc)
+        validation.as_of = cc.validate_report.timestamp(AS_OF)
+        validation.sections = {"audit-trail": doc.by_tag["section"][0]}
+        with contextlib.redirect_stdout(io.StringIO()) as logs:
+            validation.research_references()
+        self.assertEqual((validation.fails, validation.warns), (0, 0), logs.getvalue())
+
+    def test_empty_research_appendix_has_no_author_instructions(self):
+        self.payload["preprocessing"]["public_research"] = []
+        self.desktop()
+        rendered = (self.out / "research-refs.html").read_text()
+        self.assertIn("<p data-research-empty>本期未引用公开研报或机构文献。</p>", rendered)
+        self.assertNotIn("STEP", rendered)
+        self.assertNotIn("主笔", rendered)
+
+    def test_supplements_protect_prior_references_and_record_changes_separately(self):
+        self.desktop()
+        prior = self.files()
+        old_ref = self.payload["preprocessing"]["public_research"][0]
+        new_ref = dict(old_ref, title="利率传导专题", url="https://www.bis.org/publ/study.htm")
+        self.cli("supplement", "--work-dir", self.work, "--instructions", "修订并补充研究", "--prepare-only")
+        for filename in ("prompt-supplement.md", "prompt-desktop-supplement.md"):
+            self.assertIn("保留基线 public_research", (self.out / filename).read_text())
+        for refs, error in (([], "dropped"), ([new_ref], "dropped"),
+                            ([dict(old_ref, key_viewpoint="TODO")], "placeholder"),
+                            ([dict(old_ref, published_date="2030-01-01")], "cutoff")):
+            with self.subTest(error=error, count=len(refs)):
+                bad = copy.deepcopy(self.payload)
+                bad["preprocessing"]["public_research"] = refs
+                bad["collector"]["collected_at"] = "2026-12-28T17:45:00Z"
+                self.assertIn(error, str(self.desktop(bad, expect=1)))
+                self.assertEqual(self.files(), prior)
+        self.payload["preprocessing"]["public_research"] = [new_ref, dict(old_ref, key_viewpoint="已订正的摘要")]
+        self.payload["collector"]["collected_at"] = "2026-12-28T17:45:00Z"
+        changes = self.desktop()["changes"]
+        self.assertFalse(changes["ledger_changed"])
+        self.assertEqual(changes["research"], {"added": [new_ref["url"]], "updated": [old_ref["url"]]})
+        self.assertEqual(self.cli("validate", "--work-dir", self.work, "--render")["changes"], changes)
+        for filename in ("research-refs.html", "preprocessing.md", "handoff.json"):
+            published = (self.out / filename).read_text()
+            self.assertIn("已订正的摘要", published)
+            self.assertIn(new_ref["title"], published)
 
     def test_supplement_no_output_cannot_reuse_previous_or_first_attempt(self):
         self.desktop()

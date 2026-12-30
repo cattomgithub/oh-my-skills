@@ -32,6 +32,15 @@ def blocks(prompt):
 
 
 class DesktopPromptTests(unittest.TestCase):
+    def test_collection_channels_share_cutoffs_and_research_rules(self):
+        task = manifest("US-CPI")
+        task.update(lock="test-lock", relevant_refs=["references/data-sources-guide.md"])
+        for prompt in (desktop.build_prompt(task), collect._build_cli_prompt(task, Path("."))):
+            for wording in ("完备率 ≥ 80% 默认高", "55% ≤ 完备率 < 80%", "完备率 < 55%",
+                            "截止日当天", "公布前调查", "consensus", "机构自身预测", "具名转引", "secondary"):
+                self.assertIn(wording, prompt)
+            self.assertNotIn("55%–80%", prompt)
+
     def test_dependency_contract_and_manual_attachments(self):
         task = manifest("US-NET", "US-RETAIL", "CN-GDPGAP", "GL-MONEY")
         text = desktop.build_prompt(task)

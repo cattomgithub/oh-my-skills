@@ -72,6 +72,41 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(self.output.stdout.count("report mandate visible"), 2, self.output.stderr)
         self.assertIn("filters, print and citation", self.output.stdout)
 
+    def test_rejects_unclickable_links_and_css_hidden_references(self):
+        path = self.root / "styles.html"
+        for rule, reason in [
+            (b'a[href^="#audit-"]{pointer-events:none}', "citation not clickable"),
+            (b'[data-research-refs] li{display:none}', "public research reference"),
+            (b'[data-research-refs] time{visibility:hidden}', "public research reference"),
+            (b'[data-research-refs] a{opacity:0}', "public research reference"),
+        ]:
+            with self.subTest(rule=rule):
+                path.write_bytes(sample().replace(b"</style>", rule + b"</style>"))
+                result = self.run_browser(path, "--block-cdn")
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(reason, result.stderr)
+
+    def test_footnotes_follow_rendered_visibility(self):
+        path = self.root / "visibility.html"
+        hidden = b'<a hidden href="#audit-N">[N]</a>'
+        path.write_bytes(sample().replace(b"</figure>", hidden + b"</figure>"))
+        result = self.run_browser(path, "--block-cdn")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stdout.count("filters, print and citation"), 2)
+        path.write_bytes(sample().replace(b"</figure>", b"<sup>[<span>N</span>]</sup></figure>"))
+        result = self.run_browser(path, "--block-cdn")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("unexpected footnote", result.stderr)
+
+    def test_online_chart_rejects_rendered_caption_footnotes(self):
+        path = self.root / "chart-caption.html"
+        path.write_bytes(sample().replace(b'"animation": false',
+                                          b'"title":{"text":"Slope","subtext":"[S] [S0]"}, "animation": false'))
+        result = self.run_browser(path)
+        self.assertIn("[PASS] 390 offline", result.stdout, result.stderr)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("unexpected footnote", result.stderr)
+
     def test_offline_mobile(self):
         self.assertIn("[PASS] 390 offline 1 charts", self.output.stdout, self.output.stderr)
 

@@ -46,4 +46,4 @@ python3 "$tool" deliver "$candidate" --sha256 "$file_sha" --dest "$final_path"
    python3 "$tool" extract "$previous" -o "$editable"
    ```
 
-3. 如需补采且仅有单文件，先按[单文件恢复](./codex-data-pipeline.md#3-补采复算与单文件恢复)对**原件**执行 `restore` 和 `supplement`。在工作副本中更新台账及图文、补齐证据绑定。以该副本作为 `$base`，沿用原任务参数重新执行 STEP 5–6，另存交付。
+3. 如需补采且仅有单文件，先按[单文件恢复](./codex-data-pipeline.md#3-补采复算与单文件恢复)对**原件**执行 `restore` 和 `supplement`。在工作副本中更新台账及图文、补齐证据绑定，保留仍实际引用的研报。旧审阅归档提取时保留原文，重新绑定前须移除摘要、正文与图注中的可见数据脚注。以该副本作为 `$base`，沿用原任务参数重新执行 STEP 5–6，另存交付。

@@ -182,6 +182,52 @@ class HandoffChecks(unittest.TestCase):
         bad_title["preprocessing"]["public_research"][0]["title"] = "   "
         self.validate(bad_title, "Preprocessing")
 
+    def test_public_research_uses_the_frozen_cutoff_and_explicit_timezone(self):
+        ref = self.payload["preprocessing"]["public_research"][0]
+        # The fixture's cutoff is 2026-12-28 18:00 UTC+8, i.e. 10:00 UTC.
+        for value in ("2024-02-29", "2026-12-27", "2026-12-28 18:00 UTC+8",
+                      "2026-12-28T05:00:00-05:00", "2026-12-28T10:00:00Z"):
+            with self.subTest(published=value):
+                ref["published_date"] = value
+                self.validate(self.payload)
+        for value in ("", "2026-02-29", "2026-13-01", "2026-12", "2026-12-28",
+                      "2026-12-28 17:30", "2026-12-29", "2026-12-28T10:00:01Z",
+                      "2026-12-28 05:01 UTC-5", "2026-12-27T12:00:00+20:00"):
+            with self.subTest(published=value):
+                ref["published_date"] = value
+                self.validate(self.payload, "public_research[0].published_date")
+
+    def test_public_research_checks_complete_metadata_before_rendering(self):
+        refs = self.payload["preprocessing"]["public_research"]
+        refs[0].update(topic="", debate_or_framework="")
+        self.validate(self.payload)
+        for key in ("key_viewpoint", "institution", "title"):
+            with self.subTest(key=key):
+                original = refs[0][key]
+                refs[0][key] = "  "
+                self.validate(self.payload, "must be non-empty")
+                refs[0][key] = original
+        for key, value in (("title", "{{title}}"), ("key_viewpoint", "观点 TODO"),
+                           ("topic", "TBD"), ("debate_or_framework", "PLACEHOLDER"),
+                           ("url", "https://www.bis.org/publ/TODO.html")):
+            with self.subTest(key=key, value=value):
+                original = refs[0][key]
+                refs[0][key] = value
+                self.validate(self.payload, "placeholder")
+                refs[0][key] = original
+        refs.append(dict(refs[0], title="同一篇报告的另一标题"))
+        self.validate(self.payload, "duplicate public research URL")
+
+    def test_research_links_apply_the_same_url_privacy_rules_as_the_ledger(self):
+        ref = self.payload["preprocessing"]["public_research"][0]
+        self.assertFalse(checks.private_url(ref["url"]))
+        for url in ("https://www.bis.org/doc?access_token=demo", "https://www.bis.org/doc#%2Ftmp%2Ffile",
+                    "https://www.bis.org/doc?api%5Fkey=demo", "http://localhost/doc", "#audit-XA-01"):
+            with self.subTest(url=url):
+                ref["url"] = url
+                self.assertTrue(checks.private_url(url))
+                self.validate(self.payload, "public_research[0].url")
+
 
 if __name__ == "__main__":
     unittest.main()
