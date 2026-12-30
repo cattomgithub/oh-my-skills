@@ -17,6 +17,29 @@ else:
 
 
 SCHEMA_PATH = Path(__file__).resolve().parents[1] / "references" / "data-handoff.schema.json"
+XA_RULES = (
+    "XA-IRON 查大商所日行情 http://www.dce.com.cn/dce/channel/list/168.html ，无需 API。"
+    "期货选铁矿石，按查询日期和年内交易序号核对相邻两日。前一交易日全合约持仓量最大者优先，"
+    "并列取近月。仅取当日同约结算价，换月不可直接比较。series=DCE-I-SETTLE、contract=iYYMM、"
+    "selection-day、selection-no、trade-no、open-interest 分别为选约日、两日年内交易序号及选约日持仓手数，"
+    "positions 填选约日全部持仓（iYYMM=手数，空格分隔），单位元/吨，标 public 和 free-anonymous。"
+    "162 延时行情只用于交叉核对，缺证保留暂缺。"
+    "沪深 300、恒生指数分别从中证 000300 和恒指公司 HSI 的已渲染日终面板或带日期图表提示读取，排除盘中值。"
+    "GoldSilver 的 Gold PM、Silver (Noon) 及 Westmetall 的 LME Copper Cash-Settlement 为具名二手，"
+    "依个人授权标 secondary、personal-authorized。金银用美元/金衡盎司，铜用美元/公吨。"
+    "授权的 series 依次为 LBMA-GOLD-PM-USD、LBMA-SILVER-USD、LME-CU-CASH。"
+    "标普、纳综、VIX、沪深300、恒指授权行用 SP500、NASDAQCOM、VIXCLS、000300、HSI 和点，"
+    "经 FRED 取数标 secondary。两项 ICE OAS 仅查纽约截止日前滚动三年，按百分数乘 100 得 bp。"
+    "各项仅按冻结用途及来源适用授权，未获许可不可自动采集。"
+)
+GL_RULES = (
+    "全球先行个人专项限 personal-education 和 personal-authorized。GL-BDI 只用具名公开二手来源，"
+    "标 secondary、BDI。GL-SCFI 用上海航运交易研究所（筹）官方 SCFI 综合值，二者按发布日、点。"
+    "GL-PMI 用 S&P Global 官方 J.P.Morgan Global Manufacturing PMI 新闻稿，"
+    "series=JPM-GLOBAL-MFG、调查月、点，排除综合产出和地区 PMI。"
+    "韩国按前 10 日、前 20 日、全月及半导体分列，印度用不变价自然季度同比，台湾用外销订单。"
+    "关税按经济体、商品列公布与生效日，未生效不可写成已生效。"
+)
 # These instructions are shared with the CLI collector.
 CONFIDENCE_RULES = (
     "按未四舍五入的当期完备率评级。完备率 ≥ 80% 默认高，55% ≤ 完备率 < 80% 上限中，完备率 < 55% 上限低。"
@@ -322,8 +345,10 @@ def build_prompt(manifest: dict, *, instructions: str = "", baseline: dict | Non
     for metric in list(codes):
         if metric in validate_report.FORMULAS:
             codes.update(validate_report.FORMULAS[metric][0])
-    rules = [*_calculations(codes), *_china(codes), *_europe(codes, scope.get("purpose") == "personal-education"),
+    rules = [XA_RULES, *_calculations(codes), *_china(codes), *_europe(codes, scope.get("purpose") == "personal-education"),
              *_japan(codes, scope.get("purpose") == "personal-education"), *_policy(codes)]
+    if any(code.startswith("GL-") for code in codes):
+        rules.append(GL_RULES)
     if scope.get("supplements"):
         rules.append("已冻结的 supplements 每项至少一条 input 或 history，查无证据也登记暂缺，不进入当期分母。")
     if scope.get("purpose") == "personal-education":

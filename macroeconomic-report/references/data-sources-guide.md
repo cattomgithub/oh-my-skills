@@ -6,7 +6,7 @@
 
 ## 一、混合取数路由与优先级
 
-优先免费、无账号、无需注册或 API Key 的公开资料。用户已声明的个人研究授权按[中国取数流程](./cn-research.md)、[美国取数流程](./us-research.md)、[欧洲取数流程](./eu-research.md)和[日本取数流程](./jp-research.md)另行记录，不能推广到其他人或商业用途。仅日本采集器可按本人授权使用已配置的 e-Stat API，限 personal-education 和钥匙串中的应用凭据。其他渠道仍不使用登录接口、试用套餐、付费终端、带凭据工具或受限缓存。不得为了取数登录、购买或绕过限制。
+优先免费、无账号、无需注册或 API Key 的公开资料。用户已声明的个人研究授权按[中国取数流程](./cn-research.md)、[美国取数流程](./us-research.md)、[欧洲取数流程](./eu-research.md)、[日本取数流程](./jp-research.md)和[全球取数流程](./global-research.md)另行记录，不能推广到其他人或商业用途。仅日本采集器可按本人授权使用已配置的 e-Stat API，限 personal-education 和钥匙串中的应用凭据。其他渠道仍不使用登录接口、试用套餐、付费终端、带凭据工具或受限缓存。不得为了取数登录、购买或绕过限制。
 
 1. 优先发布方的免费公开表格、统计接口和正式公告。使用无登录会话确认具体数值、单位、统计期、版本、许可及实际可得时间。匿名公开行写 `data-access="free-anonymous"`，依赖个人专项授权的行写 `data-access="personal-authorized"`。主笔自检时核对来源与实际用途是否相符。
 2. 专项规则允许时，可用符合相同条件的具名转引，标 secondary 并保留原机构和实际引用页。若指定源或同口径证据不可得，登记暂缺。仅 US-OIS、XA-MOVE 可按[专项约定](#美国及相关跨资产的取数约定)剔除。
@@ -72,14 +72,18 @@
 
 ### 5. 全球先行指标
 
+[全球采集器](../scripts/gl_sources.py)按冻结清单取数。授权和公开回退路径见[全球先行与跨资产流程](./global-research.md)。
+
 | 研究范围 | 官方发布机构 | 推荐站点 / 检索入口 |
 | --- | --- | --- |
-| 韩国出口与半导体出口（前10日/20日/全月） | 韩国关税厅 (KCS) / MOTIE | `https://www.customs.go.kr/`、`https://english.motie.go.kr/` |
+| 韩国出口与半导体出口（前10日/20日/全月） | 韩国关税厅 (KCS) / MOTIE | `https://www.customs.go.kr/`、`https://english.motir.go.kr/` |
 | 印度实际 GDP（不变价同比） | MoSPI | `https://www.mospi.gov.in/` |
 | 台湾外销订单（含电子产品） | 台湾经济部统计处 (MOEA) | `https://www.moea.gov.tw/` |
 | 关税调整事件（公布日 vs 生效日） | USTR / 中国商务部 / 欧委会 | `https://ustr.gov/`、`https://www.mofcom.gov.cn/`、`https://policy.trade.ec.europa.eu/` |
 
 ### 6. 跨资产指标
+
+[跨资产统一采集器](../scripts/xa_sources.py)覆盖常规 22 项。XA-IRON 使用大商所公开日行情，无需 API。重复的日本行情只需采集一次。
 
 | 资产类别 | 推荐一手源 | 核验要点 |
 | --- | --- | --- |
@@ -151,25 +155,25 @@ OIS 保留来源时区和纽约日期，单位 `%`。按[美国取数流程](./u
 | JP-HHSPEND JP-REALCONS | [日本总务省家计调查](https://www.stat.go.jp/english/data/kakei/156.htm) | Two-or-more-person households，同版消费支出金额与实际同比 |
 | JP-IP | [日本经济产业省 IIP](https://www.meti.go.jp/statistics/tyo/iip/result-1.html)、[e-Stat 月报](https://www.e-stat.go.jp/stat-search/files?page=1&layout=dataset&toukei=00550300&tstat=000001022877&cycle=1&tclass1=000001078035&tclass2val=0) | Production 季调指数月变动，核查基年及速报、确报 |
 | JP-FXINT | [日本财务省外国為替平衡操作](https://www.mof.go.jp/policy/international_policy/reference/feio/index.html) | 保留每次月报起止日，不能强行改为自然月。季度逐日明细仅在披露后使用，零干预须有公告 |
-| GL-PMI | [J.P.Morgan / S&P Global PMI](https://www.spglobal.com/market-intelligence/en/solutions/products/pmi) | J.P.Morgan Global Manufacturing PMI 月报，标题指数 |
-| GL-BDI | [波罗的海交易所干散货指数](https://www.balticexchange.com/en/data-services/market-information0/dry-services.html) | Baltic Dry Index，能免费匿名取得的公开版本及其发布日 |
-| GL-SCFI | [上海航运交易所](https://www.sse.net.cn/index/singleIndex?indexType=scfi) | SCFI 综合指数，区分 CCFI 及单条航线美元运价 |
+| GL-PMI | [J.P.Morgan / S&P Global PMI](https://www.spglobal.com/market-intelligence/en/solutions/products/pmi) | 个人许可与欧元区两项 PMI 相同。仅核对官方 J.P.Morgan Global Manufacturing PMI 新闻稿标题指数与调查月 |
+| GL-BDI | [市況研究社](https://www.shikyo.biz/baltic_dry_index.htm)等具名公开二手来源 | 仅限本人获准采集、保存历史、计算与私人制图的 Baltic Dry Index，记发布日、原发布方和转引方 |
+| GL-SCFI | [上海航运交易研究所（筹）](https://www.sse.net.cn/index/singleIndex?indexType=scfi) | 本人按许可取 SCFI 综合指数，区分 CCFI 及单条航线美元运价 |
 | GL-CBASSETS | [BIS 央行总资产 CBTA](https://data.bis.org/topics/CBTA)、[BIS 批量数据](https://data.bis.org/bulkdownload) | 分别取美国、中国、欧元区、日本央行美元金额，核对频率、断点调整及欧元体系合并范围，禁止再加成员国央行 |
 | GL-MONEY | [美联储 H.6](https://www.federalreserve.gov/releases/h6/current/)、[中国人民银行金融统计](https://www.pbc.gov.cn/diaochatongjisi/)、[ECB 货币总量](https://www.ecb.europa.eu/stats/money_credit_banking/monetary_aggregates/html/index.en.html)、[日本银行 Money Stock](https://www.boj.or.jp/en/statistics/money/ms/index.htm)、[BIS 汇率 XRU](https://data.bis.org/topics/XRU) | 用四地月度未季调货币存量和期末汇率按下文折算，分别披露月均或月末属性。不能用 US-M2 季调值或 CN-M2 同比代替 |
 
 #### 股票、商品及风险偏好
 
-金、银、铜均可直接在公开网页、行情页取得，不强制从交易所或基准管理人官网下载。必须能确认下表同一基准、币种、单位、报价日与时点。MOVE 和两项 OAS 允许使用个人研究授权范围内可核验的具名二手来源。标普 500、纳斯达克综合及 VIX 按个人非商业学习用途查当期及可用历史。转引标 `secondary`，注明原发布方并链接实际使用页。
+金、银、铜均可直接在公开网页、行情页取得，不强制从交易所或基准管理人官网下载。必须能确认下表同一基准、币种、单位、报价日与时点。MOVE 和两项 OAS 允许使用个人研究授权范围内可核验的具名二手来源。金银铜、标普 500、纳斯达克综合、VIX、沪深 300 和恒生指数按本人已确认的个人研究授权采集当期及可用历史，保存、计算与制图只供本人使用。转引标 `secondary`，注明原发布方并链接实际使用页。
 
 | 核验项 | 发布方与检索入口 | 取数定位 |
 | --- | --- | --- |
 | XA-SP500 XA-NASDAQ | [标普道琼斯指数](https://www.spglobal.com/spdji/en/indices/equity/sp-500/)、[Nasdaq COMP](https://indexes.nasdaqomx.com/Index/Overview/COMP) | S&P 500 及纳斯达克综合指数，区别于纳斯达克 100 |
 | XA-CSI300 XA-HSI XA-NIKKEI | [中证指数](https://www.csindex.com.cn/#/indices/family/detail?indexCode=000300)、[恒生指数公司](https://www.hsi.com.hk/en-hk/indexes/all-indexes/index-details/?seriesCode=hsi)、[日本经济新闻社](https://indexes.nikkei.co.jp/en/nkave/index/profile?idx=nk225) | 查 000300、HSI、Nikkei 225 各自价格指数，不使用 ETF、期货或全收益指数代填 |
-| XA-GOLD XA-SILVER | [LBMA 贵金属价格](https://www.lbma.org.uk/prices-and-data/lbma-precious-metal-prices)或同基准的公开行情页，可查[世界黄金协会](https://www.gold.org/goldhub/data/gold-prices)的可见基准数据 | 分别按“LBMA Gold Price PM USD”与“LBMA Silver Price USD”及定价日查行情，保留定价时间与授权版本。核实字段，排除盘中现货价、周均价或其他定盘基准 |
+| XA-GOLD XA-SILVER | [LBMA 贵金属价格](https://www.lbma.org.uk/prices-and-data/lbma-precious-metal-prices)或 [GoldSilver 伦敦日表](https://goldsilver.com/price-charts/historical-london-fix/)，可查[世界黄金协会](https://www.gold.org/goldhub/data/gold-prices)的可见基准数据 | 分别按“LBMA Gold Price PM USD”与“LBMA Silver Price USD”及定价日查行情，保留定价时间与授权版本。核实字段，排除盘中现货价、周均价或其他定盘基准 |
 | XA-COPPER | [伦敦金属交易所 LME Official Prices](https://www.lme.com/en/market-data/reports-and-data/lme-official-prices)或 [Westmetall 日表](https://www.westmetall.com/en/markdaten.php?action=table&field=LME_Cu_cash) | LME Copper，Cash Seller & Settlement。转引核对 Cash-Settlement 栏、币种和日期，不取相邻的 3-month 或 stock |
 | XA-OIL | [美国能源信息署 EIA](https://www.eia.gov/dnav/pet/hist/rwtcd.htm) | Cushing, OK WTI Spot Price FOB 日表，观察日和可得日分记 |
-| XA-IRON | [大连商品交易所](https://www.dce.com.cn/) | 行情数据 → 日行情，取铁矿石 i 系列上一交易日持仓量最大合约（并列选近月）的当日结算价，保留选约及结算快照，不将换月价差解释为当日涨跌 |
-| XA-VIX XA-MOVE | [Cboe VIX 历史数据](https://www.cboe.com/tradable-products/vix/vix-historical-data)、[ICE MOVE 定义](https://developer.ice.com/fixed-income-data-services/catalog/ice-data-indices-move-index)、[公开 MOVE 日表](https://www.investing.com/indices/ice-bofaml-move-historical-data) | MOVE 仅取公开可查交易日的收盘点位，公开转引标 secondary 并注明 ICE、转引页和观察日，保留不连续的已核实日期 |
+| XA-IRON | [大商所日行情](http://www.dce.com.cn/dce/channel/list/168.html)、[延时行情](http://www.dce.com.cn/dce/channel/list/162.html) | 仅用延时页交叉核对。从期货日行情取铁矿石 i 系列上一交易日持仓量最大合约（并列选近月）的当日结算价，保留选约及结算快照，不将换月价差解释为当日涨跌 |
+| XA-VIX XA-MOVE | [Cboe VIX 历史数据](https://www.cboe.com/tradable-products/vix/vix-historical-data)、[ICE MOVE 定义](https://developer.ice.com/fixed-income-data-services/catalog/ice-data-indices-move-index)、[Investing 日表](https://www.investing.com/indices/ice-bofaml-move-historical-data)、[EODData MOVE](https://www.eoddata.com/stockquote/INDEX/MOVE.htm) | MOVE 仅取公开可查交易日的收盘点位，公开转引标 secondary 并注明 ICE、转引页和观察日，保留不连续的已核实日期 |
 | XA-IGOAS XA-HYOAS | ICE Data Indices 经 FRED 发布的 [BAMLC0A0CM](https://fred.stlouisfed.org/series/BAMLC0A0CM) 与 [BAMLH0A0HYM2](https://fred.stlouisfed.org/series/BAMLH0A0HYM2) | 分别为投资级与高收益公司债相对美债基准曲线的 OAS。原单位 % 乘 100 得 bp，已经为 bp 不再换算，仅取研究截止日向前滚动三年，限制下载、输入、图表和统计范围，核对实际可得起点及使用权限 |
 
 #### 美国及相关跨资产的取数约定

@@ -5,7 +5,7 @@
 以实际使用者声明为准。本用户已确认个人非商业学习研究、不公开展示，冻结时写 `"purpose":"personal-education"`，无需重复提问。其他使用者不继承专项授权。商业、对外发布或未明确授权的任务仅用其自身有权使用的来源，不能把个人版直接改为公开版。
 
 - 本用户已说明的专项授权包括 CME FedWatch 页面及数据、ISM 制造业与服务业报告全量分项和行业明细、完整历史及私人可视化、Freddie Mac 30 年固定房贷利率、MOVE 及两项 ICE BofA 美国 OAS 的可用二手来源。依赖这些授权的原始行用 `data-access="personal-authorized"`，在附录注明仅供个人学习研究。不要对其他用户或其他 CME 产品套用授权。
-- 免登录公开行用 `data-access="free-anonymous"`。具名转引同时标 `data-source="secondary"`，注明统计机构、序列和实际链接。权限与来源类型分开。MPT 按[政策规范](./policy-data.md)选入专题并使用个人教育参数。ADP 只取正式月报。标普 500、Nasdaq Composite 和 VIX 按已说明的个人用途使用。
+- 免登录公开行用 `data-access="free-anonymous"`。具名转引同时标 `data-source="secondary"`，注明统计机构、序列和实际链接。权限与来源类型分开。MPT 按[政策规范](./policy-data.md)选入专题并使用个人教育参数。ADP 只取正式月报。标普 500、Nasdaq Composite 和 VIX 等按[全球取数流程](./global-research.md)使用本人的专项授权，查证实际可得窗口。
 - NAR 优先，当期和历史可用同口径具名转引。核全国成屋销售总套数、季调折年和初修版，不假设另有 NAR 抓取授权。房贷可直接用 PMMS 或 FRED MORTGAGE30US。密大三项先查当期摘要，缺字段、需回查初终值或历史时才查数据库。
 - 金银铜可直接查公开网页和行情页面，核对 LBMA 黄金 PM、白银基准或 LME 铜 Cash Seller & Settlement。普通现货、期货和三个月铜不能代填。MOVE 和 OAS 可查具名二手来源，OAS 仍限滚动三年。八项预期按[一致预期规则](./data-sources-guide.md#公布前一致预期)多渠道查找，分别绑定首发数值与原始调查。
 

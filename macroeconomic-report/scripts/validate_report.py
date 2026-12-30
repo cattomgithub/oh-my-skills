@@ -18,13 +18,15 @@ from zoneinfo import ZoneInfo
 
 if __package__:
     from . import report_record, policy_rules, us_calculate, cn_calculate, cn_rules, eu_calculate, eu_rules, legacy_report
-    from . import jp_rules
+    from . import jp_rules, global_rules, xa_iron
 else:
     import cn_calculate
     import cn_rules
     import eu_calculate
     import eu_rules
     import jp_rules
+    import global_rules
+    import xa_iron
     import legacy_report
     import report_record
     import policy_rules
@@ -399,6 +401,8 @@ def market_zone(metric, urls, reference):
 
 def public_source(metric, role, source_type, urls):
     """Check routes offline. Permission and actual use are checked separately."""
+    if metric == xa_iron.METRIC:
+        return source_type in {"", "public"} and len(urls) == 1 and urls[0] in xa_iron.SOURCES
     if source_type == "derived":
         return (metric not in PUBLIC_OPTIONAL | {"US-FEDWATCH"}
                 and (metric not in jp_rules.SUPPLEMENTS or metric == "JP-ACTCAPEX")
@@ -408,6 +412,8 @@ def public_source(metric, role, source_type, urls):
         return False
     if not jp_rules.source_ok(metric, role, source_type, urls):
         return False
+    if metric in global_rules.GL_SERIES:
+        return all(global_rules.source_ok(metric, source_type, url) for url in urls)
     if metric != cn_rules.TMA and any(cn_rules.tma_url(url) for url in urls):
         return False
     if metric == "US-FEDWATCH":
@@ -534,6 +540,9 @@ class Validation:
                     check(not self.as_of or released <= self.as_of, "publication after report cutoff")
                 valid_source = public_source(metric, tr.get("data-role"), tr.get("data-source"), urls)
                 check(valid_source, f"{metric} requires its specified public source")
+                if metric == xa_iron.METRIC:
+                    check(xa_iron.ledger_ok(tr, period, number, unit),
+                          "expected DCE iron settlement and prior trading day's maximum open interest contract")
                 if metric in jp_rules.SURVEYS and tr.get("data-role") == "consensus":
                     check(jp_rules.disclosed(agency), "Japanese consensus needs a named source")
                 if metric == "XA-USDJPY":
@@ -566,6 +575,9 @@ class Validation:
                                                  tr.get("data-source"), urls, tr.get("data-series")),
                               "China source, indicator and authorization must match")
                     personal = self.scope.get("purpose") == "personal-education"
+                    if valid_source and metric in global_rules.PERSONAL_GRANTS:
+                        global_rules.check_access(metric, access, tr.get("data-source"), urls,
+                                                  tr.get("data-series"), unit, number, period, agency, released, check)
                     if valid_source and metric == jp_rules.NIKKEI:
                         check(jp_rules.nikkei_access(tr.get("data-source"), urls, access),
                               "Nikkei 225 authorization must match the daily source")
@@ -748,10 +760,7 @@ class Validation:
         if not self.as_of:
             return
         end = self.as_of.astimezone(ZoneInfo("America/New_York")).date()
-        try:
-            start = end.replace(year=end.year - 3)
-        except ValueError:  # February 29
-            start = end.replace(year=end.year - 3, day=28)
+        start = global_rules.oas_first(end)
         for row in self.rows.values():
             if row.status == "missing":
                 continue
@@ -762,7 +771,7 @@ class Validation:
                     day = None
                 self.require(day and day.isoformat() == row.period and day <= end
                              and row.released and day <= row.released.astimezone(ZoneInfo("America/New_York")).date()
-                             and (row.metric not in OAS or day > start)
+                             and (row.metric not in OAS or day >= start)
                              and row.unit == ("bp" if row.metric in OAS else "点") and row.number is not None,
                              "MarketPricing", f"{row.key}: check trading date, unit and three-year OAS window")
             if row.metric == "US-ISSUE" and row.node.get("data-role") in {"", "current", "history"}:

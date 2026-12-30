@@ -89,6 +89,11 @@ def row(
         text, basis, origin = "暂缺", "无可靠公布前调查或同版证据", "—"
     else:
         released = released or "2025-02-07 22:00 UTC"
+        if metric == "XA-IRON":
+            public_url = "http://www.dce.com.cn/dce/channel/list/168.html"
+            attrs += (' data-series="DCE-I-SETTLE" data-contract="i2505" data-selection-day="2025-02-06"'
+                      ' data-selection-no="19" data-trade-no="20" data-open-interest="321"'
+                      ' data-positions="i2505=321 i2509=100"')
         text, basis = str(value) + unit, "合成值，时间为模拟发布与检索"
         if key in ("P", "Pprev"):
             attrs += ' data-input-kind="forward-pricing"'

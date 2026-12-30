@@ -11,6 +11,32 @@ PYTHONDONTWRITEBYTECODE=1 MACRO_BROWSER_SKILL="$HOME/.codex/skills/design-taste-
 
 不设置 `MACRO_BROWSER_SKILL` 时会跳过七项浏览器检查。完整验收要求这些检查实际运行。测试使用[合成研究材料](fixtures/source.txt)及[报告样本](report_samples.py)，所有数字、机构和观测时间均为虚构。样本中的网址用于检查格式。
 
+## 恢复 XA-IRON 网页采集
+
+2026-12-30，在下方全球先行与跨资产验收后恢复。按[日行情流程](../references/global-research.md#铁矿石日行情)取数。完整回归 396 项通过，含新增的 11 项铁矿石测试和原有 7 项浏览器测试，无跳过。没有申请或调用交易所 API。
+
+- 使用 Chrome 正常访问大商所[延时行情](http://www.dce.com.cn/dce/channel/list/162.html)和[日行情](http://www.dce.com.cn/dce/channel/list/168.html)。日表默认已显示下一交易日，显式选择四个已完成的交易日后分别核对持仓和结算数据。未在仓库保存真实行情。
+- 使用官网可见表整理的 4 日 48 条合约记录及 4 条总计回读，得到 3 期连续结算候选。与其他来源联合运行得到 XA 22/22，69 条候选，行号唯一且所有引用完整。精确可得时刻仍需核查。
+- 本机隔离 Chrome 请求大商所返回 HTTP 412，使用正常浏览器可读原表和离线回读完成实测。隔离浏览器的日期切换和拆分表解析另用合成页面验证。不能据此断言全自动访问稳定。
+
+## 全球先行与跨资产采集（恢复铁矿石前）
+
+2026-12-30，基于 `fed1e27`。完整回归 385 项通过，含新增 47 项及既有 7 项隔离 Chrome 验收，0 跳过。按[全球先行与跨资产流程](../references/global-research.md)运行。原目录保持 243 个编号，GL 12 个、XA 22 个。以下是本次来源及程序验收结果，不是任意历史时点的可得性证明。
+
+```sh
+.venv/bin/python -B macroeconomic-report/scripts/gl_sources.py --catalog
+.venv/bin/python -B macroeconomic-report/scripts/xa_sources.py --catalog
+.venv/bin/python -B macroeconomic-report/scripts/gl_sources.py --purpose personal-education --browser --periods 3
+.venv/bin/python -B macroeconomic-report/scripts/xa_sources.py --purpose personal-education --periods 3
+```
+
+- 全球一次联合测试读取 12 项，得到 26 行候选，编号唯一，合计引用均存在。测试混合使用联网分量、官方原件和原文摘录。另实测 BDI 三期、SCFI 两期、MoSPI 目录及三季度 PDF 和中国关税公告。美欧关税的适用商品和分阶段生效安排须逐件核对。
+- 韩国官方站直连中断，台湾统计处和 S&P Global 的自动请求遇到 HTTP 403。韩国四项及台湾外销订单用官方可见文本回读，含工作日和电子产品分项。用正常浏览器从发布目录取得全球制造业 PMI 原稿，离线读取 2026 年 11 月调查月、12 月 1 日 16 时 UTC 禁发截止。没有把站点拒绝计为自动采集成功。
+- 流动性另实测三期 42 行，其中 6 行合计、36 行输入。BIS 四地月度资产至 9 月，10 月缺中国分量。货币代理至 11 月，H.6 直连 403 后 FRED M2NS 表可取得未季调余额，人行工作簿与 ECB M3 的版本可得时刻待核。
+- XA 联网三期取得 21 项、66 行候选，含复算所需的额外共同日分量，未请求 XA-IRON。日债候选止于 12 月 25 日，与美债的最近共同日为 24 日。可查到的 GoldSilver 金银 PM/Noon 截至 23 日，EIA 库欣 WTI 截至 22 日。仍应回查最新版本和发布时间。
+- 单独扩大至 23 期，使用 Python Playwright 1.66.1 和本机隔离 Chrome 读取沪深 300、恒指官网面板及图表提示，各取得 23 个带日期点位。MOVE 的 Investing 路径不可用，EODData 读到 10 期，缺失日期未填补。
+- 已核对冻结任务、用途与来源、错误基准及复算链。退出码 2 搭配完整 JSON 表示须继续核验。未调用真实模型生成完整报告。
+
 ## 日本原件回退、账面持仓与预期分级
 
 2026-12-30，基于 `81e29a2` 调整。完整测试 338 项通过，含日本专项 90 项、隔离 Chrome 7 项，0 跳过。正式目录仍为 243 个编号，日本主项 30 个，十项研究补充单列。以下为当日检查记录，复测时统计期和版本会变化。

@@ -1,0 +1,252 @@
+"""Public index panels, London metal benchmarks and ICE MOVE for private research."""
+from __future__ import annotations
+
+import csv
+import re
+from datetime import date, datetime
+from decimal import Decimal
+from http.client import HTTPException
+from zoneinfo import ZoneInfo
+
+if __package__:
+    from . import global_rules, xa_browser as browser
+    from .policy_tables import Tables, csv_rows
+else:
+    import global_rules
+    import xa_browser as browser
+    from policy_tables import Tables, csv_rows
+
+
+SOURCES = {
+    "XA-CSI300": browser.CSI, "XA-HSI": browser.HSI,
+    "XA-GOLD": browser.METALS, "XA-SILVER": browser.METALS,
+    "XA-COPPER": browser.COPPER, "XA-MOVE": browser.MOVE,
+}
+INDEXES = {"XA-CSI300", "XA-HSI"}
+SPECS = global_rules.XA_SERIES | {"XA-MOVE": ("MOVE", "点")}
+AMOUNT = r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,8})?"
+CLOSE = r"(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}"
+CHI = ZoneInfo("Asia/Shanghai")
+HKT = ZoneInfo("Asia/Hong_Kong")
+LON = ZoneInfo("Europe/London")
+
+
+def catalog():
+    routes = {m: dict(source=u, series=SPECS[m][0], unit=SPECS[m][1],
+                      source_type="public" if m in INDEXES else "secondary")
+              for m, u in SOURCES.items()}
+    routes["XA-MOVE"]["fallback"] = browser.EOD
+    return routes
+
+
+def price(text):
+    if not re.fullmatch(AMOUNT, text) or Decimal(text.replace(",", "")) <= 0:
+        raise ValueError("invalid positive quote")
+    return text.replace(",", "")
+
+
+def observation(metric, day, value, **details):
+    series, unit = SPECS[metric]
+    if day.weekday() >= 5:
+        raise ValueError("unexpected weekend quote")
+    return dict(metric=metric, period=day.isoformat(), series=series, value=price(value), unit=unit, **details)
+
+
+def panel(metric, text):
+    """Require the exact price-index panel and a post-close local clock."""
+    text = " ".join(text.split())
+    if metric == "XA-CSI300":
+        # On the live page, the two-decimal level and absolute change can be adjacent.
+        if "沪深300指数 (000300)" not in text:
+            raise ValueError("wrong CSI index")
+        stamp, close, change, previous = single(
+            rf"更新日期[:：]\s*(\d{{4}}-\d\d-\d\d \d\d:\d\d)\s+({CLOSE})\s*"
+            rf"([+-]?{CLOSE})\s*\([+-]?\d+\.\d+%\)\s+昨收[:：]\s*({CLOSE})", text)
+        at = datetime.strptime(stamp, "%Y-%m-%d %H:%M").replace(tzinfo=CHI)
+        settled = at.strftime("%H:%M") == "15:00"
+    else:
+        close, change, previous, high, low, stamp = single(
+            rf"Hang Seng Index\s+({CLOSE})\s+[+-]?\d+\.\d+%\s+([+-]?{CLOSE})\s+"
+            rf"Previous Close\s+({CLOSE})\s+Today High\s+({CLOSE})\s+Today Low\s+({CLOSE})\s+"
+            r"Updated:\s*(\d{1,2} \w+ \d{4} \d\d:\d\d) HKT", text)
+        at = datetime.strptime(stamp, "%d %b %Y %H:%M").replace(tzinfo=HKT)
+        settled = "16:08" <= at.strftime("%H:%M") <= "16:10"
+        check_range(close, low, high)
+    if Decimal(price(close)) - Decimal(price(previous)) != Decimal(change.replace(",", "")):
+        raise ValueError("index level and daily change disagree")
+    return at, close if settled else None
+
+
+def single(pattern, text):
+    hits = re.findall(pattern, text)
+    if len(hits) != 1:
+        raise ValueError("missing or ambiguous index quote")
+    return hits[0]
+
+
+def check_range(close, low, high):
+    if not Decimal(price(low)) <= Decimal(price(close)) <= Decimal(price(high)):
+        raise ValueError("close outside daily range")
+
+
+def index_rows(raw, metric):
+    """Read official visible text plus dated tooltips or checked closing-value exports."""
+    if metric not in INDEXES:
+        raise ValueError("expected a price index")
+    text = raw.decode("utf-8-sig")
+    if text.startswith("series,date,close"):
+        for row in csv_rows(raw):
+            day = date.fromisoformat(row["date"])
+            if (list(row) != ["series", "date", "close"] or row["series"] != SPECS[metric][0]
+                    or day.isoformat() != row["date"]):
+                raise ValueError("wrong index history")
+            yield observation(metric, day, row["close"], basis="官网价格指数收盘，核对日表时间")
+        return
+    snapshot, *points = text.split(browser.TOOLTIP)
+    at, close = panel(metric, snapshot)
+    if close:
+        yield observation(metric, at.date(), close, quoted=at.isoformat(), basis="官网价格指数收盘候选，保留页面更新时点")
+    for point in points:
+        label = " ".join(point.split())
+        if metric == "XA-CSI300":
+            day, high, low, value = single(
+                rf"^沪深300\(000300\) (\d{{4}}-\d\d-\d\d) 开：{AMOUNT} 高：({AMOUNT}) "
+                rf"低：({AMOUNT}) 收：({AMOUNT})(?: |$)", label)
+            check_range(value, low, high)
+            day = date.fromisoformat(day)
+        else:
+            day, value = single(rf"^(\d{{1,2}}-\d{{1,2}}-\d{{4}}) Hang Seng Index ({CLOSE})$", label)
+            day = datetime.strptime(day, "%d-%m-%Y").date()
+        # The last plotted point may still be intraday. Require the dated panel for it.
+        if day == at.date() and close and price(value) != price(close):
+            raise ValueError("latest chart point disagrees with closing panel")
+        if day < at.date():
+            yield observation(metric, day, value, basis="官网一年期图表逐日提示框，核对收盘及发布时间")
+
+
+def matching_tables(page, header):
+    matches = [t for t in page.tables if t and [h.casefold() for h in t[0]] == header]
+    if not matches:
+        raise ValueError("missing exact market table columns")
+    for table in matches:
+        for row in table[1:]:
+            if not any(row) or row == table[0]:
+                continue
+            if len(row) != len(header):
+                raise ValueError("ragged market table")
+            yield row
+
+
+def precious(raw, codes):
+    page = Tables(raw)
+    if "london fix" not in " ".join(page.words).lower():
+        raise ValueError("not the London Fix archive")
+    seen = {}
+    for row in matching_tables(page, ["date", "gold am", "gold pm", "silver (noon)"]):
+        day = datetime.strptime(row[0], "%d %b %Y").date()
+        # The latest session may be repeated in a separate summary table.
+        if day in seen:
+            if seen[day] != row:
+                raise ValueError("conflicting London fixes")
+            continue
+        seen[day] = row
+        for metric, col, clock in (("XA-GOLD", 2, "15:00"), ("XA-SILVER", 3, "12:00")):
+            if metric in codes and row[col] not in {"", "—", "-", "N/A"}:
+                yield observation(metric, day, row[col], basis=f"GoldSilver 转引 LBMA，伦敦 {clock} 拍卖",
+                                  auction_local=clock)
+
+
+def copper(raw, year=None):
+    page = Tables(raw)
+    header = ["date", "lme copper cash-settlement", "lme copper 3-month", "lme copper stock"]
+    for row in matching_tables(page, header):
+        day = datetime.strptime(row[0], "%d. %B %Y").date()
+        if year and day.year != year:
+            raise ValueError("Westmetall quote year does not match request")
+        if row[1] not in {"", "—", "-", "N/A"}:
+            yield observation("XA-COPPER", day, row[1], basis="Westmetall 转引 LME Copper Cash-Settlement")
+
+
+def move(raw, eod=False):
+    page = Tables(raw)
+    if eod:
+        title = r"\bINDEX,\s*MOVE End of Day and Historical Quotes"
+        header = ["date", "open", "high", "low", "close", "volume"]
+        fmt, col, source = "%d %b %y", 4, "EODData"
+    else:
+        title = r"\bICE BofA(?:ML)? MOVE(?: Index)? Historical"
+        header = ["date", "price", "open", "high", "low", "change %"]
+        fmt, col, source = "%b %d, %Y", 1, "Investing.com"
+    if not re.search(title, " ".join(page.words), re.I):
+        raise ValueError("unidentified MOVE index")
+    for row in matching_tables(page, header):
+        day = datetime.strptime(row[0], fmt).date()
+        if row[col] not in {"", "-", "N/A"}:
+            check_range(row[col], row[3 if eod else 4], row[2 if eod else 3])
+            yield observation("XA-MOVE", day, row[col], basis=f"{source} 转引 ICE MOVE 收盘点位")
+
+
+def by_cutoff(rows, as_of):
+    # A later download may include the cutoff day's final close even when the
+    # task was frozen before settlement. These bounds never establish release.
+    schedule = {"XA-CSI300": (CHI, "15:00"), "XA-HSI": (HKT, "12:08"),
+                "XA-COPPER": (LON, "12:35")}
+    for row in rows:
+        zone, clock = schedule.get(row["metric"], (LON, row.get("auction_local")))
+        cutoff = as_of.astimezone(zone)
+        if (clock and cutoff.date().isoformat() == row["period"] and cutoff.strftime("%H:%M") < clock
+                and not row.get("quoted")):
+            continue
+        yield row
+
+
+def read(reader, url, parser, *, render=False, secondary=True):
+    try:
+        args = reader.args
+        if render and url not in args.files and not args.offline and not args.no_browser:
+            try:
+                raw = browser.render(url, args.periods, args.as_of)
+                reader.record(url, raw)
+            except browser.Unavailable:
+                if url in (browser.CSI, browser.HSI):
+                    raise
+                raw = reader.get(url)
+        else:
+            if url in (browser.CSI, browser.HSI) and url not in args.files:
+                raise ValueError("dynamic index page requires browser or saved evidence")
+            raw = reader.get(url)
+        n = reader.add(url, by_cutoff(parser(raw), args.as_of), secondary=secondary)
+        if not n:
+            raise ValueError("no eligible quotes")
+        return n
+    except (OSError, ValueError, ArithmeticError, LookupError, HTTPException, csv.Error) as exc:
+        reader.fail(url, exc)
+        return 0
+
+
+def collect(reader):
+    args, codes = reader.args, reader.codes
+    if args.purpose != "personal-education":
+        return
+    for metric in sorted(codes & INDEXES):
+        url = SOURCES[metric]
+        count = read(reader, url, lambda raw: index_rows(raw, metric), render=True, secondary=False)
+        if count < args.periods:
+            reader.browser_tasks.append(dict(metrics=[metric], source=url,
+                action=f"核对官网收盘与休市日。可用 --file 导入核准的 series,date,close CSV，代码 {SPECS[metric][0]}。"))
+    if codes & {"XA-GOLD", "XA-SILVER"}:
+        read(reader, browser.METALS, lambda raw: precious(raw, codes), render=True)
+    if "XA-COPPER" in codes:
+        year = args.as_of.astimezone(LON).year
+        count = 0
+        for y in range(year, year - 2 - args.periods // 240, -1):
+            annual = browser.COPPER + f"&year={y}"
+            url = (browser.COPPER if y == year and annual not in args.files
+                   and (browser.COPPER in args.files or year == datetime.now(LON).year) else annual)
+            count += read(reader, url, lambda raw: copper(raw, y))
+            if count >= args.periods:
+                break
+    if "XA-MOVE" in codes:
+        count = read(reader, browser.MOVE, move, render=True)
+        if count < args.periods:
+            read(reader, browser.EOD, lambda raw: move(raw, eod=True), render=True)

@@ -1,0 +1,227 @@
+"""DCE iron ore. Pick iYYMM from the preceding trading day's complete open interest table."""
+from __future__ import annotations
+
+import csv
+import io
+import json
+import re
+from datetime import date, timedelta
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
+
+METRIC = "XA-IRON"
+SERIES = "DCE-I-SETTLE"
+URL = "http://www.dce.com.cn/dce/channel/list/168.html"
+DELAYED = "http://www.dce.com.cn/dce/channel/list/162.html"
+SOURCES = (URL, URL.replace("http:", "https:"))
+ZONE = ZoneInfo("Asia/Shanghai")
+HEADER = ["date", "ordinal", "contract", "open_interest", "settlement", "previous_settlement", "change"]
+REVIEW = ("查大商所行情统计 → 日行情 → 期货 → 铁矿石。逐日核对查询日期、本年第几个交易日、"
+          "全部 i 合约及总计。前一交易日持仓最大者优先，并列选近月。"
+          "用当日同约结算价，延时行情只作核对。可用 --file 回读日表，缺证记暂缺。")
+
+
+def contract_month(code, day):
+    if not re.fullmatch(r"i\d{2}(?:0[1-9]|1[0-2])", code):
+        raise ValueError("expected an iYYMM futures contract")
+    # Expand the two-digit year relative to the observation, including Dec/Jan rolls.
+    year = day.year + (int(code[1:3]) - day.year) % 100
+    months = 12*(year-day.year) + int(code[3:])-day.month
+    if not 0 <= months <= 12:
+        raise ValueError("expired or unrelated delivery month")
+    return months
+
+
+def integer(text, signed=False):
+    if not re.fullmatch((r"[+-]?" if signed else "") + r"(?:\d+|\d{1,3}(?:,\d{3})+)", text):
+        raise ValueError("invalid DCE quantity")
+    return int(text.replace(",", ""))
+
+
+def price(text):
+    if text in {"", "-", "--", "—"}:
+        return None
+    if not re.fullmatch(r"(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?", text):
+        raise ValueError("invalid DCE settlement")
+    value = Decimal(text.replace(",", ""))
+    if value <= 0:
+        raise ValueError("non-positive DCE settlement")
+    return value
+
+
+def displayed(day):
+    """DCE renders the two frozen columns separately from the scrollable prices."""
+    tables = day["tables"]
+    if len(tables) != 4:
+        raise ValueError("expected two pairs of DCE header and body tables")
+    groups = {}
+    for headers, body in (tables[:2], tables[2:]):
+        header, = headers
+        labels = [v.strip() for v in header]
+        if any(len(r) != len(labels) for r in body):
+            raise ValueError("ragged DCE snapshot")
+        for name in ("品种名称", "合约", "持仓量", "结算价", "前结算价", "持仓量变化"):
+            if name in labels:
+                if name in groups or labels.count(name) != 1:
+                    raise ValueError("duplicate DCE header")
+                groups[name] = [r[labels.index(name)].strip() for r in body]
+    for name, code, oi, settle, previous, change in zip(
+            *(groups[k] for k in ("品种名称","合约","持仓量","结算价","前结算价","持仓量变化")), strict=True):
+        if name == "总计" and not code:
+            code = "TOTAL"
+        elif name != "铁矿石":
+            raise ValueError("select iron ore futures only")
+        yield [day["date"], str(day["ordinal"]), code, oi, settle, previous, change]
+
+
+def snapshots(raw):
+    """Accept captured tables or reviewed extracts of the same official daily sheets."""
+    text = raw.decode("utf-8-sig")
+    if text.lstrip().startswith("["):
+        days = json.loads(text)
+        records = (fields for day in days for fields in displayed(day))
+    else:
+        records = csv.reader(io.StringIO(text), strict=True)
+        if next(records, None) != HEADER:
+            raise ValueError("expected " + ",".join(HEADER))
+    books = {}
+    for fields in records:
+        day, ordinal, code, oi, settle, previous, change = [s.strip() for s in fields]
+        d = date.fromisoformat(day)
+        n = integer(ordinal)
+        if d.isoformat() != day or d.weekday() >= 5 or not 1 <= n <= d.timetuple().tm_yday:
+            raise ValueError("invalid DCE trading day or annual ordinal")
+        book = books.setdefault(d, dict(ordinal=n, contracts={}))
+        if n != book["ordinal"]:
+            raise ValueError("different DCE ordinals on the same day")
+        if code == "TOTAL":
+            if "total" in book:
+                raise ValueError("duplicate DCE totals")
+            book["total"] = integer(oi)
+            book["change"] = integer(change, True)
+            continue
+        code = code.lower()
+        contract_month(code, d)
+        if code in book["contracts"]:
+            raise ValueError("duplicate DCE contract")
+        book["contracts"][code] = dict(oi=integer(oi), change=integer(change, True),
+                                       settle=price(settle), previous=price(previous))
+    for book in books.values():
+        rows = book["contracts"].values()
+        if (not book.get("total") or sum(r["oi"] for r in rows) != book["total"]
+                or sum(r["change"] for r in rows) != book["change"]):
+            raise ValueError("incomplete DCE snapshot or inconsistent totals")
+    return books
+
+
+def adjacent(before, now, prior_no, current_no):
+    if not (before < now and before.weekday() < 5 and now.weekday() < 5
+            and 1 <= prior_no <= before.timetuple().tm_yday and 1 <= current_no <= now.timetuple().tm_yday):
+        return False
+    if before.year == now.year:
+        return current_no == prior_no + 1
+    # The ordinal restarts on New Year. Require the last December weekday
+    # and the first January session, plus the inter-day checks below.
+    last = date(before.year, 12, 31)
+    last -= timedelta(days=max(0, last.weekday()-4))
+    return before == last and now.year == before.year+1 and now.month == 1 and current_no == 1
+
+
+def winner(positions, day):
+    if not positions or max(positions.values()) <= 0:
+        raise ValueError("no open iron futures on selection day")
+    return min(positions, key=lambda c: (-positions[c], contract_month(c, day)))
+
+
+def ledger_ok(node, period, number, unit):
+    """Recheck the exact selected month against the disclosed prior-day position snapshot."""
+    try:
+        before, now = date.fromisoformat(node.get("data-selection-day")), date.fromisoformat(period)
+        items = node.get("data-positions").split()
+        positions = {}
+        for item in items:
+            code, oi = item.split("=")
+            if code in positions:
+                return False
+            positions[code] = integer(oi)
+        contract = winner(positions, before)
+        contract_month(contract, now)
+        return (node.get("data-series") == SERIES and node.get("data-contract") == contract
+                and before.isoformat() == node.get("data-selection-day")
+                and positions[contract] == integer(node.get("data-open-interest"))
+                and adjacent(before, now, integer(node.get("data-selection-no")), integer(node.get("data-trade-no")))
+                and unit == "元/吨" and number is not None and number > 0)
+    except (ValueError, TypeError):
+        return False
+
+
+def choose(before, prior, now, current):
+    if not adjacent(before, now, prior["ordinal"], current["ordinal"]):
+        raise ValueError("non-adjacent DCE trading days")
+    old = prior["contracts"]
+    positions = {k: v["oi"] for k,v in old.items()}
+    code = winner(positions, before)
+    today = current["contracts"]
+    if code not in today or today[code]["settle"] is None:
+        raise ValueError("selected contract has no current settlement")
+    for c in old.keys() & today.keys():
+        quote = today[c]
+        if quote["oi"] - quote["change"] != old[c]["oi"]:
+            raise ValueError("open interest change does not reconcile")
+        if quote["previous"] is not None and quote["previous"] != old[c]["settle"]:
+            raise ValueError("prior settlement does not reconcile")
+    if today[code]["previous"] is None or old[code]["settle"] is None:
+        raise ValueError("missing previous settlement of selected contract")
+    return dict(metric=METRIC, series=SERIES, unit="元/吨", period=str(now),
+                agency="大连商品交易所", contract=code, value=str(today[code]["settle"]),
+                selection_day=str(before), selection_no=prior["ordinal"], trade_no=current["ordinal"],
+                open_interest=positions[code], positions=" ".join(f"{k}={v}" for k,v in sorted(positions.items())),
+                previous_settlement=str(old[code]["settle"]),
+                basis=f"{before} 持仓最大 {code}（{old[code]['oi']} 手，并列取近月），{now} 同约结算价")
+
+
+def collect(reader):
+    args = reader.args
+    url = next((u for u in SOURCES if u in args.files), URL)
+    try:
+        if url in args.files:
+            raw = reader.get(url)
+        elif args.offline or args.no_browser:
+            raise ValueError("need DCE daily sheets or an anonymous browser")
+        else:
+            if __package__:
+                from . import xa_iron_browser
+            else:
+                import xa_iron_browser
+            data = xa_iron_browser.capture(args.as_of, args.periods)
+            raw = reader.record(url, json.dumps(data, ensure_ascii=False).encode())
+        books = snapshots(raw)
+        cutoff = args.as_of.astimezone(ZONE)
+        # A futures trading day is not the night session's wall-clock date.
+        days = sorted(d for d in books if d < cutoff.date() or
+                      d == cutoff.date() and cutoff.hour >= 15)
+        if len(days) < 2:
+            raise ValueError("need both the previous and current daily futures tables")
+        rows = []
+        for before, now in zip(days, days[1:]):
+            try:
+                row = choose(before, books[before], now, books[now])
+            except ValueError as exc:
+                reader.issues[METRIC+"/"+str(now)] = str(exc)
+                continue
+            if rows and rows[-1]["period"] == str(before):
+                row["roll"] = rows[-1]["contract"] != row["contract"]
+                if row["roll"]:
+                    row["basis"] += "，换月，不作跨合约涨跌比较"
+            rows.append(row)
+        if not rows or rows[-1]["period"] != str(days[-1]):
+            reader.issues[METRIC] = "最新查询日缺少可复核的选约或结算证据，旧记录仅作历史"
+            for row in rows:
+                row["role"] = "history"
+        count = reader.add(url, rows)
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError, OSError, csv.Error, ArithmeticError) as exc:
+        reader.fail(url, exc)
+        count = 0
+    if count < args.periods or METRIC in reader.issues:
+        reader.browser_tasks.append(dict(metrics=[METRIC], source=url, fallback=DELAYED, action=REVIEW))

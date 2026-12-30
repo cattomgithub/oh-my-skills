@@ -1,0 +1,90 @@
+# 全球先行与跨资产取数
+
+## 使用范围
+
+按[指标目录](./metric.md#全球先行指标)和[来源指南](./data-sources-guide.md)冻结任务。本用户在 2026-12-30 确认下列许可用于个人非商业学习。现有许可包括可用的公开历史采集、个人保存、计算、私人报告及图表。范围仅限下列产品和来源，不转授给其他人，不公开展示或分发，不借用登录凭据。本人使用时冻结 `purpose="personal-education"`。其他使用者不继承。没有专项用途时，采集器仍处理无须这些授权的公开统计和派生项。
+
+- 全球 BDI 的许可限公开具名二手来源，SCFI 限官方综合点位，全球制造业 PMI 与本人已有的两项欧元区 PMI 授权范围一致，优先查官方新闻稿。无须订购完整数据库。
+- 金、银、铜用下表同基准行情。标普 500、纳斯达克综合、VIX、沪深 300 和恒生指数均按本人在相应来源获准的范围使用。日经 225、MOVE、两项 ICE BofA OAS 延续[日本](./jp-research.md#相关行情与全球分量)和[美国](./us-research.md#用途与来源)原有条款。
+- XA-IRON 取大商所免登录公开日表，不用注册 API。证据不全时保留当期缺失和原因。仅 XA-MOVE 在核实查无当期公开值后可按[规则](./data-sources-guide.md#美国及相关跨资产的取数约定)说明并剔除。
+- 依赖许可的原始行用 `access=personal-authorized`。与来源类型分开，具名转引用 `source_type=secondary`，列明发布方、转引方和实际取值网址。普通匿名原件用 `free-anonymous`。复算行用 `derived`，只链接分量，不带原始访问标签。校验器检查范围、来源、序列和单位。申请入口、付费终端或其他同名产品都不在本授权范围内。
+
+## 调用和回读
+
+在技能目录用已具备依赖的 Python。HTML、CSV、XML 和公开 API 无须注册。解析全球新闻稿 PDF 用 `pypdf`，需要动态页面时使用可选 Python `playwright` 和本机 Chrome，无用户配置、无登录。CLI 在标准输出写 JSON。正式任务读取已冻结的 manifest，不能覆写用途、截止时间或扩大范围。
+
+```sh
+python3 -B scripts/xa_sources.py --manifest "$manifest" --periods 23
+python3 -B scripts/gl_sources.py --manifest "$manifest" --periods 3 --browser
+```
+
+所有任务运行 [xa_sources.py](../scripts/xa_sources.py)。仅在范围含 GL 时运行 [gl_sources.py](../scripts/gl_sources.py)。期数按问题所需调节，示例 23 个交易日不代表所有市场的自然月。单独诊断时可选 `--catalog`、`--metrics`、带时区的 `--as-of`、`--purpose` 和 `--periods`。两者均支持重复 `--file URL FILE` 指定确切来源及其原件，`--offline` 禁止网络及浏览器。全球采集可用重复 `--url URL` 定位已经发现的官方原稿，跨资产用 `--no-browser` 禁用自动浏览器。不要将网页中的脚本、宏、请求凭据或登录缓存作为数据。
+
+```sh
+python3 -B scripts/gl_sources.py --purpose personal-education --browser --metrics GL-PMI GL-SCFI GL-BDI
+python3 -B scripts/xa_sources.py --purpose personal-education --metrics XA-CSI300 XA-HSI --periods 23
+python3 -B scripts/gl_sources.py --manifest "$manifest" --metrics GL-PMI --periods 1 --offline --file "$permalink" "$pdf"
+```
+
+1. 仅在 `candidate_only` 结果中选择能够回查原件的行。核 `requested`、`rows`、`missing`、`evidence`、`issues`、`attempts`、`browser_tasks`。退出码 2 提示仍需复核或参数不合法，先看是否存在完整 JSON。历史零散时核交易日和版本，不能插值。新旧数值相同也需核对是否为过期行情。
+2. 浏览器未装或直连失败时，采集模型依据返回的入口和检索词，用公开网页工具查原始公告。遇登录、验证码或拒绝即停止该路径。可将合规取得的公开原件或页面可见文本保存在任务 evidence 下，用原稿 URL 回读。在报告中只列实际来源。不能将目录、搜索摘要、文件路径或浏览器快照哈希当作数值证据。
+3. 分清统计期、报价时刻 `quoted`、版本可得时刻 `released` 和检索时间 `retrieved`。程序按可验证的时间过滤。只有日级版本信息的时间上界（`precision=day`）只用于筛选，不能当作精确发布时刻。未确定可得时刻的候选需查原件及发布日历，不得用检索时刻或常规延迟代替。早于原版发布的历史复盘不可使用后来修订值。仍缺证据时登记暂缺。
+4. 采集脚本输出是中间结果。按[交接规程](./codex-data-pipeline.md)补全十列台账，`series` 等按 schema 写入 `extra_attrs`。合并多个批次后统一重编号，重建 `inputs` 及 `#audit-` 链接。跨资产同市场同序列同日只保留一份可比观测，日债区域编号与 XA 编号按要求分别入账。
+
+## 全球先行的 12 个编号
+
+| 编号 | 首选材料与核对方式 |
+|---|---|
+| GL-KR10、GL-KR20、GL-KREXPORT | 韩国关税厅月内及全月出口公告，亦可用[韩国政策简报](https://www.korea.kr/)转载的关税厅原文。原始出口同比与日均同比分列，核对两年的工作日数，初值与终值分开。同月同版冲突不覆盖。 |
+| GL-KRCHIP | [产业通商部门](https://english.motir.go.kr/eng/article/EATCLdfa319ada)月报的全月半导体出口同比。总出口、ICT、非半导体及目的地数据不得代填。 |
+| GL-INDIA | [MoSPI](https://www.mospi.gov.in/latest-releases) 英文 Quarterly Estimates 季报，不变价 GDP 同比。保留财年，财年 Q1 对应起始年自然 Q2，Q4 对应下一年自然 Q1。 |
+| GL-TWORDERS | [经济部统计处](https://www.moea.gov.tw/Mns/dos_e/home/Home.aspx) Export Orders 的美元总额同比，优先月报 Table 3 并核电子产品。分清新台币、美元、当月和累计。 |
+| GL-TARIFF | [中国财政部](https://gss.mof.gov.cn/gzdt/zhengcefabu/)、[USTR](https://ustr.gov/issue-areas/presidential-tariff-actions)、[欧委会](https://policy.trade.ec.europa.eu/news_en)公告和附件。自动提取可明确定位的中国公告。美欧及复杂分阶段政策逐商品核对，按原公告 URL 回读 UTF-8 CSV，表头 `economy,product,announced,effective,measure`，经济体用 CN/US/EU，两日期均为 YYYY-MM-DD。公布日入账，生效日另列，未来生效仅列为已宣布。缺少公告不能推断没有政策变化。 |
+| GL-PMI | [英文发布目录](https://www.pmi.spglobal.com/Public/Release/PressReleases?language=en)查 JPMorgan Global Manufacturing PMI 对应的 S&P Global 原稿。提取调查月、禁发截止时刻和制造业标题指数，序列 `JPM-GLOBAL-MFG`，单位点。排除全球综合、制造业产出及单一地区。 |
+| GL-BDI | [市況研究社](https://www.shikyo.biz/baltic_dry_index.htm)和 [Investing 日表](https://www.investing.com/indices/baltic-dry-historical-data)的 Baltic Dry Index 综合点位。序列 `BDI`，按实际发布日、点入账。 |
+| GL-SCFI | [上海航运交易研究所（筹）](https://www.sse.net.cn/index/singleIndex?indexType=scfi)本期和上期综合指数，序列 `SCFI`，按周发布日、点入账。更长历史可将核对后的[官方历史](https://www.sse.net.cn/index/scfilist)按 `date,SCFI` 回读。不得改用 CCFI、SCFIS 或航线美元价。 |
+| GL-CBASSETS、GL-MONEY | 见下方四地复算。 |
+
+### 四地流动性
+
+由 [gl_liquidity.py](../scripts/gl_liquidity.py)采集和复算，按[分量顺序与单位](./data-sources-guide.md#全球流动性合计的输入)保留全部 input，取最新共同月。缺项时可保存已有分量，禁止对缺项月份生成合计。合计为十亿美元，最后一步四舍五入到两位，可得时间取最后一个分量。只有欧美日中四地，不能当作世界全覆盖数据。
+
+- 央行资产取 [BIS CBTA](https://data.bis.org/topics/CBTA) 同频、断点调整的美元金额。美国为 `M.US.B.XDC.USD.B`，中、欧、日为 `M.{CN,XM,JP}.B.USD._Z.B`。核对数量级，不重复换汇或叠加欧元区成员国。只有任务允许且没有共同月时才能加 `--allow-quarterly` 统一取季末。
+- 货币代理取[美国 H.6](https://www.federalreserve.gov/releases/h6/current/)未季调 M2，可用 [FRED M2NS](https://fred.stlouisfed.org/data/M2NS.txt)同序列转引。[人民银行](https://www.pbc.gov.cn/diaochatongjisi/116219/index.html)取货币供应量工作簿或金融统计报告的 M2 余额。[ECB](https://data-api.ecb.europa.eu/service/data/BSI/M.U2.N.V.M30.X.1.U2.2300.Z01.E?format=csvdata)取未季调 M3 余额。[日银](https://www.boj.or.jp/en/statistics/money/ms/index.htm)取 MD02 的 MAM1NAM2M2MO 或月报。美日月均与中国、欧元区月末分列。用 [BIS XRU](https://data.bis.org/topics/XRU) 月末每美元本币数分别除人民币、欧元、日元余额后加上美国余额，注明汇率影响。
+
+## 跨资产的 22 个编号
+
+| 编号 | 采集和复核 |
+|---|---|
+| XA-US2、XA-US10、XA-TIPS | 美国财政部 XML 名义曲线 BC_2YEAR、BC_10YEAR 及实际曲线 TC_10YEAR，单位 %。 |
+| XA-JP10、XA-NIKKEI、XA-USDJPY | 复用[日本市场读取器](../scripts/jp_sources.py)，不启动 e-Stat。日债核下一营业日发布，日经取 NK225 收盘，美元兑日元首选日银东京 17 时买价。缺日才取 ECB 同快照 EURJPY 除以 EURUSD，保留两个带相同报价时间的 input。 |
+| XA-SLOPE、XA-SPREAD | [美债 10Y 减 2Y、美债 10Y 减日债 10Y](../scripts/us_calculate.py)，按同一交易日期复算，百分数差乘 100 得 bp。异地收盘时间分列，休市不补值。 |
+| XA-EURUSD | ECB 欧元参考汇率美元列，美元/欧元，90 日表不足查历史表。 |
+| XA-SP500、XA-NASDAQ、XA-VIX | FRED SP500、NASDAQCOM 价格指数收盘，VIX 优先 [Cboe 官方日表](https://www.cboe.com/tradable-products/vix/vix-historical-data)，回退 FRED VIXCLS。授权行 series 为 SP500、NASDAQCOM、VIXCLS，单位点。FRED 链接须对应具体序列，保留可得范围。 |
+| XA-CSI300、XA-HSI | [中证](https://www.csindex.com.cn/#/indices/family/detail?indexCode=000300)与[恒指](https://www.hsi.com.hk/en-hk/indexes/all-indexes/index-details/?seriesCode=hsi)官网动态面板，序列 000300、HSI，单位点。检查更新时间、涨跌与昨收。历史只取官网一年图中明确标注日期和点位的提示框，禁止从图形位置反推。可用原页面文本或已核收盘 CSV `series,date,close` 回读，特殊交易时段另查。 |
+| XA-GOLD、XA-SILVER | [GoldSilver](https://goldsilver.com/price-charts/historical-london-fix/) 的 Gold PM、Silver (Noon)，序列 LBMA-GOLD-PM-USD、LBMA-SILVER-USD，美元/金衡盎司。伦敦下午和中午拍卖时刻不能直接当作成交发布时刻，未公布时跳过。 |
+| XA-COPPER | [Westmetall](https://www.westmetall.com/en/markdaten.php?action=table&field=LME_Cu_cash) 的 Cash-Settlement，序列 LME-CU-CASH，美元/公吨。历史年度加 `&year=YYYY`，排除三月合约和库存。 |
+| XA-OIL | [EIA](https://www.eia.gov/dnav/pet/hist/rwtcd.htm)库欣 WTI FOB 现货，按周表映射交易日，保留缺日及合法负价格。 |
+| XA-IRON | [大商所日行情](http://www.dce.com.cn/dce/channel/list/168.html)选铁矿石期货，按前一交易日持仓量选约，取本交易日该合约的结算价。见下文。 |
+| XA-MOVE | [Investing](https://www.investing.com/indices/ice-bofaml-move-historical-data)及 [EODData](https://www.eoddata.com/stockquote/INDEX/MOVE.htm) 的 ICE MOVE 收盘，单位点。仅保留获准查得的日期，不跨断档连线。 |
+| XA-IGOAS、XA-HYOAS | 对应 FRED BAMLC0A0CM、BAMLH0A0HYM2，两者均须在请求前及解析后限制纽约截止日 D 的 (D−3年, D] 窗口。百分数乘 100 得 bp，保留原始精度。 |
+
+### 铁矿石日行情
+
+[大商所延时行情](http://www.dce.com.cn/dce/channel/list/162.html)可以核对合约和结算列。采集与审计用其侧栏「行情统计 → 日行情」的[日表原件](http://www.dce.com.cn/dce/channel/list/168.html)。按 `public`、`free-anonymous` 处理，无须注册或调用大商所 API。
+
+1. [隔离浏览器](../scripts/xa_iron_browser.py)在日行情内选择「期货 → 铁矿石」，按上海截止时间往前查，取 N 期至少需要 N+1 张日表。核对表内查询日期和「本年第几个交易日」，默认日期可能已指向下一交易日。未收盘、仅显示总计零、期权或夜盘面板都不能当作日终表。
+2. 隔离浏览器无法加载时，由采集模型检查正常浏览器中已公开可见的日行情。只读页面，不读取登录信息、会话、后台请求或私有接口。若出现访问限制或验证码，不绕过。不能取得原表时保留缺口。正常页面内用日期框向下键展开日历，按完整年月日选择，等待表头日期与行同步。品种和合约在固定列，报价在滚动列，逐行配对并保留总计。
+3. [选约程序](../scripts/xa_iron.py)核对持仓及持仓变化合计、相邻日序号、同约前结算价和持仓变化。使用前一交易日全表持仓量最大合约，并列取最近交割月。仅用当日同约的「结算价」，单位元/吨。不得使用成交量排名、主连、最新价、收盘价或昨结算代替。换月分开注明，不把两个不同合约的价差当作同一合约日涨跌。跨年复核上年末和新年首个交易日。
+4. 正常浏览器可见表格可整理成 UTF-8 CSV 回读。每个交易日每个合约一行，按下列表头保留交易日、年内交易序号、合约、持仓量、结算价、前结算价、持仓量变化。去除数值千分位，最后补对应日表的 TOTAL 行，使用原表持仓及变化总计，两列价格留空。也可回读浏览器返回的 JSON 快照数组。请保存在任务 evidence 目录内。
+
+```csv
+date,ordinal,contract,open_interest,settlement,previous_settlement,change
+```
+
+```sh
+python3 -B scripts/xa_sources.py --manifest "$manifest" --metrics XA-IRON --periods 3 \
+  --offline --file 'http://www.dce.com.cn/dce/channel/list/168.html' "$daily_csv"
+```
+
+5. 台账 `series=DCE-I-SETTLE`、`contract=iYYMM`。将候选的 `selection_day`、`selection_no`、`trade_no`、`open_interest` 和 `positions` 分别写为 `selection-day`、`selection-no`、`trade-no`、`open-interest`、`positions` 字符串属性。最后一项包含选约日全部合约持仓，以空格分隔各个 `iYYMM=手数`。审计器重新选择最大持仓合约。仅有查询日期时另核实际公开时间，勿将网页刷新时间或收盘时刻当发布时间。

@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+"""Collect public and authorized private-study cross-asset candidates, never publication attestations."""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta, timezone
+from hashlib import sha256
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+if __package__:
+    from . import global_rules as rules, jp_sources as jp, policy_data, policy_rules, us_calculate
+    from . import validate_report as audit, xa_iron, xa_markets, xa_tables as tables
+else:
+    import global_rules as rules
+    import jp_sources as jp
+    import policy_data
+    import policy_rules
+    import us_calculate
+    import validate_report as audit
+    import xa_iron
+    import xa_markets
+    import xa_tables as tables
+
+
+REAL = jp.TREASURY.replace("daily_treasury_yield", "daily_treasury_real_yield")
+ECB_HISTORY = jp.ECB.replace("-90d", "")
+CBOE = "https://cdn-api.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv"
+EIA = "https://www.eia.gov/dnav/pet/hist/rwtcd.htm"
+FRED = "https://fred.stlouisfed.org/graph/fredgraph.csv?id="
+PAIRS = {m: pair for m, pair in us_calculate.PAIRS.items() if m.startswith("XA-")}
+NY = ZoneInfo("America/New_York")
+JAPAN = {"XA-JP10": "yields", "XA-NIKKEI": "nikkei", "XA-USDJPY": "fx"}
+GRANTS = {m for m in policy_rules.PERSONAL_GRANTS if m.startswith("XA-")}
+LIMIT = 32_000_000
+
+
+def fred_url(metric, end, count):
+    first = end - timedelta(days=count * 2 + 14)
+    if metric in audit.OAS:
+        first = max(first, rules.oas_first(end))
+    return FRED + rules.FRED[metric] + f"&cosd={first}&coed={end}", first
+
+
+def catalog(end=None, count=3):
+    end = end or datetime.now(NY).date()
+    result = {m: dict(inputs=list(pair), unit="bp") for m, pair in PAIRS.items()}
+    for m in ("XA-US2", "XA-US10", "XA-TIPS"):
+        result[m] = dict(source=(REAL if m == "XA-TIPS" else jp.TREASURY)+str(end.year), unit="%")
+    for m, group in JAPAN.items():
+        result[m] = dict(source=jp.ROUTES[group], fallback=jp.FALLBACK[group])
+    result["XA-EURUSD"] = dict(source=jp.ECB, fallback=ECB_HISTORY, unit="美元/欧元")
+    result["XA-OIL"] = dict(source=EIA, series="RWTCD", unit="美元/桶")
+    result[xa_iron.METRIC] = dict(source=xa_iron.URL, cross_check=xa_iron.DELAYED,
+                                  series=xa_iron.SERIES, unit="元/吨", action=xa_iron.REVIEW)
+    for m, series in rules.FRED.items():
+        url, _ = fred_url(m, end, count)
+        result[m] = dict(source=url, series=series, unit="bp" if m in audit.OAS else "点", source_type="secondary")
+    result["XA-VIX"].update(source=CBOE, source_type="public", fallback=fred_url("XA-VIX", end, count)[0])
+    result.update(xa_markets.catalog())
+    for m in GRANTS:
+        result[m]["access"] = "personal-authorized"
+    for m, entry in result.items():
+        if m in PAIRS:
+            entry["source_type"] = "derived"
+        else:
+            entry.setdefault("access", "free-anonymous")
+            entry.setdefault("source_type", "public")
+    return result
+
+
+class Reader:
+    def __init__(self, args):
+        self.args = args
+        self.wanted = set(args.metrics)
+        self.end = args.as_of.astimezone(NY).date()
+        self.n = args.periods
+        self.routes = catalog(self.end, self.n)
+        self.blocked = (self.wanted & GRANTS if args.purpose != "personal-education" else set())
+        self.codes = self.wanted - self.blocked
+        for m in self.wanted & PAIRS.keys():
+            self.codes.update(PAIRS[m])
+        self.issues = {m: "本次未启用个人研究授权，不自动下载或导入" for m in self.blocked}
+        self.cache, self.evidence, self.attempts = {}, {}, {}
+        self.browser_tasks, self.rows = [], []
+
+    def record(self, url, raw_bytes, method="browser"):
+        if not 0 < len(raw_bytes) <= LIMIT:
+            raise ValueError("empty or oversized quote document")
+        self.evidence[url] = dict(method=method, sha256=sha256(raw_bytes).hexdigest(),
+                                  retrieved=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        self.cache[url] = raw_bytes
+        return raw_bytes
+
+    def get(self, url):
+        if url in self.cache:
+            return self.cache[url]
+        if url in self.args.files:
+            with self.args.files[url].open("rb") as stream:
+                return self.record(url, stream.read(LIMIT+1), "file")
+        if self.args.offline:
+            raise ValueError("not supplied offline")
+        return self.record(url, policy_data.fetch(url), "GET")
+
+    def fail(self, url, exc):
+        self.attempts[url] = (f"HTTP {exc.code}" if hasattr(exc, "code") else
+                              str(exc)[:140] if isinstance(exc, ValueError) else type(exc).__name__)
+
+    def eligible(self, row):
+        m, p = row["metric"], row["period"]
+        if m not in self.codes:
+            return False
+        day = date.fromisoformat(p)
+        if day.isoformat() != p:
+            raise ValueError("non-canonical observation day")
+        zone = ZoneInfo("Europe/Berlin") if m in {"XA-USDJPY", "XA-EURUSD"} else NY
+        if row["series"] == "BOJ-17-BID":
+            zone = jp.rules.JST
+        elif m in audit.MARKET_ZONES:
+            zone = ZoneInfo(audit.MARKET_ZONES[m])
+        cutoff = self.args.as_of.astimezone(zone)
+        if day > cutoff.date():
+            return False
+        if m in audit.OAS and day < rules.oas_first(self.end):
+            return False
+        quote, release = (audit.timestamp(row.get(k)) for k in ("quoted", "released"))
+        if ((row.get("quoted") and not quote) or (row.get("released") and not release)
+                or quote and quote.astimezone(zone).date() != day
+                or release and release.astimezone(zone).date() < day or quote and release and quote > release):
+            raise ValueError("invalid market timestamp")
+        if day == cutoff.date() and not (quote or release):
+            # Never infer an exact timestamp from the usual market calendar.
+            self.issues.setdefault(m+"/cutoff", "同日缺少精确时间，核对收盘及版本可得时刻后方可入账")
+        return not any(x and x > self.args.as_of for x in (quote, release))
+
+    def add(self, url, rows, *, secondary=False):
+        batch = []
+        for row in rows:
+            if not self.eligible(row):
+                continue
+            m = row["metric"]
+            candidate = dict(row, source=url, retrieved=self.evidence[url]["retrieved"],
+                             source_type="secondary" if secondary else "public",
+                             access="personal-authorized" if m in GRANTS else "free-anonymous")
+            if (m in rules.XA_SERIES or m in audit.OAS) and not rules.source_ok(m, candidate["source_type"], url):
+                raise ValueError("unmatched authorized series source")
+            batch.append(candidate)
+        self.rows.extend(batch)
+        return len(batch)
+
+    def read(self, url, parser, secondary=False):
+        try:
+            added = self.add(url, parser(self.get(url)), secondary=secondary)
+            if added:
+                return added
+            raise ValueError("no eligible observations")
+        except jp.ERRORS as exc:
+            self.fail(url, exc)
+            return 0
+
+    def treasury(self, real):
+        prefix = REAL if real else jp.TREASURY
+        codes = self.codes & ({"XA-TIPS"} if real else {"XA-US2", "XA-US10"})
+        target = self.n + (10 if self.wanted & PAIRS.keys() else 0)
+        for year in range(self.end.year, self.end.year - 2 - target // 240, -1):
+            self.read(prefix+str(year), lambda data: tables.treasury(data, real))
+            if all(sum(r["metric"] == m for r in self.rows) >= target for m in codes):
+                break
+
+    def fred(self, m):
+        if m == "XA-VIX" and self.read(CBOE, tables.vix):
+            return
+        url, first = fred_url(m, self.end, self.n)
+        self.read(url, lambda raw: tables.fred(raw, m, first, self.end), secondary=True)
+
+    def japan(self):
+        # Only the public market readers. Do not start e-Stat, regional reports or surveys.
+        subset = self.codes & JAPAN.keys()
+        config = argparse.Namespace(**(vars(self.args) | {"metrics": sorted(subset)}))
+        reader = jp.Reader(config)
+        for m in sorted(subset):
+            group = JAPAN[m]
+            try:
+                getattr(reader, group)()
+            except jp.ERRORS as exc:
+                reader.fail(reader.routes[group], exc)
+        self.issues.update(reader.issues)
+        self.attempts.update(reader.attempts)
+        self.evidence.update(reader.evidence)
+        self.cache.update(reader.cache)
+        for r in reader.rows:
+            if self.eligible(r):
+                self.rows.append(r)
+
+    def euro(self):
+        if self.read(jp.ECB, tables.ecb) < self.n:
+            self.read(ECB_HISTORY, tables.ecb)
+
+    def fetch_all(self):
+        jobs = []
+        if self.codes & {"XA-US2", "XA-US10"}:
+            jobs.append((self.treasury, False))
+        if "XA-TIPS" in self.codes:
+            jobs.append((self.treasury, True))
+        if "XA-OIL" in self.codes:
+            jobs.append((self.read, EIA, tables.oil))
+        if self.codes & JAPAN.keys():
+            jobs.append((self.japan,))
+        jobs.extend((self.fred, m) for m in sorted(self.codes & rules.FRED.keys()))
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            futures = [pool.submit(func, *args) for func, *args in jobs]
+            if self.codes & xa_markets.catalog().keys():
+                xa_markets.collect(self)
+            if xa_iron.METRIC in self.codes:
+                xa_iron.collect(self)
+            for future in futures:
+                future.result()
+        # Reuse the exact FX snapshot if the Japanese reader needed ECB crosses.
+        if "XA-EURUSD" in self.codes:
+            self.euro()
+
+    def select(self):
+        """Keep N observations plus the exact input closure of every derived row."""
+        levels = defaultdict(dict)
+        conflicts = set()
+        components = {}
+        for r in self.rows:
+            m, p = r["metric"], r["period"]
+            if r.get("role") == "input":
+                components[r["id"]] = r
+                continue
+            previous = levels[m].get(p)
+            if previous and (previous["series"] != r["series"] or previous["unit"] != r["unit"]
+                             or jp.t.numeric(previous["value"]) != jp.t.numeric(r["value"])):
+                conflicts.add((m, p))
+            else:
+                levels[m][p] = r
+        latest = {m: max(days) for m, days in levels.items() if days}
+        for m, p in sorted(conflicts):
+            levels[m].pop(p, None)
+            self.issues[m+"/"+p] = "同日观测冲突，已跳过，需复核原件"
+
+        def ident(r):
+            return r["metric"] + "-" + r["period"] + "-" + r["series"]
+
+        for m in sorted(self.wanted & PAIRS.keys()):
+            left, right = PAIRS[m]
+            a, b = levels[left], levels[right]
+            if a and b and max(a) != max(b):
+                self.issues[m] = "最新交易日不一致，仅保留共同日，不跨日补值"
+            for p in sorted(a.keys() & b.keys())[-self.n:]:
+                result = us_calculate.calculate({"metric": m, "period": p, left: a[p]["value"], right: b[p]["value"]})
+                out = jp.t.obs(m, p, result["value"], "US-JP" if m == "XA-SPREAD" else "10Y-2Y",
+                               result["unit"], source_type="derived", inputs=[ident(a[p]), ident(b[p])])
+                for k in ("released", "retrieved"):
+                    if a[p].get(k) and b[p].get(k):
+                        out[k] = max(a[p][k], b[p][k], key=audit.timestamp)
+                levels[m][p] = out
+                components[ident(a[p])] = a[p]
+                components[ident(b[p])] = b[p]
+
+        keep = {}
+        for m in sorted(self.codes & self.wanted):
+            periods = sorted(levels[m])[-self.n:]
+            for p in periods:
+                row = levels[m][p]
+                linked = [components.get(i) for i in row.get("inputs", [])]
+                if not all(linked):
+                    self.issues[m+"/"+p] = "复算分量不全，须回查原始快照"
+                    continue
+                for r in linked:
+                    keep.setdefault(ident(r), dict(r, id=ident(r), role="input"))
+                current = p == latest.get(m, periods[-1]) and row.get("role") != "history"
+                row = dict(row, id=ident(row), role="current" if current else "history")
+                if linked:
+                    row["inputs"] = [ident(r) for r in linked]
+                keep[row["id"]] = row
+            if 0 < len(periods) < self.n:
+                self.issues[m+"/history"] = f"取得 {len(periods)}/{self.n} 期，核对历史范围与市场日历"
+            if periods and (self.end - date.fromisoformat(periods[-1])).days > 4:
+                self.issues[m+"/lag"] = f"候选止于 {periods[-1]}，核查假期、发布滞后及该时点是否已有更新"
+            gaps = [(a,b) for a,b in zip(periods,periods[1:])
+                    if (date.fromisoformat(b)-date.fromisoformat(a)).days > 3]
+            if gaps:
+                self.issues[m+"/gaps"] = f"有 {len(gaps)} 段相隔超过三天，核对休市和历史缺口，勿跨缺口连线"
+        return list(keep.values())
+
+    def collect(self):
+        self.fetch_all()
+        rows = self.select()
+        missing = sorted(self.wanted - {r["metric"] for r in rows if r["role"] == "current"})
+        assigned = {m for task in self.browser_tasks for m in task["metrics"]}
+        for m in missing:
+            if m in self.blocked or m in assigned:
+                continue
+            route = self.routes[m]
+            if m in PAIRS:
+                self.issues[m] = "缺少同日观测，检查 " + "、".join(PAIRS[m])
+            self.browser_tasks.append(dict(metrics=[m], source=route.get("source"),
+                                           inputs=route.get("inputs", []), fallback=route.get("fallback"),
+                                           action="核对发布日、原件和授权，使用同源文件补采。无证据保留缺口。"))
+        for r in rows:
+            if not r.get("released"):
+                self.issues.setdefault(r["metric"]+"/time", "查证报价日、报价时刻与实际可得时刻，检索时间不可代填")
+        return dict(candidate_only=True, requested=sorted(self.wanted), as_of=self.args.as_of.isoformat(),
+                    purpose=self.args.purpose, rows=rows, missing=missing, deferred={},
+                    evidence=self.evidence, attempts=self.attempts, issues=self.issues,
+                    browser_tasks=self.browser_tasks,
+                    needs_web_check=bool(missing or self.issues or self.browser_tasks or self.attempts))
+
+
+def arguments(argv=None):
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--catalog", action="store_true")
+    cli.add_argument("--manifest", type=Path)
+    cli.add_argument("--purpose", choices=["general", "personal-education"])
+    cli.add_argument("--as-of")
+    cli.add_argument("--metrics", nargs="+", choices=sorted(catalog()))
+    cli.add_argument("--periods", type=int, default=3)
+    cli.add_argument("--offline", action="store_true")
+    cli.add_argument("--no-browser", action="store_true")
+    cli.add_argument("--file", nargs=2, action="append", default=[], metavar=("URL", "FILE"))
+    args = cli.parse_args(argv)
+    if args.manifest:
+        if args.purpose or args.as_of is not None:
+            cli.error("manifest already freezes purpose and cutoff")
+        if __package__:
+            from . import codex_collect
+        else:
+            import codex_collect
+        manifest = codex_collect._read_manifest(args.manifest)
+        allowed = set(manifest["expected_metrics"]) & catalog().keys()
+        if not allowed or args.metrics and not set(args.metrics) <= allowed:
+            cli.error("expected metrics within frozen scope")
+        args.metrics = args.metrics or sorted(allowed)
+        args.purpose = manifest["scope"].get("purpose")
+        args.as_of = manifest["scope"]["asOf"]
+    args.metrics = args.metrics or sorted(catalog())
+    args.purpose = args.purpose or "general"
+    args.as_of = audit.timestamp(args.as_of) if args.as_of is not None else datetime.now(timezone.utc).replace(microsecond=0)
+    if not args.as_of or not 1 <= args.periods <= 1200 or args.as_of.year < 1900:
+        cli.error("expected zoned cutoff since 1900 and 1–1200 periods")
+    args.files = {url: Path(path) for url, path in args.file}
+    if len(args.files) != len(args.file):
+        cli.error("duplicate source URL")
+    iron = set(args.files) & set(xa_iron.SOURCES)
+    if len(iron) > 1 or iron and xa_iron.METRIC not in args.metrics:
+        cli.error("use one combined daily extract with XA-IRON")
+    for url in args.files:
+        if not audit.is_valid_public_url(url)[0] or not policy_rules.public_route("", url):
+            cli.error("only anonymous public evidence URLs allowed")
+        if args.metrics == [xa_iron.METRIC] and url not in iron:
+            cli.error("XA-IRON needs the official DCE daily futures page")
+        if url.startswith(FRED):
+            permitted = {fred_url(m, args.as_of.astimezone(NY).date(), args.periods)[0]
+                         for m in set(args.metrics) & rules.FRED.keys()}
+            if url not in permitted or args.purpose != "personal-education":
+                cli.error("FRED input must use the exact requested series and bounded dates")
+    return args
+
+
+if __name__ == "__main__":
+    logging.getLogger("pypdf").setLevel(logging.ERROR)
+    config = arguments()
+    result = catalog(config.as_of.astimezone(NY).date(), config.periods) if config.catalog else Reader(config).collect()
+    print(json.dumps(result, ensure_ascii=False, allow_nan=False, indent=2))
+    sys.exit(2 if result.get("needs_web_check") else 0)

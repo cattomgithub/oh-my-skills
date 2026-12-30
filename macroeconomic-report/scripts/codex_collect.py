@@ -41,7 +41,7 @@ HANDOFF_DIRNAME = "codex-handoff"
 EXTRA_ATTR_ALLOWLIST = frozenset({
     "auction", "basis", "bin", "bins", "calendar", "city", "comparable",
     "comparison", "complete", "contract", "cusip", "effective", "end", "event", "exact",
-    "expiry", "prev-expiry", "quote-precision",
+    "expiry", "prev-expiry", "quote-precision", "selection-day", "selection-no", "trade-no", "open-interest", "positions",
     "for", "frozen", "horizon", "id", "input-kind", "item", "maturity",
     "meeting", "method", "n", "panel", "partial", "published", "ranges",
     "sample", "scheduled", "sector", "series", "start", "survey-grade", "target", "tenor",
@@ -219,6 +219,8 @@ def _relevant_refs(codes: list[str], supplements: list[str]) -> list[str]:
         refs.append("references/eu-research.md")
     if "JP" in prefixes or jp_rules.EXTRAS.intersection(codes) or jp_rules.SUPPLEMENTS.keys() & set(supplements):
         refs.append("references/jp-research.md")
+    if prefixes & {"GL", "XA"}:
+        refs.append("references/global-research.md")
     if "US" in prefixes or "EU" in prefixes or supplements:
         refs.append("references/policy-data.md")
     return refs
@@ -239,10 +241,20 @@ def _build_cli_prompt(manifest: dict, work_dir: Path) -> str:
                   'TTF 核实 ICE Endex 月合约日终 Settlement 和两个 LTD。'
                   '仅本人 personal-education 可自动采集 Boursorama 意法备选，标 secondary 和 personal-authorized。'
                   + handoff_desktop.EU_FALLBACK)
+    manifest_path = work_dir / HANDOFF_DIRNAME / "manifest.json"
+    markets = (f'\n所有任务都运行 "{sys.executable}" -B "{ROOT / "scripts" / "xa_sources.py"}" '
+               f'--manifest "{manifest_path}"。按窗口设置 --periods，处理候选的时点、缺口和回退任务。'
+               + handoff_desktop.XA_RULES)
+    if any(m.startswith("GL-") for m in manifest["expected_metrics"]):
+        markets += (f'\n全球先行运行 "{sys.executable}" -B "{ROOT / "scripts" / "gl_sources.py"}" '
+                    f'--manifest "{manifest_path}" --browser。检查原件、发布时间和全球合计的全套 input。'
+                    + handoff_desktop.GL_RULES)
     japan = ""
-    if "references/jp-research.md" in manifest["relevant_refs"]:
+    jp_metrics = sorted(set(manifest["expected_metrics"]) & jp_rules.SPEC.keys())
+    if jp_metrics or jp_rules.SUPPLEMENTS.keys() & set(manifest["scope"].get("supplements", [])):
+        metric_args = " --metrics " + " ".join(jp_metrics) if jp_metrics else ""
         japan = (f'\n日本及日本相关跨资产先运行 "{sys.executable}" -B "{ROOT / "scripts" / "jp_sources.py"}" '
-                 f'--manifest "{work_dir / HANDOFF_DIRNAME / "manifest.json"}"。输出留在 evidence。'
+                 f'--manifest "{manifest_path}"{metric_args}。输出留在 evidence。重复来源核实一次、分别入账。'
                  '日本采集器按冻结用途读取本机 e-Stat 和公开 Dashboard。严禁读取、复制或输出密钥及带凭据请求。'
                  '检查 api.rows、api.supplements、api.trade_details 与 api.checks，按原件确认截止时点、基期、修订与冲突。'
                  '仅已冻结的补充指标可用 input 或 history。不可将快照倒填到首发，贸易样本和复算生产环比仅供核验。'
@@ -276,7 +288,7 @@ def _build_cli_prompt(manifest: dict, work_dir: Path) -> str:
 
 ## 2. 必读规范与可用脚本
 先读取以下参考文档（位于技能目录 `{ROOT}`）：
-{refs_list}{europe}{japan}
+{refs_list}{markets}{europe}{japan}
 
 宿主 Python 为 `{sys.executable}`。优先使用已有依赖环境，运行 Python 脚本时加 `-B`。可运行的官方采集与复算脚本位于 `{ROOT / "scripts"}`（如 `us_sources.py`, `us_calculate.py`, `fedwatch.py`, `cn_sources.py`, `cn_markets.py`, `cn_tma.py`, `cn_calculate.py`, `cn_housing.py`, `policy_data.py`, `policy_math.py`）。
 

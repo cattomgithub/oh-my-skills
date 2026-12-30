@@ -96,7 +96,7 @@ def _xa_rows() -> list[dict]:
         ("XA-15", "XA-SILVER", "LBMA 白银", "30.20美元/盎司", "美元/盎司", "https://www.lbma.org.uk/prices-and-data/lbma-precious-metal-prices"),
         ("XA-16", "XA-COPPER", "LME 铜 Cash", "8920.0美元/吨", "美元/吨", "https://www.lme.com/en/market-data/reports-and-data/lme-official-prices"),
         ("XA-17", "XA-OIL", "WTI 现货", "70.10美元/桶", "美元/桶", "https://www.eia.gov/dnav/pet/hist/rwtcd.htm"),
-        ("XA-18", "XA-IRON", "大商所铁矿石主连", "780.5元/吨", "元/吨", "https://www.dce.com.cn/"),
+        ("XA-18", "XA-IRON", "大商所铁矿石结算价", "780.5元/吨", "元/吨", "http://www.dce.com.cn/dce/channel/list/168.html"),
         ("XA-19", "XA-VIX", "Cboe VIX", "15.20点", "点", "https://www.cboe.com/tradable-products/vix/vix-historical-data"),
         ("XA-20", "XA-IGOAS", "美国投资级 OAS", "85bp", "bp", "https://fred.stlouisfed.org/series/BAMLC0A0CM"),
         ("XA-21", "XA-HYOAS", "美国高收益 OAS", "290bp", "bp", "https://fred.stlouisfed.org/series/BAMLH0A0HYM2"),
@@ -111,6 +111,11 @@ def _xa_rows() -> list[dict]:
             "links": [{"label": metric, "href": url}],
             "inputs": [], "extra_attrs": [],
         })
+        if metric == "XA-IRON":
+            attrs = {"series":"DCE-I-SETTLE", "contract":"i2705", "selection-day":"2026-12-24",
+                     "selection-no":"237", "trade-no":"238", "open-interest":"200", "positions":"i2705=200 i2709=180"}
+            rows[-1].update(period="2026-12-25", basis="前一交易日持仓最大合约结算价",
+                            extra_attrs=[{"name": k, "value": v} for k,v in attrs.items()])
     return rows
 
 

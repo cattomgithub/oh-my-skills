@@ -42,7 +42,10 @@ class MetricTests(unittest.TestCase):
         sources = (ROOT / "references/data-sources-guide.md").read_text().split("### 7.")[1].split("#### 公布前一致预期")[0]
         codes = []
         for line in sources.splitlines():
-            if re.match(r"^\| [A-Z]{2}-[A-Z0-9-]+(?: |$)", line) and "https://" in line:
+            if re.match(r"^\| [A-Z]{2}-[A-Z0-9-]+(?: |$)", line) and re.search(r"https?://", line):
+                if "https://" not in line:
+                    self.assertEqual(line.split("|")[1].strip(), "XA-IRON")
+                    self.assertIn("(http://www.dce.com.cn/dce/channel/list/168.html)", line)
                 codes.extend(line.split("|")[1].split())
         self.assertTrue(set(codes) <= catalog.keys(), set(codes) - catalog.keys())
         self.assertEqual(len(codes), len(set(codes)))
