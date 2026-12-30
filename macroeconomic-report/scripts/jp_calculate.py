@@ -1,4 +1,4 @@
-"""Recompute Japanese GDP composition, general-account balance and ETF book changes."""
+"""Recompute Japanese GDP shares, general-account balance, ETF runoff and capex."""
 from __future__ import annotations
 
 import argparse
@@ -21,10 +21,12 @@ FORMULAS = {
     **{m: (item, "GDP-SA") for m, item in SHARES.items()},
     "JP-DEFICIT": ("ADJ-REVENUE", "FISCAL-EXPENSE"),
     "JP-ETF": ("ETF-BOOK", "ETF-BOOK"),
+    "JP-ACTCAPEX": ("CAPEX-TOTAL", "CAPEX-SOFTWARE"),
 }
 OUTPUT = {"JP-CONS": "CONS-SHARE", "JP-EQUIP": "EQUIP-SHARE",
-          "JP-DEFICIT": "GA-BALANCE", "JP-ETF": "ETF-BOOK-DECREASE"}
-UNITS = {"JP-CONS": "十亿日元", "JP-EQUIP": "十亿日元", "JP-DEFICIT": "万亿日元", "JP-ETF": "千日元"}
+          "JP-DEFICIT": "GA-BALANCE", "JP-ETF": "ETF-BOOK-DECREASE", "JP-ACTCAPEX": "ACTCAPEX"}
+UNITS = {"JP-CONS": "十亿日元", "JP-EQUIP": "十亿日元", "JP-DEFICIT": "万亿日元",
+         "JP-ETF": "千日元", "JP-ACTCAPEX": "百万日元"}
 
 
 def previous(period):
@@ -60,7 +62,7 @@ def calculate(metric, rows):
             raise ValueError("need consecutive ordered month-end balances")
         if any(v < 0 or v != v.to_integral_value() for v in (a, b)):
             raise ValueError("expected non-negative book balances in thousand yen")
-        out["role"] = "input"
+        out["basis"] = "日银 ETF 信托账面净减少，前月末减本月末"
         value = a - b
     else:
         vintage = rows[0].get("vintage")
@@ -72,6 +74,12 @@ def calculate(metric, rows):
                 raise ValueError("invalid quarterly nominal amounts")
             value = share(a, b)
             out["unit"] = "%"
+        elif metric == "JP-ACTCAPEX":
+            if (not re.fullmatch(r"\d{4}Q[1-4]", period) or not 0 <= b <= a
+                    or any(v != v.to_integral_value() for v in (a, b))):
+                raise ValueError("invalid corporate new investment or software amount")
+            value = a - b
+            out.update(role="history", basis="非金融保险业全规模，未季调新设固定资产减软件")
         else:
             if not re.fullmatch(r"FY\d{4}", period) or min(a, b) <= 0:
                 raise ValueError("expected adjusted Japanese fiscal-year totals")

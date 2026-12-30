@@ -60,7 +60,7 @@ echo '{"metric":"US-DOTS","counts":{"3.125":1,"3.375":1},"previous_counts":{"3.1
 
 - 每笔标售分量及月度合计均用 US-ISSUE、input、美元，标 `data-type` 和 `data-term`。单笔第四格用结算日，附 `data-auction` 拍卖日和 `data-cusip`。用 `data-series="PUBLIC"` 记录公众获配。原表只给含 SOMA 总数时用 derived 的 PUBLIC 依次链接 TOTAL、SOMA 两个同拍卖分量。月度 `GROSS` 用 YYYY-MM 和 derived，链接各笔 PUBLIC。不能把季度净融资标成派生。
 - 从两版非农复算修订时，每条 US-REV1 或 US-REV2 的 derived 行链接同指标同月的 REVISED、PRIOR 两条 input，取本版减上版。直接引用新闻稿修订幅度仍可用原始行。
-- 从 ECB 交叉计算 XA-USDJPY 时，同一时刻的 EURJPY（日元/欧元）及 EURUSD（美元/欧元）均用 XA-USDJPY 的 input 和 `data-quoted`。按上述顺序链接并相除，单位日元/美元。直接报价仍可用原始行。
+- XA-USDJPY 优先使用[日银东京 17 时买价](./jp-research.md#相关行情与全球分量)。缺日用 ECB 交叉计算时，同一时刻的 EURJPY（日元/欧元）及 EURUSD（美元/欧元）均用 XA-USDJPY 的 input 和 `data-quoted`。按上述顺序链接并相除，单位日元/美元。分开标注两种报价，避免混算实现波动率。
 - 对已公布的可直接读取的增速，用计算器检查同版水平和变动量，不将核对值冒充原始发布数据。
 
 ## 正文取舍

@@ -8,10 +8,11 @@ from urllib.parse import parse_qsl, urlsplit
 from zoneinfo import ZoneInfo
 
 if __package__:
-    from . import jp_calculate as calc, jp_dashboard
+    from . import jp_calculate as calc, jp_dashboard, jp_public
 else:
     import jp_calculate as calc
     import jp_dashboard
+    import jp_public
 
 JST = ZoneInfo("Asia/Tokyo")
 SURVEYS = {"JP-GDP", "JP-CORE", "JP-RATE"}
@@ -80,7 +81,7 @@ SPEC = {
     "JP-FXINT": ("INTERVENTION", "亿日元", "D", "intervention"),
     "JP-RATE": ("CALL-TARGET", "%", "D", "rate"),
     "JP-BUY": ("JGB-ACTUAL", "亿日元", "M", "purchases"),
-    "JP-ETF": ("ETF-SALES", "亿日元", "M", "funds"),
+    "JP-ETF": ("ETF-BOOK-DECREASE", "千日元", "M", "funds"),
     "JP-JGB10": ("JGB10", "%", "D", "yields"),
     "JP-JGB30": ("JGB30", "%", "D", "yields"),
     "JP-DEFICIT": ("GA-BALANCE", "万亿日元", "FY", "fiscal"),
@@ -94,8 +95,35 @@ AUX = {
     "JP-BUY": {"JGB-PLAN": "亿日元", "JGB-AWARD": "亿日元"},
     "JP-FXINT": {"QUARTER": "亿日元", "DAILY": "亿日元"},
     "JP-RATE": {"NEUTRAL-ESTIMATE": "%"},
-    "JP-ETF": {"ETF-PLAN": "十亿日元/年", "ETF-BOOK": "千日元", "ETF-BOOK-DECREASE": "千日元"},
+    "JP-ETF": {"ETF-PLAN": "十亿日元/年", "ETF-BOOK": "千日元", "ETF-SALES": "亿日元"},
     **{m: dict.fromkeys(calc.FORMULAS[m], calc.UNITS[m]) for m in calc.FORMULAS if m != "JP-ETF"},
+}
+LOW_PRIORITY = {
+    "JP-ANNUAL": "与环比同源，跨国折年比较时展开",
+    "JP-HHSPEND": "名义金额放附录，购买力看实际支出",
+    "JP-CONS": "长期消费结构专题展开",
+    "JP-EQUIP": "资本深化专题展开，周期看订单与投资实绩",
+    "JP-DEFICIT": "决算滞后，财政专题展开",
+    "JP-TOKYO": "与核心明显分化或食品冲击时展开",
+    "JP-COINC": "确认转折，避免与工业生产重复论证",
+}
+FOCUS = {
+    "JP-SERVICECPI": "服务价格与固定工资的传导",
+    "JP-FIXEDPAY": "含加班、剔奖金，与实际工资和消费对照",
+    "JP-IMPORTJPY": "与合同货币进口价格配对看汇率传导",
+    "JP-IMPORTFX": "与日元进口价格配对看外币成本",
+    "JP-MACH": "设备投资意向与短观计划",
+    "JP-ACTCAPEX": "核对投资计划的兑现方向",
+    "JP-PROFIT": "加薪及投资的盈利基础",
+}
+CONTEXT = {
+    **{m: "常规降权，" + note for m, note in LOW_PRIORITY.items()},
+    **{m: "重点，" + note for m, note in FOCUS.items()},
+    "JP-FORECAST": "同财年预测修正时展开", "JP-PAY": "春斗发布期核对同轮样本与纯加薪",
+    "JP-UR": "就业转折时展开", "JP-FXINT": "干预事件或日元急变时展开",
+    "JP-TRADE": "能源、汇率或贸易结构变化时展开",
+    "JP-LEAD": "周期预警或背离时展开", "JP-WATCH": "内需转折或背离时展开",
+    "XA-JP10": "与 JP-JGB10 共用观测，分别入账，正文只解释一次",
 }
 BOJ = ("boj.or.jp",)
 MIC = ("stat.go.jp", "e-stat.go.jp")
@@ -140,7 +168,7 @@ def source_ok(metric, role, source, urls):
                 and (metric not in calc.SHARES or role == "input"))
     if metric in SUPPLEMENTS:
         return (role in {"input", "history"} and source in {"", "public"}
-                and supplement_release(metric, urls) is not None)
+                and (supplement_release(metric, urls) is not None or jp_public.evidence(metric, urls)))
     for url in urls:
         part = urlsplit(url)
         host = (part.hostname or "").lower().rstrip(".")
@@ -189,6 +217,10 @@ def valid_period(period, kind):
                               "Y": r"\d{4}", "FY": r"FY\d{4}"}[kind], period))
 
 
+def disclosed(field):
+    return field.strip().lower() not in {"", "未知", "未披露", "unknown", "n/a", "—", "-", "null", "不详"}
+
+
 def check_row(row, urls, timestamp, check):
     m, node = row.metric, row.node
     role, series = node.get("data-role"), node.get("data-series")
@@ -205,8 +237,18 @@ def check_row(row, urls, timestamp, check):
         return
     main, unit, kind, group = SUPPLEMENTS[m] if m in SUPPLEMENTS else SPEC[m]
     if m in SUPPLEMENTS:
-        check(role in {"history", "input"} and src in ("", "public"),
-              "Japan supplements require raw history or input rows")
+        check(role in {"history", "input"} and (src in {"", "public"}
+              or (m == "JP-ACTCAPEX" and src == "derived" and series == main)),
+              "Japan supplements require history or input rows")
+        if jp_public.evidence(m, urls):
+            file = jp_public.FILE.fullmatch(urls[0])
+            if m == "JP-ACTCAPEX":
+                check(role == "input" and series in calc.FORMULAS[m] and file and vintage == file[1],
+                      "equipment investment workbook needs original inputs and a matching edition")
+            if m == "JP-PROFIT":
+                check(file and vintage == file[1], "check profit workbook edition")
+        elif m == "JP-ACTCAPEX" and src != "derived":
+            check(series == main, "registered capex must be the published non-software series")
         if m == "JP-WATCH" and series == "WATCH-OUTLOOK":
             main = series
         original = supplement_release(m, urls)
@@ -218,14 +260,19 @@ def check_row(row, urls, timestamp, check):
                   and vintage == ("flash" if flash else "final")
                   and (row.status == "preliminary") == flash,
                   "check Japan supplement release month and vintage")
+    if node.get("data-survey-grade"):
+        check(role == "consensus" and node.get("data-survey-grade") in ("A", "B"),
+              "only Japanese public polls A/B may enter consensus")
     if role == "surprise":
         check(m in SURVEYS, "unexpected Japan surprise")
         return
     if role == "consensus":
         frozen = timestamp(node.get("data-frozen"))
-        check(m in SURVEYS and src != "derived" and frozen and row.released and frozen <= row.released
-              and all(node.get(k).strip().lower() not in ("", "未知", "未披露", "unknown", "n/a", "—")
-                      for k in ("data-sample", "data-method")), "Japan survey needs sample, method and freeze time")
+        partial = node.get("data-survey-grade") == "B"
+        check(m in SURVEYS and src != "derived" and row.released
+              and (not node.get("data-frozen") or frozen and frozen <= row.released)
+              and (partial or frozen and all(disclosed(node.get(k)) for k in ("data-sample", "data-method"))),
+              "Japan survey needs sample, method and freeze time for grade A")
     if role == "input" and series in AUX.get(m, {}):
         unit = AUX[m][series]
         kind = {"ETF-PLAN": "D", "JGB-AWARD": "D", "QUARTER": "Q"}.get(series, kind)
@@ -241,7 +288,7 @@ def check_row(row, urls, timestamp, check):
         limit = {"D": d.isoformat(), "M": d.strftime("%Y-%m"), "Y": str(d.year),
                  "Q": f"{d.year}Q{(d.month+2)//3}", "FY": f"FY{d.year-1-(d.month < 4)}"}[kind]
         check(series == "JGB-PLAN" or row.period <= limit, "Japan observation after publication")
-    if m in calc.FORMULAS:
+    if m in calc.FORMULAS and m != "JP-ACTCAPEX":
         check((src == "derived") == (series == calc.OUTPUT[m]), "Japan amount needs ordered recomputation")
     if series in ("ETF-SALES", "ETF-BOOK", "ETF-PLAN", "JGB-ACTUAL", "JGB-PLAN", "JGB-AWARD",
                   "INTERVENTION", "DAILY", "QUARTER", "HOUSEHOLD-2+", "UR-SA"):
@@ -287,10 +334,11 @@ def check_row(row, urls, timestamp, check):
     if series == "NEUTRAL-ESTIMATE":
         check(node.get("data-method") and "估" in row.basis, "identify the neutral-rate estimate and model")
     if series == "ETF-SALES":
-        check("成交" in row.basis and not any("/acmai/" in u or "/term_cond/" in u for u in urls),
+        check(role == "input" and "成交" in row.basis and "估算" not in row.basis
+              and not any("/acmai/" in u or "/term_cond/" in u for u in urls),
               "ETF sales need actual trades, not account balances or plans")
     if series == "ETF-BOOK-DECREASE":
-        check("账面" in row.basis and "减少" in row.basis, "disclose ETF book decrease")
+        check("账面" in row.basis and "减少" in row.basis and not vintage, "disclose ETF book decrease")
     if series == "ETF-BOOK":
         check(row.released and row.released.astimezone(JST).strftime("%Y-%m") > row.period
               and all("/acmai/" in u for u in urls), "need ETF month-end accounts")
@@ -298,6 +346,9 @@ def check_row(row, urls, timestamp, check):
         check(vintage == row.period, "general-account vintage must identify the fiscal year")
     if series == "JGB-ACTUAL":
         check(not any("/mpmdeci/" in u for u in urls), "JGB schedule cannot establish actual purchases")
+    if series == "JGB-AWARD":
+        check(node.get("data-item") and all("/fm/ope/" in u for u in urls),
+              "JGB award requires an operation result and maturity bucket")
     if m in MARKETS:
         quote = timestamp(node.get("data-quoted"))
         check(quote and row.released and quote <= row.released and quote.astimezone(JST).strftime("%Y-%m-%d %H:%M:%S")
@@ -314,8 +365,7 @@ def derived(row, sources, check):
         check(row.period == result["period"] and row.unit == result["unit"] and row.number == Decimal(result["value"])
               and row.released == max(s.released for s in sources)
               and row.node.get("data-series") == result["series"]
-              and row.node.get("data-vintage") == result.get("vintage", "")
-              and (row.metric != "JP-ETF" or row.node.get("data-role") == "input"),
+              and row.node.get("data-vintage") == result.get("vintage", ""),
               "incorrect Japanese derived amount, period, vintage or availability")
     except (ValueError, ArithmeticError, TypeError, KeyError) as exc:
         check(False, str(exc))

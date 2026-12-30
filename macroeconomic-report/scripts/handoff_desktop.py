@@ -109,8 +109,9 @@ def _calculations(codes: set[str]):
         yield (f"{code} 用共同月份的同编号正值 input，依序给出 series 和单位 {parts}。"
                f"{method}，合计用十亿美元，最后四舍五入至两位。缺项不得缩小样本。")
     yield ("XA 交易日按来源市场当地 YYYY-MM-DD 填写，不晚于该版可得日和截止日，休市不补值。"
-           "XA-USDJPY 可直接取报价，若交叉计算则链接同编号同 quoted 的 EURJPY（日元/欧元）和 EURUSD（美元/欧元）"
-           "两条 input，series 标明币对，前者除以后者得日元/美元。XA-MOVE 用点，OAS 用 bp，限滚动三年。")
+           "XA-USDJPY 优先日银东京 17 时买价 BOJ-17-BID，缺日才备选 ECB-CROSS。按同日同 quoted 的 ECB 快照，"
+           "依次链接同编号 EURJPY（日元/欧元）和 EURUSD（美元/欧元）两条 input，前者除以后者得日元/美元。"
+           "两种报价分列，勿混算波动率。XA-MOVE 用点，OAS 用 bp，限滚动三年。")
 
 
 def _china(codes: set[str]):
@@ -197,6 +198,18 @@ def _europe(codes: set[str], personal: bool):
                "使用 secondary 和 personal-authorized，核对交易日及日表。")
 
 
+JAPAN_RULES = (
+    "JP-ETF 的 current 改为 ETF-BOOK-DECREASE，千日元，口径写账面净减少。"
+    "取日银相邻两个月末 ETF-BOOK 余额，前月末减本月末，按序链接两条 input，derived，允许零和负数。"
+    "年度计划 ETF-PLAN（十亿日元/年）和明确披露的市场成交额 ETF-SALES（亿日元）仅作 input，缺成交额不影响主值。"
+    "调查逐源用 survey-grade，A 级样本、方法、冻结及公开时刻完整，才能计算预期差。"
+    "B 级为具名公开的同口径公布前预期，仍用 consensus，来源格写 B 级和未披露项，不计算预期差。"
+    "A、B 的 for 均指首次发布，同一日本日必须确认先后，调查及首发行均写 exact=true。"
+    "C 级机构自身预测仅作研究参考。跨年 GDP 用上一年第四季度。"
+    "购债分期限 JGB-AWARD 按操作日分列 item=剩余期限，仅作 input。降权不减分母。"
+)
+
+
 def _japan(codes, personal):
     if jp_rules.NIKKEI in codes:
         if personal:
@@ -208,6 +221,7 @@ def _japan(codes, personal):
     selected = [m for m in (*jp_rules.SPEC, *jp_rules.SUPPLEMENTS) if m in codes]
     if not selected:
         return
+    yield JAPAN_RULES
     yield ("日本优先查官方原表和免注册 Dashboard，核对版本和发布时间。Desktop 不索取或传递任何个人密钥。"
            "仅有当下修订快照时禁止回填历史首发，贸易样本和工业指数复算不可代填主值。以下依次为编号、series、单位和频率。")
     if personal:
@@ -217,19 +231,24 @@ def _japan(codes, personal):
                        + " ".join(sorted(metrics & codes)) + " " + jp_rules.ESTAT_BASE + sid)
     for m in selected:
         spec = jp_rules.SUPPLEMENTS[m] if m in jp_rules.SUPPLEMENTS else jp_rules.SPEC[m]
-        yield " ".join((m, *spec[:3]))
+        yield " ".join((m, *spec[:3], jp_rules.CONTEXT.get(m, ""))).strip()
+        if m in jp_rules.jp_public.DIRECTORIES:
+            yield f"{m} 匿名文件目录 {jp_rules.jp_public.DIRECTORIES[m]}"
+    if codes & jp_rules.jp_public.DIRECTORIES.keys():
+        yield ("七项备选公开原表标 free-anonymous，按顺序链接工作簿和版本目录。机械订单用对应月发布页，"
+               "景气观察用月度 menu.html。企业经常利润用法人统计表 2，投资用表 8，vintage 为文件 statInfId。"
+               "表 8 同季同版 CAPEX-TOTAL 减 CAPEX-SOFTWARE，百万日元，输入为 input，ACTCAPEX 为 derived history。"
+               "注册表 0003060191 的 225 字段已剔软件，不重复计算。全国服务 CPI 取表 2-1、0220 同比。")
     yield ("Q 用 YYYYQn，FY 用 FYyyyy，按日本财年起始年。D 用 YYYY-MM-DD，M 用 YYYY-MM，Y 用 YYYY。"
            "内阁府 vintage=first 配 preliminary，second 或 revised 配 revised。消费和企业设备占比用同版同季同发布时刻的"
            "名义季调十亿日元 input，CONSUMPTION-SA 或 EQUIPMENT-SA 除以 GDP-SA 乘100，四舍五入两位。"
            "一般会计按会计检查院同财年同版 ADJ-REVENUE 减 FISCAL-EXPENSE，万亿日元，vintage=FYyyyy。"
-           "派生行依序链接同编号原始输入。日银 ETF 实际成交额缺证标暂缺，年度计划 ETF-PLAN（十亿日元/年）"
-           "及月末 ETF-BOOK（千日元）只用 input。相邻上月末减本月末也用 input、derived、ETF-BOOK-DECREASE，"
-           "口径注明账面净减少，千日元，取最晚可得时刻。购债用日银月度实绩，JGB-PLAN 计划只作 input。"
+           "派生行依序链接同编号原始输入，取最晚可得时刻。购债用日银月度实绩，JGB-PLAN 计划只作 input。"
            "东京 CPI、工资、工业生产区分 flash 初值与 final，工业生产查 e-Stat 公开工作簿。进出口分别标 provisional、detailed 或 revised。"
            "春斗 item=轮次数字、sample=工会数、vintage=first/interim/final 分别配初值/修订/已核验。"
            "日银展望和短观设备投资填 horizon=FYyyyy，大企业 DI 预测另列 LARGE-OUTLOOK input。"
            "外汇干预 period=end，start/end 按财务省区间，逐日方向等季度明细公开。日债 quoted=东京15:00。"
-           "中性利率仅作注明模型的估计。日本调查仅限公开具名样本，需 sample、method、frozen，缺证暂缺。")
+           "日债按下一营业日核实公开时间，美日利差只取共同日。中性利率仅作注明模型的估计。")
 
 
 def _policy(codes: set[str]):

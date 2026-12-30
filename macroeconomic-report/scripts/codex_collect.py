@@ -44,7 +44,7 @@ EXTRA_ATTR_ALLOWLIST = frozenset({
     "expiry", "prev-expiry", "quote-precision",
     "for", "frozen", "horizon", "id", "input-kind", "item", "maturity",
     "meeting", "method", "n", "panel", "partial", "published", "ranges",
-    "sample", "scheduled", "sector", "series", "start", "target", "tenor",
+    "sample", "scheduled", "sector", "series", "start", "survey-grade", "target", "tenor",
     "term", "type", "until", "vintage", "window",
 })
 
@@ -248,7 +248,11 @@ def _build_cli_prompt(manifest: dict, work_dir: Path) -> str:
                  '仅已冻结的补充指标可用 input 或 history。不可将快照倒填到首发，贸易样本和复算生产环比仅供核验。'
                  '按日本手册逐项完成 browser_tasks、survey_search、issues 与时点核验，用 jp_calculate.py 复算。'
                  '日经 225 自动处理仅适用于本人的 personal-education，不能转授给调查或其他指数。'
-                 'JP-ETF 账面净减少仅用 input。成交额缺证时 current 标暂缺。')
+                 '七项补充按手册查免费原始文件，读取 supplement_releases 和 missing_supplements，'
+                 '匿名原表先链接 source 再链接 directory。检查公开原表 ACTCAPEX 的分量与复算。'
+                 'XA-USDJPY 首选日银 17 时买价，缺口用 ECB 同日同快照 EURJPY ÷ EURUSD。'
+                 '按 research 提炼工资、服务价格、两种计价的进口物价及资本开支，避免重复解释日债。'
+                 + handoff_desktop.JAPAN_RULES)
     return f"""# Macroeconomic Report STEP 2 Data Collection & Quantitative Preprocessing
 
 你正在作为 `macroeconomic-report` 的 **STEP 2 数据采集与定量预处理执行器**（`{TARGET_MODEL}` / `{TARGET_EFFORT}`）。

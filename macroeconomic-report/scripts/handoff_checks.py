@@ -132,6 +132,8 @@ def _period(period):
     """Return a comparable period and frequency for the report's supported formats."""
     if re.fullmatch(r"\d{4}Q[1-4]", period):
         return "quarter", period
+    if re.fullmatch(r"FY\d{4}", period):
+        return "fiscal-year", period
     suffix = {4: "-01-01", 7: "-01", 10: ""}.get(len(period))
     if suffix is not None:
         try:
@@ -224,6 +226,7 @@ def preprocessing_errors(handoff: dict, rows: dict) -> list[str]:
             difference = (
                 latest.metric in validate_report.FORMULAS.keys() - {"US-NET"}
                 or latest.metric in {"US-REV1", "US-REV2", "US-SME-GAP", "US-SOFR-DISP", "US-EFFR-DISP"}
+                or latest.metric == "JP-ETF" and latest.node.get("data-series") == "ETF-BOOK-DECREASE"
                 or latest.node.get("data-role") == "surprise"
                 or latest.metric == "US-DOTS" and latest.node.get("data-series") in {"IQR", "REVISION"}
             )

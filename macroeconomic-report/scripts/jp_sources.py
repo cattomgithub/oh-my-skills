@@ -16,6 +16,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from hashlib import sha256
 from http.client import HTTPException
 from pathlib import Path
+from urllib.error import URLError
 from zoneinfo import ZoneInfo
 from urllib.parse import urljoin, urlsplit
 from xml.etree import ElementTree as ET
@@ -38,6 +39,7 @@ fetch = policy_data.fetch
 BOJ = "https://www.boj.or.jp/en/"
 MOF = "https://www.mof.go.jp/"
 YIELD = MOF + "english/policy/jgbs/reference/interest_rate/"
+YIELD_JA = MOF + "jgbs/reference/interest_rate/jgbcm.csv"
 INT = MOF + "policy/international_policy/reference/feio/data/"
 MIC = "https://www.stat.go.jp/"
 STAT = "https://www.e-stat.go.jp/stat-search/"
@@ -89,6 +91,7 @@ DAY = r"([A-Z][a-z]+\.? \d{1,2}, 20\d\d)"
 def catalog():
     return {m: dict(series=s, unit=u, frequency=f, source=ROUTES[g], fallback=FALLBACK.get(g),
                     inputs=calc.FORMULAS.get(m, ()), auxiliary=rules.AUX.get(m, {}),
+                    research=rules.CONTEXT.get(m, ""),
                     survey=jp_surveys.SEARCH.get(m, [])) for m, (s,u,f,g) in rules.SPEC.items()}
 
 
@@ -109,31 +112,48 @@ def stamp(day):
     return datetime.combine(day, time(23, 59, 59), rules.JST)
 
 
+def earliest_jgb(day):
+    """Next weekday 09:30 JST is a lower bound, not proof of holiday/publication timing."""
+    day += timedelta(days=1)
+    while day.weekday() >= 5:
+        day += timedelta(days=1)
+    return datetime.combine(day, time(9, 30), rules.JST)
+
+
 def daily_file(url):
     """Direct, anonymous Nikkei CSV download. Never forward credentials or follow redirects."""
     if url not in {rules.DAILY+"en.csv", rules.DAILY+"jp.csv"}:
         raise ValueError("invalid Nikkei file")
+    return _anonymous_file(url)
+
+
+def _anonymous_file(url):
+    if (url not in {rules.DAILY+"en.csv", rules.DAILY+"jp.csv", jp_surveys.SITEMAP}
+            and not jp_surveys.ARTICLE.fullmatch(url)):
+        raise ValueError("unexpected download URL")
     try:
         data = subprocess.run(["curl", "-q", "--silent", "--fail", "--proto", "=https",
                                "--max-filesize", "8000000", "--max-time", "30", url],
                               capture_output=True, check=True, timeout=35).stdout
     except (OSError, subprocess.SubprocessError) as exc:
-        raise ValueError("Nikkei CSV download failed") from exc
+        raise ValueError("public download failed") from exc
     if not data or len(data) > 8_000_000:
-        raise ValueError("unexpected Nikkei CSV size")
+        raise ValueError("unexpected public file size")
     return data
 
 
 class Reader:
     def __init__(self, args):
         self.args = args
-        self.end = args.as_of.astimezone(rules.JST).date()
+        self.end_zone = rules.JST
+        self.end = args.as_of.astimezone(self.end_zone).date()
         self.wanted = set(args.metrics)
         self.codes = self.wanted | ({"XA-JP10", "XA-US10"} if "XA-SPREAD" in self.wanted else set())
         self.groups = {rules.SPEC[m][3] if m in rules.SPEC else RELATED[m] for m in self.wanted}
         if "spread" in self.groups:
             self.groups.add("yields")
         self.n = args.periods
+        self.etf_month = ""
         self.rows, self.tasks, self.surveys = [], [], []
         self.cache, self.attempts, self.issues, self.evidence = {}, {}, {}, {}
         self.routes = {key: url.format(year=self.end.year) for key,url in ROUTES.items()}
@@ -153,8 +173,19 @@ class Reader:
         elif url.startswith(rules.DAILY) and shutil.which("curl"):
             method = "curl"
             raw = daily_file(url)
+        elif (url == jp_surveys.SITEMAP or jp_surveys.ARTICLE.fullmatch(url)) and shutil.which("curl"):
+            method = "curl"
+            raw = _anonymous_file(url)
         else:
-            raw = fetch(url)
+            try:
+                raw = fetch(url)
+            except (URLError, TimeoutError, ConnectionError) as exc:
+                # One retry for transient transport failures on public GETs.
+                # Never retry a denied request or a parsing failure.
+                if getattr(exc, "code", None) not in {None, 502, 503, 504}:
+                    raise
+                raw = fetch(url)
+                method = "GET-retry"
         if not 0 < len(raw) <= 32_000_000:
             raise ValueError("invalid source file size")
         self.cache[url] = raw
@@ -181,17 +212,30 @@ class Reader:
         try:
             raw = self.get(url)
             records = []
+            national = {}
             for r in parser(raw):
                 if published and r.get("published") and r["published"] != published:
                     raise ValueError("directory and original publication dates disagree")
                 when = r.pop("published", published)
                 if when:
-                    if stamp(when) > self.args.as_of:
+                    available = stamp(when)
+                    precision = defaults.get("precision", "day")
+                    if when <= self.end and r["metric"] in {"JP-CORE", "JP-CORECORE"}:
+                        if when not in national:
+                            try:
+                                national[when] = rules.jp_public.national_time(self, r["period"], when)
+                            except ERRORS:
+                                national[when] = None
+                                self.issues["national/time"] = "全国 CPI 仅核到日期，同日调查需另查原表公开时刻"
+                        if national[when]:
+                            available, r["time_source"] = national[when]
+                            r["exact"] = True
+                            precision = "minute"
+                    if available > self.args.as_of:
                         if when == self.end:
                             self.issues[url] = "同日发布须回查具体公开时刻"
                         continue
-                    r.update(publication_day=str(when), released=stamp(when).isoformat(),
-                             precision=defaults.get("precision", "day"))
+                    r.update(publication_day=str(when), released=available.isoformat(), precision=precision)
                 if r.get("quoted") and datetime.fromisoformat(r["quoted"]) > self.args.as_of:
                     continue
                 p = r["period"]
@@ -274,7 +318,10 @@ class Reader:
                 break
             rows = self.read(path, parser, published)
             if rows:
-                self.add([r for r in rows if group != "rate" or r["metric"] == "JP-RATE"])
+                # A monetary policy release can also establish the ETF plan
+                # if the first request through the disposal directory failed.
+                self.add([r for r in rows if r["series"] != "ETF-PLAN" or not any(
+                    old["series"] == "ETF-PLAN" and old["source"] == path for old in self.rows)])
                 count += 1
             if count >= limit:
                 break
@@ -464,10 +511,48 @@ class Reader:
                 break
         self.index("purchases", r"/mpr\d{6}[a-z]\.pdf$", t.bond_plan, self.n+1,
                    source=BOJ+f"mopo/mpmdeci/mpr_{self.end.year}/index.htm", label="^Quarterly Schedule of Outright Purchases")
+        count = 0
+        for url, _, before in self.links(FALLBACK["purchases"]):
+            match = re.search(r"/m_release/(20\d\d)/ope(\d\d)(\d\d)\.xlsx$", url)
+            day = re.search(DAY+r"$", before)
+            if not match or not day or match[1][2:] != match[2]:
+                continue
+            period = f"{match[1]}-{match[3]}"
+            batch = self.read(url, lambda raw: t.awards(raw, period), t.eng(day[1]))
+            self.add(batch)
+            count += bool(batch)
+            if count >= self.n:
+                break
+        if not count:
+            self.tasks.append(dict(metrics=["JP-BUY"], source=FALLBACK["purchases"],
+                                   action="查月度操作原表的分期限中标额，仅作 input，不替换月度实绩"))
 
     def funds(self):
-        self.index("funds", r"/ac\d{6}\.htm$", t.holdings, self.n+1,
-                   label=r"^(?:February (?:28|29)|(?:April|June|September|November) 30|\w+ 31),")
+        # Select the dated window before fetching individual accounts. A failed
+        # month cannot turn an older pair into the current observation.
+        accounts = {}
+        for url, label, before in self.links(self.routes["funds"]):
+            if not re.search(r"/ac\d{6}\.htm$", url) or not re.fullmatch(DAY, label):
+                continue
+            close = t.eng(label)
+            if (close+timedelta(days=1)).day != 1 or close >= self.end:
+                continue
+            dates = re.findall(DAY, before[-36:])
+            published = t.eng(dates[-1]) if dates else None
+            if published and stamp(published) > self.args.as_of:
+                continue
+            accounts.setdefault(close.isoformat()[:7], set()).add((url, published))
+        self.etf_month = max(accounts, default="")
+        for p in sorted(accounts, reverse=True)[:self.n+1]:
+            if len(accounts[p]) != 1:
+                self.issues["JP-ETF/"+p] = "同月出现多版账户，先核对更正公告"
+                continue
+            url, published = next(iter(accounts[p]))
+            rows = self.read(url, t.holdings, published)
+            if rows and rows[0]["period"] == p:
+                self.add(rows)
+            else:
+                self.issues["JP-ETF/"+p] = "月末 ETF 账户未核实"
         # A change in the annual pace can precede its effective month. Do not infer it
         # from the last rate decision or from the amount shown in the old policy terms.
         for year in (self.end.year, self.end.year - 1):
@@ -547,10 +632,18 @@ class Reader:
     def yields(self):
         rows = self.read(self.routes["yields"], t.market)
         history = self.read(FALLBACK["yields"], t.market)
+        latest_possible = self.end - timedelta(days=1)
+        while latest_possible.weekday() >= 5 or earliest_jgb(latest_possible) > self.args.as_of:
+            latest_possible -= timedelta(days=1)
+        if not all(any(r["metric"] == m and r["period"] == latest_possible.isoformat() for r in rows)
+                   for m in rules.MARKETS & self.codes or {"JP-JGB10"}):
+            rows += self.read(YIELD_JA, t.market)
         by_day = {}
         conflicts = set()
         for r in history + rows:
             key = r["metric"], r["period"]
+            if earliest_jgb(date.fromisoformat(r["period"])) > self.args.as_of:
+                continue
             if key in by_day and t.numeric(by_day[key]["value"]) != t.numeric(r["value"]):
                 conflicts.add(key)
                 self.issues["/".join(key)] = "财务省当期和历史表数值冲突"
@@ -558,6 +651,10 @@ class Reader:
         for code in rules.MARKETS:
             dates = sorted(k for k in by_day if k[0] == code and k not in conflicts)
             selected = [by_day[k] for k in dates[-self.n:]]
+            if selected and selected[-1]["period"] < latest_possible.isoformat() and (
+                    code in self.codes or code == "JP-JGB10" and "XA-JP10" in self.codes):
+                self.issues["yields/"+code] = ("日债表末期 " + selected[-1]["period"]
+                    + "，核查假期及下一营业日 09:30 公开情况，不以前值补齐")
             self.add(selected)
             if code == "JP-JGB10" and "XA-JP10" in self.codes:
                 self.add([dict(by_day[k], metric="XA-JP10") for k in dates[-self.n-10:]])
@@ -586,8 +683,28 @@ class Reader:
         self.add(sorted(rows, key=lambda r: r["period"])[-self.n-10:])
 
     def fx(self):
-        self.index("fx", r"/fx\d{6}\.pdf$", t.usd, self.n)
-        if not any(r["metric"] == "XA-USDJPY" for r in self.rows):
+        # Prefer the BOJ bid on each available day. An older successful PDF
+        # must not suppress fallback for a failed newer release.
+        direct, gaps = {}, set()
+        for path, _, before in self.links(self.routes["fx"]):
+            m = re.search(r"/fx(\d{6})\.pdf$", path)
+            if not m:
+                continue
+            day = datetime.strptime(m[1], "%y%m%d").date()
+            if day > self.end or day in direct or day in gaps:
+                continue
+            dates = re.findall(DAY, before[-36:])
+            published = t.eng(dates[-1]) if dates else None
+            batch = self.read(path, t.usd, published)
+            if (len(batch) == 1 and batch[0]["period"] == day.isoformat()
+                    and (not published or published >= day)):
+                direct[day] = batch[0]
+            else:
+                gaps.add(day)
+            if len(direct) >= self.n or len(gaps) >= self.n+3:
+                break
+        pairs = {}
+        if not direct or gaps or len(direct) < self.n:
             def ecb(raw):
                 seen = set()
                 for block in ET.fromstring(raw).findall(".//{*}Cube[@time]"):
@@ -595,19 +712,27 @@ class Reader:
                     if day in seen:
                         raise ValueError("ambiguous ECB fixing date")
                     seen.add(day)
+                    if day in direct or day.weekday() >= 5 or day > self.args.as_of.astimezone(ZoneInfo("Europe/Berlin")).date():
+                        continue
                     rates = {c.get("currency"): c.get("rate") for c in block}
-                    if len(rates) != len(block) or not {"JPY","USD"} <= rates.keys():
-                        raise ValueError("missing or duplicate ECB currency")
+                    if (len(rates) != len(block) or not {"JPY","USD"} <= rates.keys()
+                            or min(t.numeric(rates[c]) for c in ("JPY", "USD")) <= 0):
+                        self.issues["ECB/"+str(day)] = "当日交叉汇率分量不全、重复或非正"
+                        continue
                     for ccy, unit in (("JPY", "日元/欧元"), ("USD", "美元/欧元")):
                         yield t.obs("XA-USDJPY", str(day), rates[ccy], "EUR"+ccy, unit, role="input")
             rows = self.read(ECB, ecb)
-            rows = sorted(rows, key=lambda r:r["period"])[-2*self.n:]
-            for yen, dollar in zip(rows[::2], rows[1::2]):
-                result = us_calculate.calculate(dict(metric="XA-USDJPY", EURJPY=yen["value"], EURUSD=dollar["value"]))
-                self.add([yen, dollar])
-                self.add([t.obs("XA-USDJPY", yen["period"], result["value"], "ECB-CROSS", result["unit"],
-                                source_type="derived", inputs=[yen["id"], dollar["id"]])])
-            self.issues["XA-USDJPY"] = "ECB 同一快照 EURJPY / EURUSD，入账前核实 quoted、released"
+            pairs = {date.fromisoformat(y["period"]): (y, d) for y, d in zip(rows[::2], rows[1::2])}
+        for day in sorted(direct.keys() | pairs.keys())[-self.n:]:
+            if day in direct:
+                self.add([direct[day]])
+                continue
+            yen, dollar = pairs[day]
+            result = us_calculate.calculate(dict(metric="XA-USDJPY", EURJPY=yen["value"], EURUSD=dollar["value"]))
+            self.add([yen, dollar])
+            self.add([t.obs("XA-USDJPY", yen["period"], result["value"], "ECB-CROSS", result["unit"],
+                            source_type="derived", inputs=[yen["id"], dollar["id"]])])
+            self.issues["XA-USDJPY"] = "ECB 同一快照 EURJPY / EURUSD，核实 quoted、released，与日银 17 时买价分列"
 
     def assets(self):
         rows = self.read(self.routes["assets"], lambda b: t.bis(b, True))
@@ -640,6 +765,8 @@ class Reader:
                 else:
                     pair = [group[s] for s in calc.FORMULAS[m]]
                 out = calc.calculate(m, pair)
+                if m == "JP-ETF":
+                    out["role"] = "current" if p == self.etf_month else "history"
                 self.add([dict(out, status=pair[-1]["status"], retrieved=max(r["retrieved"] for r in pair))])
             except ERRORS as exc:
                 self.issues[m+"/"+p] = str(exc)[:120]
@@ -663,39 +790,79 @@ class Reader:
                 first[m,r["period"]] = r
         if not wanted:
             return {}
-        if self.args.survey_file:
+        for index, file in enumerate(self.args.survey_file, 1):
+            name = f"survey-file-{index}"
             try:
-                with self.args.survey_file.open("rb") as fp:
+                with file.open("rb") as fp:
                     raw = fp.read(2_000_001)
                 if len(raw) > 2_000_000:
                     raise ValueError("oversized survey file")
-                self.surveys.extend(jp_surveys.checked(raw,first,self.args.as_of,self.args.public))
+
+                def invalid(line):
+                    self.issues[f"{name}/{line}"] = "调查行未通过口径、来源或时间校验，其他来源保留"
+
+                self.surveys.extend(jp_surveys.checked(raw, first, self.args.as_of, self.args.public, invalid))
             except ERRORS as exc:
-                self.fail("survey-file",exc)
+                self.fail(name, exc)
+
+        def accept(entry):
+            actual = first.get((entry["metric"], entry["period"]))
+            if (not actual or actual["publication_day"] != entry["scheduled_day"]
+                    or datetime.fromisoformat(entry["available_by"]) > self.args.as_of):
+                return
+            row = jp_surveys.published_poll(entry, actual, self.args.as_of)
+            if row:
+                self.surveys.append(row)
+            else:
+                self.surveys.append(dict(entry, actual_id=actual["id"], role="lead",
+                                         requires_check=["first_release", *entry["requires_check"]]))
+
+        events = {date.fromisoformat(r["publication_day"]) for r in first.values()}
         weeks = {date.fromisoformat(w) for w in self.args.week}
         if not weeks:
-            for m in sorted(wanted):
-                latest = max((p for k,p in first if k == m),default=None)
-                if latest:
-                    event = date.fromisoformat(first[m,latest]["publication_day"])
-                    weeks.add(eu_surveys.preceding_friday(event))
+            weeks = {eu_surveys.preceding_friday(day) for day in events}
         for issued in sorted(weeks):
             if eu_surveys.issue_stamp(issued) > self.args.as_of:
                 continue
             url = eu_surveys.issue_url(issued)
             try:
-                for r in jp_surveys.week(self.get(url),issued):
-                    a = first.get((r["metric"],r["period"]))
-                    if a and a["publication_day"] == r["scheduled_day"]:
-                        self.surveys.append(dict(r,actual_id=a["id"],role="lead"))
+                for item in jp_surveys.week(self.get(url), issued):
+                    accept(item)
             except ERRORS as exc:
-                self.fail(url,exc)
+                self.fail(url, exc)
+        if events and not self.args.week:
+            # Restrict discovery to the days preceding the actual releases. No
+            # sitemap URL is fetched until the fixed public article pattern matches.
+            days = {(day - timedelta(days=1)).isoformat() for day in events}
+            try:
+                for url in jp_surveys.previews(self.get(jp_surveys.SITEMAP), days):
+                    try:
+                        for item in jp_surveys.day_ahead(self.get(url), url):
+                            accept(item)
+                    except ERRORS as exc:
+                        self.fail(url, exc)
+            except ERRORS as exc:
+                self.fail(jp_surveys.SITEMAP, exc)
+        # Keep distinct sources and disagreements. Prefer a complete observation
+        # over a partial duplicate of the same source, event and value.
+        unique = {}
+        for row in self.surveys:
+            key = (row["metric"], row["period"], row["source"], t.numeric(row["value"]), row["role"])
+            if key not in unique or row.get("grade") == "A":
+                unique[key] = row
+        self.surveys = list(unique.values())
+        for item in self.surveys:
+            if item["source"] in self.evidence:
+                item["retrieved"] = self.evidence[item["source"]]["retrieved"]
         result = {}
         for metric in sorted(wanted):
             period = max((r["period"] for r in self.rows if r["metric"] == metric and r.get("role") != "input"),
                          default=None)
-            if not any(r["role"] == "consensus" and (r["metric"],r["period"]) == (metric,period) for r in self.surveys):
-                result[metric] = dict(period=period, searches=jp_surveys.SEARCH[metric],
+            matched = [r for r in self.surveys if r["role"] == "consensus"
+                       and (r["metric"], r["period"]) == (metric, period)]
+            if not any(r.get("grade") == "A" for r in matched):
+                result[metric] = dict(period=period, grade="B" if matched else "missing",
+                                      searches=jp_surveys.SEARCH[metric],
                                       verify=["first_release","sample","method","frozen","released"])
         return result
 
@@ -717,9 +884,13 @@ class Reader:
             except ERRORS as exc:
                 self.fail(self.routes[group], exc)
         self.derive()
-        extra = jp_supplement_releases.collect(self)
-        for i, row in enumerate(extra, 1):
-            row["id"] = f"JS{i}"
+        if "JP-ETF" in self.wanted:
+            books = {r["period"] for r in self.rows if r["series"] == "ETF-BOOK"}
+            changes = {r["period"] for r in self.rows if r["series"] == "ETF-BOOK-DECREASE"}
+            if books and (max(books) not in changes or len(changes) < self.n):
+                self.issues["JP-ETF"] = "月末余额不连续或历史不足，按实际覆盖期列示，缺月不计算"
+        extra = jp_supplement_releases.collect(self) + rules.jp_public.collect(self)
+        rules.jp_public.identify(extra)
         if api:
             jp_series.check_tables(api, self)
             jp_series.compare(api, self.rows + extra)
@@ -727,11 +898,14 @@ class Reader:
         missing_extras = jp_series.availability(api, self.rows + extra, self.args.supplements)
         for m in missing_extras:
             self.issues[m] = "冻结研究补充未核实，按原表补查或登记暂缺，不计入当期分母"
+            if m in rules.jp_public.DIRECTORIES:
+                self.tasks.append(dict(metrics=[m], source=rules.jp_public.DIRECTORIES[m],
+                                       action="回查公开工作簿、对应版本及发布日期，缺证登记暂缺"))
         lookups = self.consensus()
         main = set()
         for r in self.rows:
             m = r["metric"]
-            if r.get("role") != "input" and m in self.wanted:
+            if r.get("role") not in {"input", "history"} and m in self.wanted:
                 main.add(m)
             if m in ("GL-CBASSETS","GL-MONEY"):
                 continue
@@ -751,12 +925,14 @@ class Reader:
             if m == rules.NIKKEI and self.args.purpose != "personal-education":
                 continue
             group = rules.SPEC[m][3] if m in rules.SPEC else RELATED[m]
-            action = {"JP-ETF":"查实际成交披露，计划、余额和账面净减少均只作 input，未核到成交额则实值暂缺",
+            action = {"JP-ETF":"核对相邻两个月末 ETF 信托余额及可得时间，前月末减本月末。缺分量不可用计划或成交额补位",
                       "JP-DEFICIT":"查一般会计決算的税収等、財政経費与公开日，禁止用法定结余",
                       "XA-NIKKEI":"核对日经原站 225 历史收盘，导出日线 CSV 后用 --file URL FILE 补跑"}.get(
                           m,"核对原表、口径及版本，浏览器保存同源文件后用 --file URL FILE 补跑，缺证保留暂缺")
             self.tasks.append(dict(metrics=[m], source=self.routes[group], fallback=FALLBACK.get(group), action=action))
         return dict(candidate_only=True, purpose=self.args.purpose, as_of=self.args.as_of.isoformat(),
+                    research={m: note for m,note in rules.CONTEXT.items()
+                              if m in self.wanted or m in self.args.supplements},
                     requested=sorted(self.wanted), rows=self.rows, evidence=self.evidence, missing=missing, api=api,
                     supplement_releases=extra, missing_supplements=missing_extras,
                     attempts=self.attempts, issues=self.issues, browser_tasks=self.tasks, surveys=self.surveys,
@@ -779,7 +955,7 @@ def arguments(argv=None):
     cli.add_argument("--offline", action="store_true")
     cli.add_argument("--file", nargs=2, action="append", default=[], metavar=("URL","FILE"))
     cli.add_argument("--week", action="append", default=[])
-    cli.add_argument("--survey-file", type=Path)
+    cli.add_argument("--survey-file", type=Path, action="append", default=[])
     args = cli.parse_args(argv)
     if args.catalog or args.api_catalog:
         return args

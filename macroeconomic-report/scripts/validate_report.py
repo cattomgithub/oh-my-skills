@@ -400,7 +400,8 @@ def market_zone(metric, urls, reference):
 def public_source(metric, role, source_type, urls):
     """Check routes offline. Permission and actual use are checked separately."""
     if source_type == "derived":
-        return (metric not in PUBLIC_OPTIONAL | {"US-FEDWATCH"} and metric not in jp_rules.SUPPLEMENTS
+        return (metric not in PUBLIC_OPTIONAL | {"US-FEDWATCH"}
+                and (metric not in jp_rules.SUPPLEMENTS or metric == "JP-ACTCAPEX")
                 and not any(policy_rules.has_app_id(url) for url in urls))
     if source_type not in {"", "public", "secondary"} or not urls or not all(
             is_valid_public_url(url)[0] and policy_rules.public_route(metric, url) for url in urls):
@@ -533,6 +534,20 @@ class Validation:
                     check(not self.as_of or released <= self.as_of, "publication after report cutoff")
                 valid_source = public_source(metric, tr.get("data-role"), tr.get("data-source"), urls)
                 check(valid_source, f"{metric} requires its specified public source")
+                if metric in jp_rules.SURVEYS and tr.get("data-role") == "consensus":
+                    check(jp_rules.disclosed(agency), "Japanese consensus needs a named source")
+                if metric == "XA-USDJPY":
+                    series = tr.get("data-series")
+                    if series == "BOJ-17-BID":
+                        fix = timestamp(tr.get("data-quoted"))
+                        check(fix and fix.astimezone(jp_rules.JST).strftime("%Y-%m-%d %H:%M:%S") == period+" 17:00:00"
+                              and fix.astimezone(jp_rules.JST).weekday() < 5
+                              and unit == "日元/美元" and number is not None and number > 0
+                              and valid_source and tr.get("data-source") in ("", "public")
+                              and all(url.startswith("https://www.boj.or.jp/") for url in urls),
+                              "expected a Bank of Japan 17:00 JST USD/JPY bid")
+                    if series == "ECB-CROSS":
+                        check(tr.get("data-source") == "derived", "ECB cross requires linked inputs")
                 if tr.get("data-source") == "derived":
                     inputs = tr.get("data-inputs").split()
                     check((metric in FORMULAS or metric in BASKETS or metric == "US-RETAIL"
@@ -861,6 +876,14 @@ class Validation:
             return
         if role == "consensus":
             actual = self.rows.get(row.node.get("data-for"))
+            if row.metric in jp_rules.SURVEYS and actual and actual.status != "missing":
+                check(actual.node.get("data-series") == row.node.get("data-series")
+                      and (row.metric != "JP-GDP" or actual.node.get("data-vintage") == "first"),
+                      "Japan consensus requires a matching first release")
+                if (row.released and actual.released and
+                        row.released.astimezone(jp_rules.JST).date() == actual.released.astimezone(jp_rules.JST).date()):
+                    check(actual.node.get("data-exact") == "true" and row.node.get("data-exact") == "true",
+                          "same-day Japanese survey and release need exact publication times")
             if actual and row.metric in {"EU-HICP", "EU-COREHICP"} and actual.status != "missing":
                 check(actual.status == "preliminary" and actual.node.get("data-vintage") == "flash",
                       "European inflation surveys must target the flash estimate")
@@ -881,6 +904,9 @@ class Validation:
         if role == "surprise":
             if check(len(sources) == 2, "surprise requires actual and consensus"):
                 actual, survey = sources
+                if row.metric in jp_rules.SURVEYS:
+                    check(survey.node.get("data-survey-grade") in ("", "A"),
+                          "Japan surprise requires a grade A survey")
                 check(survey.node.get("data-role") == "consensus" and survey.node.get("data-for") == actual.key
                       and (row.metric, row.period) == (actual.metric, actual.period)
                       and row.unit == ("百分点" if actual.unit == "%" else actual.unit)
@@ -907,6 +933,12 @@ class Validation:
             a, b = sources
             labels = [s.node.get("data-series") for s in sources]
             if row.metric == "XA-USDJPY":
+                if row.node.get("data-series") == "ECB-CROSS":
+                    for s in sources:
+                        links = [a for cell in s.node.children if isinstance(cell, Element)
+                                 for a in self.doc.cell_links.get(cell, [])]
+                        check(links and all(a.get("href").startswith("https://www.ecb.europa.eu/") for a in links),
+                              "ECB cross requires ECB sources")
                 check(labels == ["EURJPY", "EURUSD"] and a.number > 0 and b.number > 0
                       and (a.unit, b.unit, row.unit) == ("日元/欧元", "美元/欧元", "日元/美元")
                       and timestamp(a.node.get("data-quoted")) is not None
@@ -1460,6 +1492,8 @@ def main():
                 title += f"〔美国常规研报 · {US_CONTEXT[code]}〕"
             if code in cn_rules.CONTEXT:
                 title += f"〔中国常规研报 · {cn_rules.CONTEXT[code]}〕"
+            if code in jp_rules.CONTEXT:
+                title += f"〔日本常规研报 · {jp_rules.CONTEXT[code]}〕"
             if code in SURVEY_METRICS:
                 title += "〔附公布前一致预期〕"
             if code in PUBLIC_OPTIONAL:

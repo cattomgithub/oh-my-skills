@@ -25,6 +25,34 @@ class HandoffChecks(unittest.TestCase):
         if expected:
             self.assertIn(expected, "\n".join(errors))
 
+    def test_japan_signed_etf_reduction_and_grade_b_poll_survive_handoff(self):
+        self.scope.update(metrics=["JP-ETF", "JP-CORE"])
+        p = _valid_handoff("CHECKS", self.scope)
+        def add(key, metric, period, value, unit, role, series, date_, url, **extra):
+            p["rows"].append(dict(
+                p["rows"][0], id=key, economy="日本", metric=metric, name=metric,
+                period=period, value=value+unit, unit=unit, role=role, agency="公开机构",
+                basis="信托账面净减少" if metric == "JP-ETF" else "全国剔生鲜同比",
+                released=date_+" 08:00 UTC", links=[dict(href=url, label="公开原件")],
+                extra_attrs=[dict(name=k,value=v) for k,v in dict(series=series, **extra).items()]))
+        url = "https://www.boj.or.jp/en/statistics/boj/other/acmai/"
+        add("Before","JP-ETF","2026-10","108","千日元","input","ETF-BOOK","2026-11-04",url)
+        add("After","JP-ETF","2026-11","100","千日元","input","ETF-BOOK","2026-12-03",url)
+        add("Change","JP-ETF","2026-11","8","千日元","current","ETF-BOOK-DECREASE","2026-12-03",url)
+        p["rows"][-1].update(source_type="derived", access=None, agency="自行计算", inputs=["Before","After"],
+                             links=[dict(href="#audit-"+k,label=k) for k in ("Before","After")])
+        add("Core","JP-CORE","2026-11","2.2","%","current","JP-EX-FRESH","2026-12-18",
+            "https://www.stat.go.jp/data/cpi/sokuhou/tsuki/index-z.html")
+        add("Poll","JP-CORE","2026-11","2.3","%","consensus","JP-EX-FRESH","2026-12-17",
+            "https://www.reuters.com/markets/", **{"for":"Core","survey-grade":"B"})
+        p["rows"][-1].update(source_type="secondary",agency="具名调查，B 级，样本和冻结时刻未披露")
+        p["preprocessing"]["marginal_changes"].append(dict(
+            metric="JP-ETF",row_id="Change",compare_row_id=None,latest="8千日元",prior=None,
+            change="+8千日元",direction="up",note="账面净减少额"))
+        self.validate(p)
+        p["preprocessing"]["marginal_changes"][-1].update(change="-8千日元",direction="down")
+        self.validate(p,"direction differs")
+
     def test_schema_rejects_wrong_types_keys_and_enums_before_rendering(self):
         self.assertEqual(checks.schema_errors(self.payload, cc.SCHEMA_PATH), [])
         for corrupt in (

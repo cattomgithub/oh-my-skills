@@ -124,6 +124,9 @@ def calc(r, rows, check):
                      and src[-1].period == r.period and (series not in YIELDS or src[0].unit == "%")
                      and r.node.get("data-calendar") == "complete", "verify calendar and one underlying"):
             return
+        if series == "XA-USDJPY":
+            check(len({s.node.get("data-series") for s in src}) == 1
+                  and src[0].unit == "日元/美元", "do not mix USD/JPY fixings or cross-rate components")
         window = int(r.node.get("data-window"))
         expected = realized([s.period for s in src], [s.number for s in src], window, series in YIELDS)
         check(r.unit == ("bp/日" if series in YIELDS else "%/日") and r.number == expected,

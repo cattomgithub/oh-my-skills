@@ -22,7 +22,7 @@ python3 "$collect" run --manifest "$tmp/codex-handoff/manifest.json" --lock "$lo
 
 有授权材料时在 `prepare` 末尾追加 `--user-materials "$file1" "$file2"`，按实际数量传入。避免将路径或凭据写入问题和补采要求。也可以直接执行 `run` 并传入与 `prepare` 相同的完整参数。脚本重算冻结摘要，按集合比较范围，拒绝重复编号、模式冲突和未授权专题。宿主保留原始摘要，签发前核对原约定。
 
-日本及相关跨资产按[日本研究流程](./jp-research.md)运行 `jp_sources.py --manifest`。日本区域及全球个人研究在冻结前纳入[日本研究补充](./jp-research.md#十项研究补充)，专题按需选取。仅由本机采集器访问既有 e-Stat 钥匙串项目。勿导出、转交密钥或保存注册 API 原始响应。核对 `api.checks`、`api.supplements`、`supplement_releases`、原件与时刻，按 `browser_tasks` 和 `survey_search` 回退，用 `jp_calculate.py` 复算后再交接。候选清单不能原样充当台账。
+日本及相关跨资产按[日本研究流程](./jp-research.md)运行 `jp_sources.py --manifest`。日本区域及全球个人研究在冻结前纳入[日本研究补充](./jp-research.md#十项研究补充)，专题按需选取。仅由本机采集器访问既有 e-Stat 钥匙串项目。勿导出、转交密钥或保存注册 API 原始响应。核对 `api.checks`、`api.supplements`、`supplement_releases`、`missing_supplements`、原件及可得时刻。七项新增公开路径可用 `--no-api` 独立复核。JP-ETF 主值为月末账面净减少。日本调查按 A/B/C 分级，只有 A 可算预期差。按 `research` 选取分析重点，按 `browser_tasks` 和 `survey_search` 回退，用 `jp_calculate.py` 复算后再交接。候选清单不能原样充当台账。
 
 **自宿主**。若宿主已经是 Codex 下的目标模型和强度，先执行上述 `prepare`，跳过 `run`，读取 `prompt-cli.md` 直接完成相同任务。将完整 JSON 放到独立候选文件，核实本次真实模型、强度、通道和采集时间。不要嵌套启动 Codex 或直接改写已验收的 `handoff.json`。
 

@@ -8,6 +8,7 @@ import unittest
 from datetime import date, datetime
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 
 from scripts import jp_sources as j, jp_tables as t, jp_surveys as surveys
 
@@ -23,7 +24,7 @@ def read(metrics, files, *options):
             raise OSError("not supplied")
         data = files[url]
         return data if isinstance(data,bytes) else data.encode()
-    with patch.object(j,"fetch",side_effect=get), patch.object(j,"daily_file",side_effect=get):
+    with patch.object(j,"fetch",side_effect=get), patch.object(j,"_anonymous_file",side_effect=get):
         return reader.collect()
 
 
@@ -202,8 +203,10 @@ Bank of Japan – Policy Rate 0.25 May 14, 2025 0.75 0.50"""
         def check(text):
             return next(surveys.checked(text.encode(),first,datetime.fromisoformat(AS_OF),lambda _:True))
         self.assertEqual(check(s)["surprise_pp"],"0.2")
-        for bad in [s.replace("05-11","05-13"),s.replace("05-12","05-16"),s.replace("JP-EX-FRESH","HEADLINE"),
-                    s.replace("median","unknown")]:
+        public = check(s.replace("median","unknown"))
+        self.assertEqual(public["grade"], "B")
+        self.assertNotIn("surprise_pp", public)
+        for bad in [s.replace("05-11","05-13"),s.replace("05-12","05-16"),s.replace("JP-EX-FRESH","HEADLINE")]:
             with self.assertRaises(ValueError):
                 check(bad)
 
@@ -286,4 +289,164 @@ All industries 2.0 -1.0 5.1 -"""
             with self.assertRaises(ValueError):
                 j.daily_file(j.rules.DAILY+"jp.csv?token=private")
             self.assertEqual(command.call_count,1)
+
+    def test_transient_public_release_retry_never_retries_denial(self):
+        reader = j.Reader(j.arguments(["--metrics","JP-ETF","--no-api"]))
+        url = reader.routes["funds"]
+        with patch.object(j,"fetch",side_effect=[URLError("timeout"), b"original"]) as download:
+            self.assertEqual(reader.get(url), b"original")
+            self.assertEqual(reader.get(url), b"original")
+            self.assertEqual(download.call_count,2)
+            self.assertEqual(reader.evidence[url]["method"],"GET-retry")
+        denied = j.FALLBACK["funds"]
+        error = HTTPError(denied,403,"denied",{},io.BytesIO())
+        self.addCleanup(error.close)
+        with patch.object(j,"fetch",side_effect=error) as download:
+            with self.assertRaises(HTTPError):
+                reader.get(denied)
+            download.assert_called_once()
+
+    def test_etf_requires_two_adjacent_account_month_ends(self):
+        base = j.ROUTES["funds"].removesuffix("index.htm")
+        files = {j.ROUTES["funds"]: ""}
+        for label, date_, when, amount in [("April 30", "250430", "May 2", "200"),
+                                            ("March 31", "250331", "April 3", "209"),
+                                            ("February 28", "250228", "March 3", "250")]:
+            url = base + f"ac{date_}.htm"
+            files[j.ROUTES["funds"]] += f'{when}, 2025 <a href="{url}">{label}, 2025</a>'
+            files[url] = (f"Bank of Japan Accounts ({label}, 2025) {when}, 2025 Bank of Japan Assets (thousand yen) "
+                          f"Pecuniary trusts (index-linked exchange-traded funds held as trust property) {amount}")
+        result = read(["JP-ETF"], files, "--periods", "2")
+        self.assertFalse(result["missing"])
+        pairs = [r for r in result["rows"] if r.get("role") != "input"]
+        self.assertEqual({r["period"]: r["value"] for r in pairs}, {"2025-04":"9", "2025-03":"41"})
+        self.assertTrue(all(r["series"] == "ETF-BOOK-DECREASE" and r["unit"] == "千日元" for r in pairs))
+        failed = dict(files)
+        del failed[base+"ac250430.htm"]
+        partial = read(["JP-ETF"], failed, "--periods", "2")
+        self.assertEqual(partial["missing"], ["JP-ETF"])
+        self.assertEqual([r["role"] for r in partial["rows"] if r["series"]=="ETF-BOOK-DECREASE"], ["history"])
+        del files[base+"ac250331.htm"]
+        self.assertEqual(read(["JP-ETF"], files)["missing"], ["JP-ETF"])
+
+    def test_mof_day_lag_japanese_fallback_and_overnight_availability(self):
+        daily = "国債金利情報 (令和7年5月),,(単位 : %)\n基準日,10年,30年\nR7.5.19,1,2\nR7.5.20,1.1,2.1"
+        result = read(["JP-JGB10", "JP-JGB30"], {j.YIELD_JA: daily})
+        self.assertFalse(result["missing"])
+        self.assertEqual({r["period"] for r in result["rows"]}, {"2025-05-19"})
+        self.assertEqual(j.earliest_jgb(date(2025,5,16)).isoformat(), "2025-05-19T09:30:00+09:00")
+        self.assertNotIn("released",result["rows"][0])
+
+    def test_boj_bid_wins_ecb_fills_only_missing_days(self):
+        url = j.ROUTES["fx"]
+        body = "May 16, 2025 US dollar/yen Euro/US dollar At 17:00 JST 151.33-35"
+        xml = ('<Cube><Cube time="2025-05-19"><Cube currency="USD" rate="1.1"/><Cube currency="JPY" rate="165"/></Cube>'
+               '<Cube time="2025-05-16"><Cube currency="USD" rate="1"/><Cube currency="JPY" rate="191"/></Cube></Cube>')
+        files = {url:'May 16, 2025 <a href="fx250516.pdf">PDF</a>',
+                 url.replace("index.htm","fx250516.pdf"):body, j.ECB:xml}
+        direct = read(["XA-USDJPY"], files, "--periods", "1")
+        self.assertNotIn(j.ECB, direct["evidence"])
+        self.assertEqual(direct["rows"][0]["value"], "151.33")
+        files[url] = 'May 19, 2025 <a href="fx250519.pdf">missing</a>'+files[url]
+        mixed = read(["XA-USDJPY"], files, "--periods", "2")
+        self.assertEqual([(r["period"], r["series"], r["value"]) for r in mixed["rows"] if r.get("role") != "input"],
+                         [("2025-05-16","BOJ-17-BID","151.33"), ("2025-05-19","ECB-CROSS","150")])
+
+    def test_awards_use_accepted_amount_and_offer_day(self):
+        serial = (date(2025,4,4)-date(1899,12,30)).days
+        rows = {2:{"A":"Market Operations by the Bank of Japan (April 2025) (1)"},
+                4:{"A":"May 6, 2025"},
+                10:{"A":"Outright Purchases of JGBs (Excluding Floating-rate Bonds and Inflation-indexed Bonds)"},
+                11:{"L":"100 million yen"},12:{"F":"落札額"},15:{"K":"Residual Maturity"},
+                16:{"A":"Offer","F":"Successful"},
+                19:{"A":str(serial),"D":"90","F":"95","L":"More than 25 years"},
+                20:{"A":"Note"},49:{"A":str(serial),"F":"1000","L":"Other"}}
+        with patch.object(t,"sheet",return_value=rows):
+            item, = t.awards(b"", "2025-04")
+            self.assertEqual((item["series"],item["period"],item["item"],item["value"],item["role"]),
+                             ("JGB-AWARD","2025-04-04","More than 25 years","95","input"))
+            rows[12]["F"]="応札額"
+            with self.assertRaises(ValueError):
+                list(t.awards(b"", "2025-04"))
+
+    def test_scotia_q4_year_and_january_cpi(self):
+        text = ("THE GLOBAL WEEK AHEAD\nFebruary 14, 2025\nCountry Date Time Indicator Period Consensus Latest\n"
+                "JN 02-16 18:50 GDP (q/q) 4Q P 0.8 -0.1\n"
+                "JN 02-16 18:50 GDP (q/q) 1Q P 0.7 -0.1")
+        poll, = surveys.week(text.encode(),date(2025,2,14))
+        self.assertEqual((poll["period"],poll["scheduled_day"]), ("2024Q4","2025-02-17"))
+        dec = ("THE GLOBAL WEEK AHEAD\nJanuary 17, 2025\nCountry Date Time Indicator Period Consensus Latest\n"
+               "JN 01-23 18:30 National CPI Ex Fresh Food (y/y) Dec 2.5 2.4")
+        self.assertEqual(next(surveys.week(dec.encode(),date(2025,1,17)))["period"], "2024-12")
+
+    def test_grades_anonymous_csv_independent_errors_and_no_lookahead(self):
+        header = "metric,period,series,value,unit,agency,source,released,grade\n"
+        entry = ("JP-CORE,2025-04,JP-EX-FRESH,2.1,%,Public poll,https://www.reuters.com/markets/,"
+                 "2025-05-12T17:00+09:00,B\n")
+        first = {("JP-CORE","2025-04"):dict(id="A",publication_day="2025-05-16",value="2.3")}
+        invalid = []
+        raw = (header+entry.replace(",B", ",A")+entry+entry.replace(",B",",C")
+               +entry.replace("05-12", "05-16")+entry.replace("05-12", "05-17"))
+        rows = list(surveys.checked(raw.encode(), first, datetime.fromisoformat(AS_OF), lambda _:True, invalid.append))
+        self.assertEqual(invalid, [2,5,6])
+        self.assertEqual([(r["role"], r["grade"]) for r in rows], [("consensus","B"), ("reference","C")])
+        self.assertTrue(all("surprise_pp" not in r for r in rows))
+        self.assertIn("frozen",rows[0]["requires_check"])
+
+    def test_dated_preview_strict_series_and_actual_release_timing(self):
+        url = "https://ggma-app.com/public-article/japan-ggma-day-ahead-100"
+        raw = (f'<script type="application/ld+json">{{"@type":"NewsArticle","url":"{url}",'
+               '"isAccessibleForFree":true,"datePublished":"2025-05-15T17:00:00Z",'
+               '"dateModified":"2025-05-15T17:05:00Z"}</script>'
+               '<article><p><time>15 May 2025</time></p><p>Friday, 16 May 2025 — Preview</p>'
+               '<li><p>01:30 CEST · JN Natl CPI YoY (Apr): consensus 2.7%, previous 2.8%</p></li>'
+               '<li><p>01:30 CEST · JN Natl CPI Ex Fresh Food YoY (Apr): consensus 2.1%, previous 2%</p></li>'
+               '<li><p>01:50 CEST · JN GDP Annualized SA QoQ (1Q P): consensus 1.6%</p></li></article>')
+        entry, = surveys.day_ahead(raw.encode(),url)
+        actual = dict(id="C", publication_day="2025-05-16", precision="day",released="2025-05-16T23:59:59+09:00")
+        self.assertIsNone(surveys.published_poll(entry,actual,datetime.fromisoformat(AS_OF)))
+        actual.update(precision="minute",released="2025-05-16T08:30+09:00")
+        poll = surveys.published_poll(entry,actual,datetime.fromisoformat(AS_OF))
+        self.assertEqual((poll["period"],poll["value"],poll["grade"]),("2025-04","2.1","B"))
+        self.assertFalse(list(surveys.day_ahead(raw.replace("17:05","23:40").encode(),url)))
+        sitemap = (f'<urlset><url><loc>{url}</loc><lastmod>2025-05-15</lastmod></url>'
+                   f'<url><loc>{url}?token=bad</loc><lastmod>2025-05-15</lastmod></url></urlset>')
+        self.assertEqual(list(surveys.previews(sitemap.encode(),{"2025-05-15"})),[url])
+
+    def test_cpi_time_must_match_national_file_not_schedule(self):
+        public = j.rules.jp_public
+        original = ("全国 2025年(令和7年)4月分 2025年5月16日公表 "
+                    "(2) 生鮮食品を除く総合指数は101 前年同月比は1.1%の上昇 "
+                    "(3) 生鮮食品及びエネルギーを除く総合指数は99 前年同月比は0.1%の下落")
+        detail = public.DETAIL+"000000000123"
+        data = {j.ROUTES["national"]:original,
+                public.NATIONAL:('<article class="stat-resource_list-item">調査年月 2025年4月 公開(更新)日 '
+                                 '2025-05-16 EXCEL 統計表1-1中分類指数(全国) 月次 '
+                                 '<a href="/stat-search/file-download?statInfId=000000000123&fileKind=0">EXCEL</a></article>'),
+                detail:("政府統計コード 00200573 表番号 1-1 表分類 統計表 統計表名 中分類指数(全国) 表名区分1 月次 "
+                        "調査年月 2025年4月 公開年月日時分 2025-05-16 08:30 提供周期 月次")}
+        def at(clock):
+            return read(["JP-CORE"],data,"--as-of","2025-05-16T"+clock+"+09:00")
+        self.assertTrue(at("08:29:59")["missing"])
+        actual, = at("08:30:00")["rows"]
+        self.assertEqual((actual["precision"],actual["time_source"]),("minute",detail))
+        data[detail] = data[detail].replace("(全国)", "(東京都区部)")
+        self.assertTrue(at("08:30:00")["missing"])
+
+    def test_multiple_public_survey_files_keep_independent_sources(self):
+        original = ("全国 2025年(令和7年)4月分 2025年5月16日公表 "
+                    "(2) 生鮮食品を除く総合指数は101 前年同月比は1.1%の上昇 "
+                    "(3) 生鮮食品及びエネルギーを除く総合指数は99 前年同月比は0.1%の下落")
+        header = "metric,period,series,value,unit,agency,source,released\n"
+        entry = "JP-CORE,2025-04,JP-EX-FRESH,2.1,%,Poll,https://www.reuters.com/a,2025-05-12T17:00+09:00\n"
+        with tempfile.TemporaryDirectory() as path:
+            a, b = Path(path, "a.csv"), Path(path, "b.csv")
+            a.write_text(header+entry.replace("2.1,", "broken,")+entry)
+            b.write_text(header+entry.replace("2.1,", "2.4,").replace("/a,", "/b,"))
+            output = read(["JP-CORE"], {j.ROUTES["national"]:original},
+                          "--survey-file",str(a),"--survey-file",str(b))
+        self.assertEqual([r["value"] for r in output["surveys"]], ["2.1","2.4"])
+        self.assertIn("survey-file-1/2",output["issues"])
+        self.assertEqual(output["survey_search"]["JP-CORE"]["grade"], "B")
+        self.assertNotIn(path,str(output))
 

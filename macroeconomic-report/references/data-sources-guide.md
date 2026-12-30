@@ -59,12 +59,12 @@
 
 ### 4. 日本
 
-按[日本研究流程](./jp-research.md)用 [jp_sources.py](../scripts/jp_sources.py) 核对全部 30 项及相关跨资产。按[两套统计接口](./jp-research.md#统计接口与发布版本)核对日本统计局 Dashboard、e-Stat 数据库、官方公告与文件。e-Stat 注册接口只引用相应公开统计表，标 personal-authorized。免注册 Dashboard 和公开工作簿标 free-anonymous。日经 225 的私人许可仅用于本人的自动采集、历史、分析和制图。事前调查限具名公开资料。季度结构占比、一般会计收支和 ETF 账面变化按 [jp_calculate.py](../scripts/jp_calculate.py) 复算。
+按[日本研究流程](./jp-research.md)用 [jp_sources.py](../scripts/jp_sources.py) 核对全部 30 项及相关跨资产。按[两套统计接口](./jp-research.md#统计接口与发布版本)核对日本统计局 Dashboard、e-Stat 数据库、官方公告与文件。e-Stat 注册接口只引用相应公开统计表，标 personal-authorized。免注册 Dashboard 和公开工作簿标 free-anonymous。日经 225 的私人许可仅用于本人的自动采集、历史、分析和制图。事前调查限具名公开资料。七项补充支持[匿名文件回退](./jp-research.md#七项原始文件回退)。季度结构占比、一般会计收支、公开表 8 剔软件设备投资和 ETF 账面净减少按 [jp_calculate.py](../scripts/jp_calculate.py) 复算。
 
 | 指标类别 | 官方发布机构 | 推荐站点 / 检索入口 |
 | --- | --- | --- |
 | 实际 GDP 及内外需分项 | 内阁府 ESRI | `https://www.esri.cao.go.jp/en/sna/menu.html` |
-| 政策利率、经济预测、短观调查 (Tankan)、购债与 ETF 出售 | 日本央行 (BOJ) | `https://www.boj.or.jp/en/` |
+| 政策利率、经济预测、短观调查 (Tankan)、购债与 ETF 账面变化 | 日本央行 (BOJ) | `https://www.boj.or.jp/en/` |
 | 东京都区部与全国 CPI / 核心 / 核心核心 | 总务省统计局 (MIC) | `https://www.stat.go.jp/english/data/cpi/` |
 | 每月勤劳统计（名义与实际工资） | 厚生劳动省 (MHLW) | `https://www.mhlw.go.jp/english/database/db-l/` |
 | 春斗加薪幅度（初值/修订/终值） | 日本劳动组合总联合会 (Rengo) | `https://www.jtuc-rengo.or.jp/` |
@@ -85,7 +85,7 @@
 | --- | --- | --- |
 | 2Y / 10Y 美债、10Y TIPS 实际收益率 | U.S. Treasury / FRED | 确认使用同一交易日 CMT（恒定期限）收盘口径 |
 | 美日 10Y 国债利差 | U.S. Treasury + MOF Japan | 只取双方均有观测的同一交易日期相减，同时注明两个市场各自的时区与收盘时点。不得跨日填充 |
-| USD/JPY、EUR/USD 及交叉汇率 | ECB / FRED / BOJ | 标明报价方向与日期，衍生交叉汇率注明计算公式与基准币种 |
+| USD/JPY、EUR/USD 及交叉汇率 | ECB / FRED / BOJ | USD/JPY 优先日银东京 17 时买价，备选 ECB 同日同快照 EURJPY ÷ EURUSD。标明报价方向与时点，分列不同来源 |
 
 ### 7. 景气、需求、金融市场与全球流动性取数表
 
@@ -182,7 +182,7 @@ OIS 保留来源时区和纽约日期，单位 `%`。按[美国取数流程](./u
 
 #### 公布前一致预期
 
-日本 JP-GDP 季调环比首发、JP-CORE 全国剔生鲜同比、JP-RATE 会议政策利率按[日本事前调查](./jp-research.md#公布前一致预期)核实。逐源记录样本、方法、冻结和公开时刻。原始时间或样本缺证时预期标暂缺，保留实值。日经指数许可不延伸至调查。
+日本 JP-GDP 季调环比首发、JP-CORE 全国剔生鲜同比、JP-RATE 会议政策利率按[日本事前调查](./jp-research.md#公布前一致预期)核实。完整调查为 A 级。样本、方法或冻结时刻不全但能确认首发前已公开的同口径具名调查为 B 级，注明缺项并保留 consensus。只有 A 级允许计算预期差。机构自身预测为 C 级，仅作背景。时序或口径无法核实时保留暂缺调查行，不影响实值。日经指数许可不延伸至调查。
 
 欧元区 GDP、HICP、核心 HICP 和英国 Bank Rate 按[欧洲事前调查](./eu-research.md#公布前一致预期)逐源查机构前瞻、具名媒体调查与保留原始时间的日历。用户确认本人个人学习研究获准采集这四项公开调查。尽可能查 Scotiabank、MNI、Reuters 及带原始时点的其他来源，逐源保留分歧。仅依赖该授权的四项调查行可用 `personal-authorized`，公开匿名证据保留 `free-anonymous`。首发前因时间或版本缺证而无法核实时保留暂缺，不计算预期差。
 
@@ -241,7 +241,7 @@ OIS 保留来源时区和纽约日期，单位 `%`。按[美国取数流程](./u
 | CN-OMO | 同一操作日 CN-OMOIN 减 CN-OMOOUT，分量均为非负数，输入与输出单位为亿元。无一侧发生时须核实为零 |
 | CN-CREDIT、CN-USSPREAD | 同日 CN-MTN3 减 CN-CGB3、CN-CGB10 减 XA-US10，利率用 %，差乘 100 得 bp |
 
-日本的 JP-CONS、JP-EQUIP、JP-DEFICIT 及 JP-ETF 的辅助净变化按[日本计算与派生录入](./jp-research.md#计算与派生录入)核对。
+日本的 JP-CONS、JP-EQUIP、JP-DEFICIT、JP-ETF 账面净减少及公开文件版 JP-ACTCAPEX 按[日本计算与派生录入](./jp-research.md#计算与派生录入)核对。
 
 中国另按[中国计算与入账规则](./cn-research.md#计算与入账)复核上年同期、累计流量、70 城和逐笔操作。这些输入允许按对应公式跨期，取最晚分量可得时间。
 

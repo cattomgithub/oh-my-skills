@@ -367,6 +367,35 @@ def bonds(raw, period):
     yield obs("JP-BUY", period, value, "JGB-ACTUAL", "亿日元")
 
 
+def awards(raw, edition):
+    """Regular fixed-rate JGB operations, auction date and successful bid amount."""
+    rows = sheet(raw, "ope1")
+    month = match(r"Market Operations by the Bank of Japan \((\w+ 20\d\d)\)", rows[2]["A"])[1]
+    published = eng(rows[4]["A"])
+    if (datetime.strptime(month, "%B %Y").strftime("%Y-%m") != edition
+            or published.isoformat()[:7] <= edition
+            or not rows[10]["A"].startswith("Outright Purchases of JGBs (Excluding Floating-rate Bonds and Inflation-indexed Bonds)")
+            or "100 million yen" not in rows[11]["L"] or rows[12]["F"] != "落札額"
+            or rows[16]["A"] != "Offer" or rows[16]["F"] != "Successful"
+            or "Residual Maturity" not in rows[15]["K"]):
+        raise ValueError("check BOJ operation, dates, amount and maturity")
+    seen = set()
+    for i, row in rows.items():
+        if i <= 18:
+            continue
+        if not re.fullmatch(r"\d{5}", row.get("A", "")):
+            break
+        offer = date(1899, 12, 30) + timedelta(days=int(row["A"]))
+        tenor, amount = row["L"], numeric(row["F"])
+        if (offer.isoformat()[:7] != edition or not re.search(r"\d+ years?\b", tenor)
+                or amount < 0 or (offer, tenor) in seen):
+            raise ValueError("check BOJ award day and tenor")
+        seen.add((offer, tenor))
+        yield obs("JP-BUY", offer.isoformat(), amount, "JGB-AWARD", "亿日元", item=tenor,
+                  role="input", published=published, release_period=edition,
+                  basis="日银常规固定利率国债中标面额，按操作日及剩余期限，剔除浮息与通胀挂钩债")
+
+
 def bond_plan(raw):
     text = clean(pdf(raw))
     m = match(r"Quarterly Schedule of Outright Purchases of Japanese Government Bonds .*?"
@@ -384,7 +413,7 @@ def holdings(raw):
     result = match(r"Bank of Japan Accounts \((\w+ \d+, 20\d\d)\) (\w+ \d+, 20\d\d) Bank of Japan "
                    r"Assets \(thousand yen\)", text)
     close, published = eng(result[1]), eng(result[2])
-    if close.month == date.fromordinal(close.toordinal()+1).month:
+    if close.month == date.fromordinal(close.toordinal()+1).month or published <= close:
         raise ValueError("not a month-end BOJ account")
     amount = match(r"Pecuniary trusts \(index-linked exchange-traded funds held as trust property\) "
                    r"(?:\d\s+)?([\d,]+)", text)[1]
@@ -480,20 +509,29 @@ def market(raw, nikkei=False):
             writer.writerow([datetime.strptime(day, "%b/%d/%Y").strftime("%Y/%m/%d"), close, opening, high, low])
         yield from market(converted.getvalue().encode(), True)
         return
+    japanese = False
     if nikkei:
         header = next(rows)
         if header not in (["Date of Data", "Close", "Open", "High", "Low"], ["データ日付", "終値", "始値", "高値", "安値"]):
             raise ValueError("expected Nikkei 225 daily OHLC table")
         fields = [(1, "XA-NIKKEI", "NK225")]
     else:
-        if "Unit : %" not in "".join(next(rows)):
+        title = "".join(next(rows))
+        japanese = "国債金利情報" in title and "単位 : %" in title
+        if not japanese and "Unit : %" not in title:
             raise ValueError("expected MOF yield percent")
         header = next(rows)
+        if japanese and header[0] == "基準日":
+            header = ["Date"] + [c.replace("年", "Y") for c in header[1:]]
         if header[0] != "Date" or any(header.count(t) != 1 for t in ("10Y", "30Y")):
             raise ValueError("invalid JGB tenors")
         fields = [(header.index(t), "JP-JGB"+t[:-1], "JGB"+t[:-1]) for t in ("10Y", "30Y")]
     seen = set()
     for row in rows:
+        if japanese and row:
+            m = re.fullmatch(r"R(\d+)\.(\d+)\.(\d+)", row[0])
+            if m:
+                row[0] = f"{2018+int(m[1])}/{m[2]}/{m[3]}"
         if not row or not re.match(r"\d{4}/", row[0]):
             continue
         period = datetime.strptime(row[0], "%Y/%m/%d").date()
@@ -514,6 +552,8 @@ def usd(raw):
     text = clean(pdf(raw))
     p = eng(match(r"([A-Z][a-z]+ \d+, 20\d\d)", text)[1])
     quote = match(r"US dollar/yen Euro/US dollar.*?At 17:00 JST ([\d.]+)-\d+", text)
+    if numeric(quote[1]) <= 0 or p.weekday() > 4:
+        raise ValueError("check BOJ daily FX observation")
     yield obs("XA-USDJPY", p.isoformat(), quote[1], "BOJ-17-BID", "日元/美元", quoted=f"{p}T17:00:00+09:00")
 
 

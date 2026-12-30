@@ -34,7 +34,9 @@ def catalog():
         if m in TRADE:
             tables = ["00350300 (annual search)"]
         result[m] = dict(tables=tables, dashboard=jp_dashboard.SPEC[m].code if m in jp_dashboard.SPEC else None,
-                         supplement=m in rules.SUPPLEMENTS, check_only=m in TRADE | {"JP-IP", "GL-MONEY"})
+                         supplement=m in rules.SUPPLEMENTS, research=rules.CONTEXT.get(m, ""),
+                         public_files=rules.jp_public.DIRECTORIES.get(m),
+                         check_only=m in TRADE | {"JP-IP", "GL-MONEY"})
     return result
 
 
