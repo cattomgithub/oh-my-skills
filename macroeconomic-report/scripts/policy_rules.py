@@ -9,10 +9,11 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 from zoneinfo import ZoneInfo
 
 if __package__:
-    from . import cn_rules
+    from . import cn_rules, eu_rules
     from .policy_math import dots, realized
 else:
     import cn_rules
+    import eu_rules
     from policy_math import dots, realized
 
 
@@ -20,7 +21,6 @@ SPREADS = {
     "US-SOFR-EFFR": ("US-SOFR", "US-EFFR"),
     "US-SOFR-IORB": ("US-SOFR", "US-IORB"),
     "US-EFFR-IORB": ("US-EFFR", "US-IORB"),
-    "EU-ESTR-DFR": ("EU-ESTR", "EU-DFR"),
 }
 MPT = {"US-MPT-PATH", "US-MPT-RISK"}
 EXTRAS = MPT | {"US-SME-GAP", "US-SOFR-DISP", "US-EFFR-DISP", "US-FOMC-REACTION",
@@ -32,7 +32,7 @@ CALCULATED = {"US-DOTS", "US-SME-GAP", "US-SOFR-DISP", "US-EFFR-DISP", "XA-RVOL"
 YIELDS = {"XA-US2", "XA-US5", "XA-US10", "XA-US30"}
 PRICES = {"XA-GOLD", "XA-SILVER", "XA-COPPER", "XA-OIL", "XA-USDJPY", "XA-EURUSD",
           "XA-SP500", "XA-NASDAQ", "XA-CSI300", "XA-HSI", "XA-NIKKEI"}
-LEVELS = {"US-SOFR", "US-EFFR", "US-IORB", "EU-ESTR", "EU-DFR"}
+LEVELS = {"US-SOFR", "US-EFFR", "US-IORB", "EU-ESTR", "EU-DFR", "EU-MRO"}
 SMA_BINS = {"<-75", "-75", "-50", "-25", "-10", "0", "10", "25", "50", "75", ">75"}
 FED = "www.federalreserve.gov"
 ECB = "www.ecb.europa.eu"
@@ -43,7 +43,7 @@ SF = "www.frbsf.org"
 # Scope is checked separately from network access. A user grant is not a
 # general exception for the exchange, a terminal, or a credential-bearing URL.
 PERSONAL_GRANTS = {"US-FEDWATCH", "US-ISMMFG", "US-ISMSVC", "US-MORTGAGE",
-                   "XA-MOVE", "XA-IGOAS", "XA-HYOAS"} | cn_rules.PERSONAL_GRANTS
+                   "XA-MOVE", "XA-IGOAS", "XA-HYOAS"} | cn_rules.PERSONAL_GRANTS | eu_rules.PERSONAL_GRANTS
 
 
 def public_route(metric, url):
@@ -153,6 +153,8 @@ def calc(r, rows, check):
 
 def audit(report, timestamp):
     grouped = defaultdict(dict)
+    sma_meetings = defaultdict(set)
+    sma_rates = defaultdict(set)
     seen = set()
     totals = {}
     versions = {}
@@ -176,7 +178,7 @@ def audit(report, timestamp):
         check(identity not in seen, "duplicate policy observation")
         seen.add(identity)
         # XA-RVOL uses its last underlying observation's local trading day.
-        if m not in {"US-IORB", "EU-DFR", "XA-RVOL"}:
+        if m not in {"US-IORB", "EU-DFR", "EU-MRO", "XA-RVOL"}:
             check(r.period <= published, "release precedes observation")
         if m in PATHS | DISTS | MPT | {"US-DOTS"}:
             check(bool(horizon.strip()), "missing forecast horizon")
@@ -249,12 +251,15 @@ def audit(report, timestamp):
                 if not us:
                     check(n.get("data-item") in {"FIRST", "SEC"} and (not current or n.get("data-item") == "FIRST"),
                           "identify the meeting relative to survey close")
+                    sma_meetings[r.period, r.released].add((horizon, n.get("data-item")))
                 grouped[group][bucket] = r
             else:
                 items = {"FFTR"} if us else {"ESTR"} if m == "EU-SMA-ESTR" else {"DFR", "MRO", "MLF"}
                 check(n.get("data-item") in items and series in {"P25", "P50", "P75"}
                       and (not current or series == "P50" and n.get("data-item") in {"FFTR", "DFR"}),
                       "invalid survey path or representative value")
+                if m == "EU-SMA-PATH":
+                    sma_rates[r.period, r.released, horizon].add(n.get("data-item"))
                 grouped[group][series] = r
         elif m in MPT:
             check(full_date(horizon) and horizon >= r.period and n.get("data-target"), "need reference start and target")
@@ -268,6 +273,13 @@ def audit(report, timestamp):
         elif m in YIELDS:
             check(r.unit == "%", "Treasury rates must be %")
 
+    for (period, _), meetings in sma_meetings.items():
+        report.require(len(meetings) == 2 and {m for _, m in meetings} == {"FIRST", "SEC"}
+                       and len({h for h, _ in meetings}) == 2, "PolicyGroup",
+                       f"{period}: need both SMA meetings with distinct horizons")
+    for (period, _, horizon), items in sma_rates.items():
+        report.require(items == {"DFR", "MRO", "MLF"}, "PolicyGroup",
+                       f"{period}: need all three SMA policy rates for {horizon}")
     for group, entries in grouped.items():
         metric = group[0]
         label = next(iter(entries.values())).key

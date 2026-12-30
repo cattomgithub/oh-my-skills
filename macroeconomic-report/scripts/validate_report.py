@@ -17,10 +17,12 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 if __package__:
-    from . import report_record, policy_rules, us_calculate, cn_calculate, cn_rules, legacy_report
+    from . import report_record, policy_rules, us_calculate, cn_calculate, cn_rules, eu_calculate, eu_rules, legacy_report
 else:
     import cn_calculate
     import cn_rules
+    import eu_calculate
+    import eu_rules
     import legacy_report
     import report_record
     import policy_rules
@@ -332,9 +334,7 @@ FORMULAS = {
     "US-NET": (["US-WALCL", "US-TGA", "US-RRP"], "百万美元", "百万美元", 1),
     "XA-SLOPE": (["XA-US10", "XA-US2"], "%", "bp", 100),
     "XA-SPREAD": (["XA-US10", "XA-JP10"], "%", "bp", 100),
-    "EU-ITSPREAD": (["EU-IT10", "EU-DE10"], "%", "bp", 100),
-    "EU-FRSPREAD": (["EU-FR10", "EU-DE10"], "%", "bp", 100),
-    "EU-CORRIDOR": (["EU-MRO", "EU-DFR"], "%", "bp", 100),
+    **eu_calculate.FORMULAS,
     **cn_calculate.FORMULAS,
 }
 DAILY = FORMULAS.keys() - {"CN-GDPGAP", "CN-PRICEGAP", "CN-MGAP"}
@@ -352,6 +352,7 @@ OAS = {"XA-IGOAS", "XA-HYOAS"}
 # Trading and fixing dates belong to the local market, even when the source
 # publishes its file much later or the research cutoff uses another timezone.
 MARKET_ZONES = {
+    **eu_rules.MARKET_ZONES,
     "XA-JP10": "Asia/Tokyo", "XA-NIKKEI": "Asia/Tokyo",
     "XA-CSI300": "Asia/Shanghai", "XA-IRON": "Asia/Shanghai", "XA-HSI": "Asia/Hong_Kong",
     "XA-GOLD": "Europe/London", "XA-SILVER": "Europe/London", "XA-COPPER": "Europe/London",
@@ -374,9 +375,7 @@ US_CONTEXT = {
 US_SURVEYS = {
     "US-GDP", "US-CPI", "US-CORECPI", "US-COREPCE", "US-NFP", "US-UR", "US-ISMMFG", "US-ISMSVC",
 }
-SURVEY_METRICS = US_SURVEYS | cn_rules.SURVEYS | {
-    "EU-GDP", "EU-HICP", "EU-COREHICP", "UK-BANK", "JP-GDP", "JP-CORE", "JP-RATE",
-}
+SURVEY_METRICS = US_SURVEYS | cn_rules.SURVEYS | eu_rules.SURVEYS | {"JP-GDP", "JP-CORE", "JP-RATE"}
 
 
 def market_zone(metric, urls, reference):
@@ -405,6 +404,8 @@ def public_source(metric, role, source_type, urls):
         return False
     if metric == "US-FEDWATCH":
         return source_type != "secondary"
+    if metric in eu_rules.PERSONAL_GRANTS or metric in eu_calculate.BONDS:
+        return all(eu_rules.raw_source(metric, source_type, url) for url in urls)
     if metric == "US-EXISTING" and source_type != "secondary":
         hosts = [(urlsplit(url).hostname or "").lower().rstrip(".") for url in urls]
         return all(host == "nar.realtor" or host.endswith(".nar.realtor") for host in hosts)
@@ -530,6 +531,9 @@ class Validation:
                                                  tr.get("data-source"), urls, tr.get("data-series")),
                               "China source, indicator and authorization must match")
                     personal = self.scope.get("purpose") == "personal-education"
+                    if metric in eu_rules.PERSONAL_GRANTS:
+                        expected = "free-anonymous" if tr.get("data-source") == "secondary" else "personal-authorized"
+                        check(access == expected, "European source and personal authorization must match")
                     if access == "personal-authorized" or metric == "US-FEDWATCH":
                         check(personal and access == "personal-authorized"
                               and metric in policy_rules.PERSONAL_GRANTS
@@ -542,7 +546,7 @@ class Validation:
                         check(quote and released and quote <= released, "quote time must precede availability")
                     # Spreads, crosses and realized volatility bind their day to
                     # these checked raw observations in the formula validators.
-                    if metric.startswith("XA-") and released:
+                    if (metric.startswith("XA-") or metric in eu_rules.MARKET_ZONES) and released:
                         zone = market_zone(metric, urls if valid_source else [], quote or released)
                         check(policy_rules.full_date(period)
                               and period <= released.astimezone(zone).date().isoformat()
@@ -556,6 +560,8 @@ class Validation:
                         if metric == "US-TGA":
                             check("WTREGEN" not in a.get("href").upper(), "weekly average TGA is not a Wednesday level")
             self.rows[key] = Observation(key, tr, metric, status, period, unit, number, released, basis)
+            if status != "missing" and metric.startswith("EU-") and tr.get("data-source") != "derived":
+                eu_rules.check_row(self.rows[key], timestamp(tr.get("data-quoted")), check)
 
         self.require(self.rows, "AuditTrailRows", "no audit entries")
         missing = sum(row.status == "missing" for row in self.rows.values())
@@ -726,7 +732,9 @@ class Validation:
             first = self.rows.get(survey.node.get("data-for"))
             if not first or (survey.unit, survey.basis) != (release.unit, release.basis):
                 continue
-            if first is release or (release.status == "revised" and first.released and release.released
+            final_hicp = (release.metric in {"EU-HICP", "EU-COREHICP"}
+                          and release.node.get("data-vintage") == "final")
+            if first is release or ((release.status == "revised" or final_hicp) and first.released and release.released
                                     and first.released < release.released):
                 required.remove(survey.metric)
         for code in sorted(required):
@@ -816,7 +824,10 @@ class Validation:
             return
         if role == "consensus":
             actual = self.rows.get(row.node.get("data-for"))
-            if actual and actual.status == "missing" and row.metric in US_SURVEYS | cn_rules.SURVEYS:
+            if actual and row.metric in {"EU-HICP", "EU-COREHICP"} and actual.status != "missing":
+                check(actual.status == "preliminary" and actual.node.get("data-vintage") == "flash",
+                      "European inflation surveys must target the flash estimate")
+            if actual and actual.status == "missing" and row.metric in US_SURVEYS | cn_rules.SURVEYS | eu_rules.SURVEYS:
                 scheduled = timestamp(row.node.get("data-scheduled"))
                 check(actual.node.get("data-role") in {"", "current"}
                       and (row.metric, row.period) == (actual.metric, actual.period)
@@ -883,6 +894,17 @@ class Validation:
             return
         if row.metric in policy_rules.SPREADS:
             check(all(s.node.get("data-series") == "RATE" for s in sources), "need same-day benchmark levels")
+        if row.metric in eu_calculate.FORMULAS:
+            check(row.node.get("data-source") == "derived" and row.released == max(s.released for s in sources),
+                  "European spread must link both inputs at their latest availability")
+            try:
+                out = eu_calculate.calculate(row.metric, *(
+                    dict(metric=s.metric, id=s.key, period=s.period, series=s.node.get("data-series"),
+                         unit=s.unit, value=s.number, source_type=s.node.get("data-source")) for s in sources))
+                check(row.unit == out["unit"] and row.number == Decimal(out["value"]), "incorrect European spread")
+            except (ValueError, ArithmeticError) as exc:
+                check(False, str(exc))
+            return
         if row.metric in cn_calculate.FORMULAS:
             check(all(s.metric not in cn_rules.RECOMPUTE or s.node.get("data-source") == "derived"
                       for s in sources), "China formula needs the recomputed components")

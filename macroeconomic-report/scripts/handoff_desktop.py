@@ -159,6 +159,25 @@ def _china(codes: set[str]):
                "商业银行债券综合曲线不可替代纯同业存单。")
 
 
+def _europe(codes: set[str]):
+    if not any(code.startswith(("EU-", "UK-")) for code in codes):
+        return
+    yield ("欧元区实际 GDP 用非折年季环比。Eurostat prc_hicp_minr 的 TOTAL、TOT_X_NRG_FOOD、NRG、SERV "
+           "分别查总体、核心、能源、服务，series 填对应代码，vintage=flash 配 preliminary，终值用 final，"
+           "预期对齐初值。协商工资用 ECB INW.Q.U2.N.INWR.000000.4F0.GY.IX。"
+           "英国查 BoE、ONS D7NN、KAI9。公布前预期逐源查公开机构周报、具名媒体调查及保留原时间的日历，缺失不买库。")
+    if codes & {"EU-PMIMFG", "EU-PMISVC"}:
+        yield ("限本人的 personal-education，S&P Global 公开新闻稿用 personal-authorized。制造业总指数、"
+               "服务业商务活动分别用 MFG-PMI、SVC-ACTIVITY，单位点，period 为调查月，vintage=flash 或 final。")
+    if "EU-TTF" in codes:
+        yield ("EU-TTF 取 ICE Endex 近月 TFM 结算价，欧元/MWh，含 quoted。本人获授权的 ICE 原件用 "
+               "personal-authorized，公开同口径转引用 secondary 和 free-anonymous。series=TFM、contract=YYYY-MM，"
+               "prev-expiry 和 expiry 分别为前月及本合约最后交易日，前者 < 交易日 ≤ 后者。不得用普通收盘。")
+    if codes & {"EU-DE10", "EU-IT10", "EU-FR10"}:
+        yield ("德意法十年期基准券 series 分别为 BUND10、BTP10、OAT10，单位 %。优先德国央行现券、"
+               "意央行 BMK0200 和法国央行实际券，意法可用同口径具名 secondary。核对 quoted，禁用月均或 TEC10。")
+
+
 def _policy(codes: set[str]):
     if "US-FEDWATCH" in codes:
         yield ("US-FEDWATCH 仅用个人授权的 CME FedWatch 官方 Current 快照。纽约报价日、quoted、meeting 日期、"
@@ -167,7 +186,7 @@ def _policy(codes: set[str]):
     if "US-OIS" in codes:
         yield ("US-OIS 用纽约报价日、quoted、series=SOFR、%，远期节点仅填起止日 start 和 end 或明确 tenor 如 1Mx3M。"
                "有实取节点，含历史节点，须在 ois_coverage 写明节点及缺口，至少 8 字。")
-    if codes & (policy_rules.LEVELS | {"US-SOFR-DISP", "US-EFFR-DISP", "EU-MRO"}):
+    if codes & (policy_rules.LEVELS | {"US-SOFR-DISP", "US-EFFR-DISP"}):
         yield ("美欧资金利率以实际适用日入账，series=RATE，单位 %。纽约联储 SOFR、EFFR 和 ECB €STR 的结果于观察日后公布。"
                "IORB 引用美联储实施说明，填 effective，有后续生效日填排他上界 until。核心利差只用同日 RATE。"
                "US-SOFR-DISP、US-EFFR-DISP 用同版基准的 IQR=P75−P25 或 TAIL=P99−P01，乘 100 输出 bp。")
@@ -230,7 +249,7 @@ def build_prompt(manifest: dict, *, instructions: str = "", baseline: dict | Non
     for metric in list(codes):
         if metric in validate_report.FORMULAS:
             codes.update(validate_report.FORMULAS[metric][0])
-    rules = [*_calculations(codes), *_china(codes), *_policy(codes)]
+    rules = [*_calculations(codes), *_china(codes), *_europe(codes), *_policy(codes)]
     if scope.get("supplements"):
         rules.append("已冻结的 supplements 每项至少一条 input 或 history，查无证据也登记暂缺，不进入当期分母。")
     if scope.get("purpose") == "personal-education":
@@ -246,7 +265,7 @@ def build_prompt(manifest: dict, *, instructions: str = "", baseline: dict | Non
     if surveys:
         rules.append(f"需要公布前调查的编号为 {'、'.join(surveys)}。有当期值时须逐源附同编号、同统计期的 consensus。"
                      "无可靠调查也登记暂缺。调查行的 for 指向首发实值，basis、unit 与首发一致，调查 released 严格早于首发。"
-                     "修订值另列首发 history。中国调查加 sample、method、frozen，冻结不晚于调查公开。尚未公布的中美指标"
+                     "修订值另列首发 history。中国调查加 sample、method、frozen，冻结不晚于调查公开。尚未公布的中美欧英指标"
                      "可用 scheduled 记录已核实的未来日程，实值暂缺。surprise 依次链接首发、调查，首发减调查，% 之差用百分点。")
     rule_text = "\n".join("- " + rule for rule in rules)
     supplement = ""

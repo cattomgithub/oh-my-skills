@@ -150,7 +150,7 @@ def _comparable(latest, prior):
     roles = {r.node.get("data-role") or "current" for r in (latest, prior)}
     if len(roles) > 1 and roles != {"current", "history"}:
         return False
-    for key in ("series", "comparison", "basis", "horizon", "window", "panel", "bin",
+    for key in ("series", "comparison", "basis", "horizon", "window", "panel", "bin", "contract",
                 "sector", "city", "tenor", "item", "meeting", "term"):
         if prior.node.get("data-" + key) != latest.node.get("data-" + key):
             return False

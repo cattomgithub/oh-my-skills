@@ -6,7 +6,7 @@
 
 ## 一、混合取数路由与优先级
 
-优先免费、无账号、无需注册或 API Key 的公开资料。用户已声明的个人研究授权按[中国取数流程](./cn-research.md)和[美国取数流程](./us-research.md)另行记录，不能推广到其他人或商业用途。仍不使用登录接口、试用套餐、付费终端、带凭据工具或受限缓存。不得为了取数登录、购买或绕过限制。
+优先免费、无账号、无需注册或 API Key 的公开资料。用户已声明的个人研究授权按[中国取数流程](./cn-research.md)、[美国取数流程](./us-research.md)和[欧洲取数流程](./eu-research.md)另行记录，不能推广到其他人或商业用途。仍不使用登录接口、试用套餐、付费终端、带凭据工具或受限缓存。不得为了取数登录、购买或绕过限制。
 
 1. 优先发布方的免费公开表格、统计接口和正式公告。使用无登录会话确认具体数值、单位、统计期、版本、许可及实际可得时间。匿名公开行写 `data-access="free-anonymous"`，依赖个人专项授权的行写 `data-access="personal-authorized"`。主笔自检时核对来源与实际用途是否相符。
 2. 专项规则允许时，可用符合相同条件的具名转引，标 secondary 并保留原机构和实际引用页。若指定源或同口径证据不可得，登记暂缺。仅 US-OIS、XA-MOVE 可按[专项约定](#美国及相关跨资产的取数约定)剔除。
@@ -46,6 +46,8 @@
 | 美元计价进出口及分国别/地区拆分 | 海关总署 (GACC) | [海关月报示例目录](https://www.customs.gov.cn/customs/302249/zfxxgk/fdzdgknr/302274/302277/2026/index.html)，五项先查海关公开表，失败可导入原始 XLS，再查具名公开转引。全国用美元总表当月同比，地区用两年同月美元出口额复算 |
 
 ### 3. 欧元区及英国
+
+先按[欧洲取数流程](./eu-research.md)运行 [eu_sources.py](../scripts/eu_sources.py)。使用 Eurostat 同一季度表交叉核对欧元区及德法。德债优先德国央行，意债查 BDS 的 BMK0200，法债查当期 OAT。意法可用具名同口径二手行情。ECB 协调长期利率是月均值，CNO-TEC 10 是恒定期限指数，均不能代填基准券日值。
 
 | 指标类别 | 官方发布机构 | 推荐站点 / 检索入口 |
 | --- | --- | --- |
@@ -140,9 +142,9 @@ OIS 保留来源时区和纽约日期，单位 `%`。按[美国取数流程](./u
 
 | 核验项 | 发布方与检索入口 | 取数定位 |
 | --- | --- | --- |
-| EU-PMIMFG EU-PMISVC | [S&P Global PMI](https://www.spglobal.com/market-intelligence/en/solutions/products/pmi) | Eurozone Manufacturing PMI 与 Services Business Activity Index，保留当期冠名、初终版 |
+| EU-PMIMFG EU-PMISVC | [S&P Global PMI](https://www.spglobal.com/market-intelligence/en/solutions/products/pmi) | 本人个人研究授权下查公开新闻稿的制造业总指数与服务业商务活动，保留冠名、调查月及初终版 |
 | EU-IP | [Eurostat 产业生产月表 sts_inpr_m](https://ec.europa.eu/eurostat/databrowser/view/sts_inpr_m/default/table?lang=en) | 欧元区工业（不含建筑），经季节及日历调整的月环比 |
-| EU-TTF | [ICE Endex Dutch TTF Natural Gas Futures](https://www.ice.com/products/27996665/Dutch-TTF-Natural-Gas-Futures) | 取尚在交易的最近交割月结算价，合约最后交易日后换月 |
+| EU-TTF | [ICE Endex Dutch TTF Natural Gas Futures](https://www.ice.com/products/27996665/Dutch-TTF-Natural-Gas-Futures) | 按本人 ICE 授权取 TFM 近月结算价和历史。最后交易日后换月，允许来源和使用条件可核的同口径转引 |
 | JP-UR | [日本总务省劳动力调查](https://www.stat.go.jp/english/data/roudou/results/month/index.html) | Unemployment rate，季调月值 |
 | JP-HHSPEND JP-REALCONS | [日本总务省家计调查](https://www.stat.go.jp/english/data/kakei/156.htm) | Two-or-more-person households，同版消费支出金额与实际同比 |
 | JP-IP | [日本经济产业省 IIP](https://www.meti.go.jp/english/statistics/tyo/iip/index.html) | Production 季调指数月变动，核查基年及速报、确报 |
@@ -177,6 +179,8 @@ OIS 保留来源时区和纽约日期，单位 `%`。按[美国取数流程](./u
 5. **美债信用利差**。XA-IGOAS、XA-HYOAS 的每个数值均限纽约截止日 D 往前推三年的区间 `(D−3年, D]`，闰日周年无对应日用 2 月 28 日。查询时限制起止日，优先收集窗口内日度走势，用 bp。来源窗口更短时按实际可得日期截断，不补旧值或用窗口外历史比较。仍须遵守原报告时点与来源许可。
 
 #### 公布前一致预期
+
+欧元区 GDP、HICP、核心 HICP 和英国 Bank Rate 按[欧洲事前调查](./eu-research.md#公布前一致预期)逐源查机构前瞻、具名媒体调查与保留原始时间的日历。尽可能采集，不购买数据库。首发前因时间或版本缺证而无法核实时保留暂缺，不计算预期差。
 
 中国七项为 CN-GDP、CN-PMI、CN-IP、CN-CPI、CN-PPI、CN-RETAIL、CN-EXPORT。按[中国调查核验步骤](./cn-research.md#公布前一致预期)从公开具名调查及机构前瞻逐源取证，保留样本、统计方法、冻结及公开时间，缺证保留暂缺行。实值暂缺时可仅列有可靠日程的待公布预期。
 

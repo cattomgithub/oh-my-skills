@@ -127,6 +127,7 @@ node "<kubai-icons-dir>/styles/line/export.mjs" \
 - 每个未剔除的应覆盖编号**恰好一条**当期行。历史序列和初次公布快照另开 `data-role="history"` 行，额外计算分量用 `input`。调查与预期差用 `consensus`、`surprise`。附加行沿用指标编号，各有独立行编号，不增加覆盖率。具体时点与计算见[数据源指南](./data-sources-guide.md)。
 - 中国按[专用契约](./cn-research.md)绑定授权、调查冻结、分部门口径、合并期及逐笔分量。CN-NEW、CN-USED 各用 70 城等权环比作当期行，同比另作附加行。CN-USDCNH 按个人授权采集 TMA 香港定盘，可用当期、历史行及逐点有据的图表。公开转引标 `secondary`，定盘用 `data-series="CNHFIX"`，普通离岸即期只能用 `data-role="input" data-series="CNH-SPOT"`，分列时点和来源。中国同比及月度汇总按具体公式允许跨期输入。
 - 目录标记的主要发布项有当期值时，须附同编号同统计期的一条或多条调查行，无可靠调查也要登记暂缺。SME、SMA 是独立调查，不占用这些行。[FedWatch 和 OIS](./us-research.md) 分档、分节点入账。FedWatch 采集需要个人用途、授权标记、报价时间、会议日和完整档位清单。OIS 有节点时附录写可见 `data-ois-coverage` 说明实取与缺口。美元净流动性、零售控制组、收益率曲线斜率、跨市场及资金利差、净投放及[全球流动性合计](./data-sources-guide.md#全球流动性合计的输入)须用 `data-source="derived"` 并按公式顺序链接全部分量。
+- 欧洲按[欧洲取数契约](./eu-research.md)核对个人授权、初终版、结算合约、十年期基准券、调查和四项同日利差。TTF 的 `data-contract`、`data-prev-expiry`、`data-expiry` 随行保留，换月不做普通价格差比较。
 - 按[政策数据契约](./policy-data.md)冻结 `supplements` 和用途。例如 `"supplements":["XA-US5","XA-US30","XA-RVOL"]`。这些编号只可作为 input 或 history，逐项披露，不计核心分母。MPT 还需明确个人或教育用途和可见使用声明。原任务未选的专题不得事后加入。
 
 ### 3.3 台账与交互控件
