@@ -167,6 +167,21 @@ class HandoffChecks(unittest.TestCase):
         p["scope_snapshot"]["confidence"] = "低"
         self.validate(p)
 
+    def test_public_research_validation_and_relaxed_confidence(self):
+        p = _valid_handoff("CHECKS", self.scope)
+        # preliminary + partial + divergent still allow 高 confidence.
+        p["rows"][0]["status"] = "preliminary"
+        p["scope_snapshot"]["flags"] = ["partial", "divergent"]
+        p["scope_snapshot"]["confidence"] = "高"
+        self.validate(p)
+        # Invalid URL or empty required text in public_research is rejected.
+        bad_url = copy.deepcopy(p)
+        bad_url["preprocessing"]["public_research"][0]["url"] = "http://localhost/report.pdf"
+        self.validate(bad_url, "Privacy")
+        bad_title = copy.deepcopy(p)
+        bad_title["preprocessing"]["public_research"][0]["title"] = "   "
+        self.validate(bad_title, "Preprocessing")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -250,12 +250,12 @@ def sample(long=False, no_chart=False):
     opinion = "两种假设并列，现有证据无法判定主次。"
     html = HEAD + '<section data-section="abstract">'
     if no_chart:
-        html += '<p id="employment" data-core-claim data-evidence="N">仅能确认就业新增 12 万人。<a href="#audit-N">[N]</a></p>'
+        html += '<p id="employment" data-core-claim data-evidence="N">仅能确认就业新增 12 万人。</p>'
     else:
         html += f"""<ol>
-<li id="employment" data-evidence="N Nov Dec">就业增量放缓，调查冻结时间不详，不能判断预期差。<a href="#audit-N">[N]</a> <a href="#audit-Q">[Q]</a></li>
-<li id="curve" data-evidence="U2 U20 U10 U100 J J0 S S0 X X0 Y Y0">长端上行推动曲线变陡。美日利差与美元兑日元明显背离。<a href="#audit-S0">[S0]</a> <a href="#audit-S">[S]</a> <a href="#audit-X0">[X0]</a> <a href="#audit-X">[X]</a> <a href="#audit-Y0">[Y0]</a> <a href="#audit-Y">[Y]</a></li>
-<li id="drivers" data-evidence="D Dprev P Pprev">{opinion}<a href="#audit-D">[D]</a><a href="#audit-P">[P]</a></li></ol>"""
+<li id="employment" data-evidence="N Nov Dec">就业增量放缓，企业扩招动能边际降温。</li>
+<li id="curve" data-evidence="U2 U20 U10 U100 J J0 S S0 X X0 Y Y0">长端上行推动曲线变陡，美日利差与美元兑日元出现明显背离。</li>
+<li id="drivers" data-evidence="D Dprev P Pprev">{opinion}</li></ol>"""
     html += '<p data-confidence="低">全局置信度低。调查暂缺，跨资产校验受限。</p></section><section data-section="report-body">'
     spec = {"charts": []}
     if no_chart:
@@ -265,12 +265,12 @@ def sample(long=False, no_chart=False):
     else:
         summary = "2 月 3 日到 7 日，10 年减 2 年由 20bp 升至 40bp。"
         html += f"""<h2 id="jobs" data-evidence="N Nov Dec Novold Decold">就业仍扩张，最新增量放缓</h2>
-<p>11、12 月分别从 20、22 万下修至 16、17 万。1 月初值 12 万，较 12 月少增 5 万。缺少私人部门、参与率与工资资料。若放缓延续，宽松预期可能压低短端，但本周 2 年持平，不能将周内变化归因于就业发布。<a href="#audit-Nov">[Nov]</a> <a href="#audit-Dec">[Dec]</a> <a href="#audit-N">[N]</a></p>
+<p>11、12 月分别从 20、22 万下修至 16、17 万。1 月初值 12 万，较 12 月少增 5 万。若放缓延续，宽松预期可能压低短端，但本周 2 年持平，不能将周内变化归因于就业发布。</p>
 <h2 id="rates" data-evidence="U2 U20 U10 U100 R R0 J J0 S S0 X X0 Y Y0 E E0">期限结构由长端带动</h2>
-<p>美国 2 年持平于 4%，10 年从 4.20% 上升到 4.40%，呈熊陡。实际收益率也上升 20bp，名义减实际均为 2.30%，这是算术拆分。<a href="#audit-R">[R]</a></p>
+<p>美国 2 年持平于 4%，10 年从 4.20% 上升到 4.40%，呈熊陡。实际收益率也上升 20bp，名义减实际均为 2.30%，这是算术拆分。</p>
 <figure><h3>名义斜率扩大 20 个基点</h3><div data-chart id="slope"></div>
-<p hidden id="fallback-slope">{summary}</p><figcaption>同日相减，单位 bp。<a href="#audit-S0">[S0]</a> <a href="#audit-S">[S]</a></figcaption></figure>
-<p>美日利差按两地各自收盘由 300 到 310bp，美元兑日元从 150 降至 148，欧元兑美元从 1.08 升到 1.09。22:00 为快照发布时刻，不代表两地同步交易。简单套息解释出现明显背离，未含对冲成本，无法推定实际资金流或平仓。<a href="#audit-X">[X]</a></p>
+<p hidden id="fallback-slope">{summary}</p><figcaption>同日相减，单位 bp｜来源：美国财政部。</figcaption></figure>
+<p>美日利差按两地各自收盘由 300 到 310bp，美元兑日元从 150 降至 148，欧元兑美元从 1.08 升到 1.09。22:00 为快照发布时刻，不代表两地同步交易。简单套息解释出现明显背离，未含对冲成本，无法推定实际资金流或平仓。</p>
 <h2 id="debate" data-evidence="D Dprev P Pprev">哪些机制值得检验</h2>
 <p>{opinion} 周环比与周内端点未证实同窗。净发行 45→70 单位，若集中于长端且承接不足，或推高期限补偿。缺分期限和拍卖资料。若下一可比窗口长期供给回落、期限补偿未升，长端跟随平均预期短率上行，则削弱供给解释。</p>
 <p>远期政策定价从 4.10% 上升至 4.30%。若重估覆盖足够长的区间，或推高预期短率均值，但单点不能代表整个路径。若下个同窗平均预期短率不升，长期净供给超预期且期限补偿上升、长端仍涨，则削弱政策路径解释。</p>"""
@@ -302,7 +302,8 @@ def sample(long=False, no_chart=False):
 <input aria-label="搜索" id="auditSearchInput"><button type="button" id="auditResetBtn">重置</button>
 <output id="auditVisibleCount"></output><button id="printReportBtn" type="button">打印</button></div>
 <div class="scroll"><table><thead><tr>{"".join("<th>" + x + "</th>" for x in ["编号", "经济体", "名称", "统计期", "数值", "口径", "状态", "机构", "来源", "检索时间"])}</tr></thead>
-<tbody>{"".join(rows)}</tbody></table></div></section>
+<tbody>{"".join(rows)}</tbody></table></div>
+<div data-research-refs><h3>参考研报与公开文献</h3><ul><li><a href="https://www.bis.org/">BIS 季度评论示例</a> — BIS（2025-02）：长端期限溢价与套息交易传导框架参考。</li></ul></div></section>
 <footer data-disclaimer>免责声明　虚构验收样本，不代表市场事实或投资建议。</footer>
 <script type="application/json" id="report-scope">{json.dumps(scope(long))}</script>
 <script type="application/json" id="report-chart-data">{json.dumps(spec, ensure_ascii=False)}</script>

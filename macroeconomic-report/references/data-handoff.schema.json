@@ -310,7 +310,8 @@
         "marginal_changes",
         "spreads_and_divergences",
         "chart_candidates",
-        "data_risks"
+        "data_risks",
+        "public_research"
       ],
       "properties": {
         "coverage_notes": {
@@ -482,6 +483,45 @@
                 }
               },
               "detail": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "public_research": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "title",
+              "institution",
+              "published_date",
+              "url",
+              "topic",
+              "key_viewpoint",
+              "debate_or_framework"
+            ],
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "institution": {
+                "type": "string"
+              },
+              "published_date": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              },
+              "topic": {
+                "type": "string"
+              },
+              "key_viewpoint": {
+                "type": "string"
+              },
+              "debate_or_framework": {
                 "type": "string"
               }
             }

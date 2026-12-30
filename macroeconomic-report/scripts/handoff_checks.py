@@ -257,4 +257,12 @@ def preprocessing_errors(handoff: dict, rows: dict) -> list[str]:
             fail(path, "risk flag missing from scope_snapshot.flags")
         if any(key not in rows for key in risk["row_ids"]):
             fail(path, "unknown row_id")
+
+    for index, ref in enumerate(prep["public_research"]):
+        path = f"public_research[{index}]"
+        if not ref["title"].strip() or not ref["institution"].strip() or not ref["key_viewpoint"].strip():
+            fail(path, "title, institution and key_viewpoint must be non-empty")
+        ok, reason = validate_report.is_valid_public_url(ref["url"])
+        if not ok:
+            fail(path, f"invalid public research URL ({reason})")
     return errors

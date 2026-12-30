@@ -98,15 +98,12 @@ def _check_evidence(v):
     require(all(ID.fullmatch(k) for k in v.rows), "ledger row IDs must use 1–80 ASCII characters")
     abstract, body = v.sections["abstract"], v.sections["report-body"]
     evidence = set()
-    citations = set()
     explicit_claim = False
     for node in v.doc.nodes:
         in_abstract = node.within(abstract)
         if (not (in_abstract or node.within(body)) or node.hidden() or node.ancestor("template")
                 or node.tag in {"script", "style", "template"}):
             continue
-        if node.tag == "a" and node.get("href").startswith("#audit-") and node.text():
-            citations.add(node.get("href")[7:])
         explicit = "data-core-claim" in node.attrs
         conclusion = (in_abstract and not node.ancestor("li")
                       and (node.tag == "li" or "data-conclusion-item" in node.attrs))
@@ -140,7 +137,6 @@ def _check_evidence(v):
         graph.add(key, *inputs)
         todo.extend(inputs)
     graph.prepare()  # Reject cycles, including those in indirect inputs.
-    require(citations & evidence, "no visible citation to supporting evidence")
 
 
 def _split_at_appendix(raw, validation):

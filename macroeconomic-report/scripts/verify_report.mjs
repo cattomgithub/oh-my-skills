@@ -36,7 +36,9 @@ function operate() {
     check(row => [...row.cells].some(c => c.textContent.toLowerCase().includes(fields[2].value.toLowerCase())), "search");
     byId("auditResetBtn").click();
     check(() => true, "reset");
-    const link = document.querySelector('[data-section="report-body"] a[href^="#audit-"], [data-section="abstract"] a[href^="#audit-"]');
+    const bodyFootnote = document.querySelector('[data-section="report-body"] a[href^="#audit-"], [data-section="abstract"] a[href^="#audit-"]');
+    require(!bodyFootnote, "unexpected footnote link in abstract/report-body");
+    const link = document.querySelector('[data-section="audit-trail"] a[href^="#audit-"]');
     if (link) {
       set(2, "__no_audit_match__");
       check(() => false, "hide citation");

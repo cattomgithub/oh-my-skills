@@ -59,6 +59,6 @@ python3 "$collect" import-desktop --work-dir "$tmp" --input "$returned_json"
 
 脚本为每次 CLI 输出分配新文件，整包通过后才发布。失败不覆盖上一份已核验包。以**本次命令退出码及结果**判定本轮成功，不能把旧版 `completed` 作为本轮证明。成功后在 `$tmp/codex-handoff/` 使用以下文件。
 
-- `audit-rows.html` 放入核验表的 tbody，`audit-disclosures.html` 放在表外。
-- `preprocessing.md` 供 STEP 3 阅读，`validation-summary.json` 用于核对覆盖、评级、摘要与本轮变动。
+- `audit-rows.html` 放入核验表的 tbody，`audit-disclosures.html` 与 `research-refs.html`（公开研报参考清单，STEP 3 可继续补充）放在表外。
+- `preprocessing.md`（含定量预处理与 `public_research` 公开研报观点摘要）供 STEP 3 阅读，`validation-summary.json` 用于核对覆盖、评级、摘要与本轮变动。
 - `handoff.json` 是已核验的交接基线。过程文件、日志、原始证据、设备路径和会话编号均不进入 HTML。最终对话摘要如实披露执行模型、强度、通道和未核实项。

@@ -52,7 +52,8 @@ class DesktopPromptTests(unittest.TestCase):
         text = desktop.build_prompt(task)
         for word in ("history", "CN-REPO7", "CN-ON", "NEW-MOM", "NEW-YOY", "vintage", "comparison=mom",
                      "mpt_notice", "CUT", "HIKE", "partial=true", "calendar=complete", "P50", "COUNT",
-                     "consensus", "sample", "method", "frozen", "scheduled", "置信度", "data_risks"):
+                     "consensus", "sample", "method", "frozen", "scheduled", "置信度", "data_risks",
+                     "public_research", "55%", "80%"):
             self.assertIn(word, text)
         self.assertNotIn("CN-REPO7", task["expected_metrics"])
 

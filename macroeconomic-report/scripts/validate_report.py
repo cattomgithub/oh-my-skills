@@ -17,10 +17,11 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 if __package__:
-    from . import report_record, policy_rules, us_calculate, cn_calculate, cn_rules
+    from . import report_record, policy_rules, us_calculate, cn_calculate, cn_rules, legacy_report
 else:
     import cn_calculate
     import cn_rules
+    import legacy_report
     import report_record
     import policy_rules
     import us_calculate
@@ -579,11 +580,14 @@ class Validation:
             n, total = len(complete & keys), len(keys)
             print(f"[INFO] MetricCoverage: {region} {n}/{total} ({n / total:.2%})")
         n, total = len(complete), len(expected)
-        limited = any(r.status == "preliminary" or r.node.get("data-source") == "secondary"
-                      for r in self.rows.values() if r.status != "missing")
-        if n * 100 < total * 70 or critical - complete or flags & {"conflict", "stale", "divergent", "offline-limited"}:
+        missing_critical = critical - complete
+        if (n * 100 < total * 55
+                or len(missing_critical) >= 2
+                or flags & {"conflict", "offline-limited"}):
             maximum = 0
-        elif n * 100 < total * 90 or limited or flags:
+        elif (n * 100 < total * 80
+              or len(missing_critical) == 1
+              or flags & {"estimated", "stale"}):
             maximum = 1
         else:
             maximum = 2
@@ -977,11 +981,51 @@ class Validation:
                        for n in doc.by_tag["h3"])
         self.quality(len(paragraphs) >= 10 and count >= 2500 and headings >= 2, "AnalyticalDepth",
                      f"{len(paragraphs)} paragraphs, {count} chars, {headings} subsections")
-        citations = [a.get("href")[7:] for a in doc.by_tag["a"] if (a.within(abstract) or a.within(body))
-                     and a.get("href").startswith("#audit-")]
-        broken = set(citations) - self.rows.keys()
-        self.require(not broken, "InBodyCitations", f"unresolved: {sorted(broken)}")
-        self.quality(citations, "InBodyCitations", f"{len(citations)} citations")
+        num_pat = re.compile(r"(?<![A-Za-z0-9_])[+−-]?\d+(?:,\d{3})*(?:\.\d+)?(?:%|bp|百分点|万|亿|美元|元|点)?")
+        if len(paragraphs) >= 6 and count >= 800:
+            para_stats = [(len(re.sub(r"\s+", "", p)), len(num_pat.findall(p))) for p in paragraphs]
+            total_nums = sum(n for _, n in para_stats)
+            density = total_nums * 100 / count
+            short_stat_ratio = sum(length < 60 and n >= 2 for length, n in para_stats) / len(paragraphs)
+            self.quality(density <= 4.5 and short_stat_ratio <= 0.4, "ProseDataDensity",
+                         f"{density:.2f} numbers/100 chars, short-stat paragraphs {short_stat_ratio:.0%}")
+        all_audit_links = [a.get("href")[7:] for a in doc.by_tag["a"] if a.get("href").startswith("#audit-")]
+        broken = set(all_audit_links) - self.rows.keys()
+        self.require(not broken, "BrokenAuditLinks", f"unresolved: {sorted(broken)}")
+        body_audit_links = [a.get("href")[7:] for a in doc.by_tag["a"]
+                            if (a.within(abstract) or a.within(body)) and a.get("href").startswith("#audit-")]
+        text_chunks = []
+        for node in doc.nodes:
+            if not (node.within(abstract) or node.within(body)):
+                continue
+            if node.tag in {"script", "style", "template"} or node.ancestor("script") or node.ancestor("style") or node.ancestor("template"):
+                continue
+            for child in node.children:
+                if isinstance(child, str):
+                    text_chunks.append(child)
+        body_text = "\n".join(text_chunks)
+        key_alts = "|".join(re.escape(k) for k in sorted(self.rows.keys(), key=len, reverse=True))
+        footnote_re = re.compile(
+            r"\[(?:(?:US|CN|EU|UK|JP|GL|XA)-[A-Za-z0-9_-]+" + (f"|{key_alts}" if key_alts else "") + r")\]"
+        )
+        body_footnote_tokens = sorted(set(footnote_re.findall(body_text)))
+        if not legacy_report.marked(doc):
+            self.require(not body_audit_links and not body_footnote_tokens, "NoBodyFootnotes",
+                         f"remove data footnotes from abstract/report-body: links={body_audit_links[:5]}, tokens={body_footnote_tokens[:5]}")
+        trail = self.sections["audit-trail"]
+        ref_blocks = [n for n in doc.nodes if "data-research-refs" in n.attrs
+                      and n.within(trail) and not n.hidden() and not n.ancestor("table")]
+        valid_ref_links = []
+        for block in ref_blocks:
+            for a in doc.by_tag["a"]:
+                if not a.within(block):
+                    continue
+                ok, reason = is_valid_public_url(a.get("href"))
+                if self.require(ok and a.text() and not a.hidden(), "PublicResearchRefs",
+                                f"L{a.line}: invalid public research reference link ({reason})"):
+                    valid_ref_links.append(a.get("href"))
+        self.quality(bool(valid_ref_links), "PublicResearchRefs",
+                     f"{len(valid_ref_links)} public research references")
         icons = doc.by_tag["svg"]
         self.quality(icons and all(i.get("data-icon-source") == "kubai" for i in icons),
                      "InlineIcons", f"{len(icons)} inline SVGs, check Kubai source")

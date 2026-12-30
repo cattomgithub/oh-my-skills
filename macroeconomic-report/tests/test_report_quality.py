@@ -38,10 +38,79 @@ class ReportQualityTests(unittest.TestCase):
             "after report cutoff",
         )
 
-    def test_divergence_limits_confidence(self):
-        self.assert_rejected(
-            b'"confidence": "\\u4f4e"', b'"confidence": "\\u9ad8"', "rating cannot exceed",
+    def test_pragmatic_confidence_rules(self):
+        # preliminary + secondary + partial + divergent at 100% coverage still allow 高.
+        upgraded = (
+            self.raw
+            .replace(b'"flags": ["divergent"]', b'"flags": ["divergent", "partial"]')
+            .replace(b'"confidence": "\\u4f4e"', b'"confidence": "\\u9ad8"')
+            .replace('data-confidence="低">全局置信度低'.encode(), 'data-confidence="高">全局置信度高'.encode())
+            .replace(b'data-access="free-anonymous"', b'data-source="secondary" data-access="free-anonymous"', 1)
         )
+        self.assertEqual(inspect_html(upgraded).fails, 0)
+        # estimated / stale cap at 中 (reject 高, allow 中).
+        for flag in (b'"estimated"', b'"stale"'):
+            with self.subTest(flag=flag):
+                high_cap = upgraded.replace(b'"flags": ["divergent", "partial"]', b'"flags": [' + flag + b']')
+                self.assert_rejected(b'"flags": ["divergent", "partial"]', b'"flags": [' + flag + b']',
+                                     "rating cannot exceed", raw=upgraded)
+                mid_ok = (high_cap.replace(b'"confidence": "\\u9ad8"', b'"confidence": "\\u4e2d"')
+                          .replace('data-confidence="高">全局置信度高'.encode(), 'data-confidence="中">全局置信度中'.encode()))
+                self.assertEqual(inspect_html(mid_ok).fails, 0)
+        # conflict / offline-limited cap at 低 (reject 中 and 高).
+        for flag in (b'"conflict"', b'"offline-limited"'):
+            with self.subTest(flag=flag):
+                self.assert_rejected(b'"flags": ["divergent", "partial"]', b'"flags": [' + flag + b']',
+                                     "rating cannot exceed", raw=upgraded)
+        # Missing 1 critical metric caps at 中; missing >=2 critical metrics caps at 低.
+        one_crit_missing = (
+            upgraded
+            .replace(b'data-status="preliminary"', b'data-status="missing"', 1)
+            .replace('<td>12万人</td><td>合成值，时间为模拟发布与检索</td><td>初值</td>'.encode(),
+                     '<td>暂缺</td><td>当期就业数据尚未核实</td><td>暂缺</td>'.encode(), 1)
+            .replace(b' data-released="2025-02-07 14:00 UTC"', b'', 1)
+            .replace(b'data-missing-count="1"', b'data-missing-count="2"')
+        )
+        self.assertGreater(inspect_html(one_crit_missing).fails, 0)
+        one_crit_mid = (one_crit_missing.replace(b'"confidence": "\\u9ad8"', b'"confidence": "\\u4e2d"')
+                        .replace('data-confidence="高">全局置信度高'.encode(), 'data-confidence="中">全局置信度中'.encode()))
+        self.assertEqual(inspect_html(one_crit_mid).fails, 0)
+        two_crit = (
+            one_crit_mid
+            .replace(b'"critical": ["US-NFP"]', b'"critical": ["US-NFP", "XA-US2"]')
+            .replace(b'id="audit-U2" data-audit-row data-metric="XA-US2" data-role="current" data-status="verified"',
+                     b'id="audit-U2" data-audit-row data-metric="XA-US2" data-role="current" data-status="missing"')
+            .replace('<td>4%</td><td>合成值，时间为模拟发布与检索</td><td>已核验</td>'.encode(),
+                     '<td>暂缺</td><td>当期美债数据尚未核实</td><td>暂缺</td>'.encode(), 1)
+        )
+        with contextlib.redirect_stdout(io.StringIO()) as logs:
+            v = inspect_html(two_crit)
+        self.assertGreater(v.fails, 0)
+        self.assertIn("rating cannot exceed 低", logs.getvalue())
+
+    def test_no_body_footnotes_and_broken_appendix_links(self):
+        # Footnote links or bracketed row IDs in abstract/body/figure are rejected.
+        for old, new in [
+            ("企业扩招动能边际降温。".encode(), '企业扩招动能边际降温。<a href="#audit-N">[N]</a>'.encode()),
+            ("这是算术拆分。".encode(), "这是算术拆分。[US-01]".encode()),
+            ("来源：美国财政部。".encode(), "来源：美国财政部。[S]".encode()),
+        ]:
+            with self.subTest(new=new):
+                self.assert_rejected(old, new, "NoBodyFootnotes")
+        # Broken derived-row link inside audit-trail is still rejected.
+        self.assert_rejected(b'href="#audit-U10"', b'href="#audit-unknown"', "BrokenAuditLinks")
+
+    def test_prose_data_density_and_public_research_refs(self):
+        # Invalid URL inside [data-research-refs] fails validation.
+        self.assert_rejected(b'href="https://www.bis.org/"', b'href="http://localhost/internal"', "PublicResearchRefs")
+        # High numeric density across 6+ paragraphs >=800 chars triggers ProseDataDensity WARN (0 FAIL).
+        stat_p = "<p>同比3.2%，环比0.4%，核心2.8%，就业18.7万，失业4.1%，利率4.5%，利差35bp。</p>" * 25
+        dense = self.raw.replace(b"</section><section data-section=\"audit-trail\">",
+                                 stat_p.encode() + b"</section><section data-section=\"audit-trail\">")
+        with contextlib.redirect_stdout(io.StringIO()) as logs:
+            v = inspect_html(dense)
+        self.assertEqual(v.fails, 0, logs.getvalue())
+        self.assertIn("[WARN] ProseDataDensity", logs.getvalue())
 
     def test_chart_points_must_match_ledger(self):
         for old, new in [
@@ -53,12 +122,11 @@ class ReportQualityTests(unittest.TestCase):
             with self.subTest(field=old):
                 self.assert_rejected(old, new, "ChartPoint")
 
-    def test_missing_survey_can_be_cited_as_a_limitation(self):
+    def test_missing_survey_is_logged_in_appendix_only(self):
         raw = self.attach(self.raw)
         report = report_record.base_validation(raw)
         self.assertEqual(report.rows["Q"].status, "missing")
-        self.assertIn(b'href="#audit-Q"', raw)
-        self.assert_rejected(b'href="#audit-Q"', b'href="#audit-unknown"', "InBodyCitations")
+        self.assertNotIn(b'href="#audit-Q"', raw)
 
     def test_each_summary_item_and_chapter_needs_evidence(self):
         positions = re.findall(rb'<(?:li|h2) id="[^"]+" data-evidence="[^"]+">', self.raw)
@@ -117,8 +185,6 @@ class ReportQualityTests(unittest.TestCase):
         for old, new in [
             (b'data-evidence="N"', b""),
             (b"data-core-claim", b"data-conclusion-item"),
-            (b'href="#audit-N"', b'hidden href="#audit-N"'),
-            (b'href="#audit-N"', b'href="#audit-Q"'),
         ]:
             with self.subTest(field=old, value=new), self.assertRaisesRegex(ValueError, "evidence"):
                 self.attach(raw.replace(old, new, 1))

@@ -186,6 +186,16 @@ class RecordTests(unittest.TestCase):
         rows = json.loads((out / "restored.json").read_text())["rows"]
         self.assertEqual([r["id"] for r in rows], list(rr.base_validation(base).rows))
         self.assertEqual(source.read_bytes(), archived)
+        # Legacy archived reports that still contain old inline body footnotes must remain restorable.
+        legacy_with_fn = archived.decode().replace("企业扩招动能边际降温。", '企业扩招动能边际降温。<a href="#audit-N">[N]</a>', 1)
+        old_hash = re.search(r'data-version="([0-9a-f]{64})"', legacy_with_fn).group(1)
+        masked_fn = re.sub(r'<div id="review-trail" data-review-trail="1">.*?</div>',
+                           '<div id="review-trail" data-review-trail="1"></div>', legacy_with_fn, flags=re.S)
+        masked_fn = re.sub(r'<title>【[^】]*】', '<title>【】', masked_fn, count=1)
+        masked_fn = re.sub(r'id="review-status">.*?</p>', 'id="review-status"></p>', masked_fn, count=1)
+        new_hash = hashlib.sha256(masked_fn.encode()).hexdigest()
+        legacy_with_fn = legacy_with_fn.replace(old_hash, new_hash).encode()
+        self.assertTrue(self.check(legacy_with_fn).legacy)
 
     def test_broken_legacy_and_mixed_formats_are_rejected(self):
         archived, _ = archived_sample()

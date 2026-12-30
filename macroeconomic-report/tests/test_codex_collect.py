@@ -181,6 +181,17 @@ def _valid_handoff(task: str, scope: dict, *, extra_rows: list[dict] | None = No
                 }
             ],
             "data_risks": [],
+            "public_research": [
+                {
+                    "title": "Global Financial Stability Overview",
+                    "institution": "BIS",
+                    "published_date": "2026-12-15",
+                    "url": "https://www.bis.org/publ/qtrpdf/r_qt2612.htm",
+                    "topic": "美债期限溢价与套息交易",
+                    "key_viewpoint": "长端美债收益率上行主要由期限溢价而非短端预期驱动。",
+                    "debate_or_framework": "用于对照市场对中性利率重估与财政供给冲击的分歧。",
+                }
+            ],
         },
     }
 

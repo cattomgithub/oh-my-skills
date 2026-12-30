@@ -52,7 +52,7 @@
 
 ### 1.4 深度投研刊物阅读排版纪律（`design-taste-frontend`）
 
-- **核心结论式摘要（`data-section="abstract"`）**：采用“券商首席核心结论体”排版——顶部以醒目版式呈现 **1 句加粗总判断（Headline Thesis）**，下方以 `<ol>`/`<ul>` 呈现 **3～5 条结构化核心结论**（每条 = 加粗一句论断 + 2～3 句精炼逻辑与 `[编号]` 角标），末尾附紧凑 **1 行置信度与缺失提示**。严禁退化为整段泛泛综述，也严禁铺设大型 KPI 卡片墙。
+- **核心结论式摘要（`data-section="abstract"`）**：采用“券商首席核心结论体”排版——顶部以醒目版式呈现 **1 句加粗总判断（Headline Thesis）**，下方以 `<ol>`/`<ul>` 呈现 **3～5 条结构化核心结论**（每条 = 加粗一句论断 + 2～3 句精炼逻辑，无数据脚注），末尾附紧凑 **1 行置信度提示**（评「高」时不提轻微缺项，仅降为「中/低」时用一句话简要提示主要约束）。严禁退化为整段泛泛综述，也严禁铺设大型 KPI 卡片墙。
 - **长文阅读体验与丰富层次**：正文栏宽控制在舒适范围（约 `680–780px`），桌面宽屏可配轻巧的粘性目录大纲（TOC），移动端自然收拢为顶部或折叠目录；每个大章（`<h2>`）建议拆为 **2～3 个递进 `<h3>` 二级小节**，搭配饱满 `<p>` 论证段落与少量克制的 `<blockquote>` 核心论点提炼框，拉开长文阅读节奏。
 - **多样式图表自然嵌入论述**：`<figure>` 图表放在对应论证章节内部（可在桌面端适度比正文栏略宽），并严格遵循 [chart-playbook.md](./chart-playbook.md) 的多样性规则（≥3 图至少 3 种不同构型、相邻不重复）；多 `grid` 复合面板、热力图、桑基图与 2×2 小型多图（Small Multiples，支持单实例多 `grid` 或同 `<figure>` 内多画布 + `echarts.connect` 联动）推荐容器高度 **`340–460px`**，确保桌面与移动端均无标签重叠裁切。
 - **明确禁止看板化堆砌**：
@@ -123,7 +123,7 @@ node "<kubai-icons-dir>/styles/line/export.mjs" \
 - `global` 覆盖 [metric.md](./metric.md) 末列的所有编号，不带子集。区域模式 `region` 只填非空 `regions` 数组，取这些经济体全部编号。专题模式 `topic` 只填非空 `metrics` 编号数组，按用户的专题确定。全部模式自动检索所有 XA 项。先运行 `python3 "<skill_dir>/scripts/validate_report.py" --catalog`，不可事后删掉难以取数的指标。
 - 冻结时按 `asOf` 对应的北京日期划分固定利率制度。2026-11-02 以前 `CN-ON` 不计当期，自该日起 `CN-REPO7` 不计当期。适用的利率仍须核验。非适用的编号不填当期行、不标为当期关键项、不使用 `data-excluded-metric`，在附录说明制度切换。若专题明确选择非当期编号，须以 `history` 行列出对应历史或缺证原因。
 - 仅 `US-OIS` 和 `XA-MOVE` 可因公开渠道未取到当期值而剔除。保留冻结计划，附录表外逐项写可见说明，例如 `<p data-excluded-metric="US-OIS">US-OIS 已查公开曲线，仅有平价报价，剔除当期远期路径。</p>`。按实际查询记录来源、时间、原因，不写当期行，不计入分母。保留查到的历史行。有一个有效当期点即保留该项，注明覆盖限制，不能同时声明剔除。被指定为关键项时，缺证仍限制评级。
-- `critical` 列出主判断依赖的关键编号，可为空，任何关键项缺失时全局上限为低。按[置信度规则](./analysis-framework.md)填 `flags`，冲突、严重滞后、明显背离、离线导致证据不足依次为 `conflict`、`stale`、`divergent`、`offline-limited`，部分背离、估算为 `partial`、`estimated`。无额外风险填空数组。统计覆盖率后写 `confidence`。摘要内放唯一 `<p data-confidence="中">全局置信度中，…</p>`，评级随报告变化。附录展示分母、实得数、缺失行数和降级依据。
+- `critical` 列出主判断依赖的关键编号，可为空。按[置信度规则](./analysis-framework.md#5-置信度评级标准)填 `flags`（`conflict`、`stale`、`divergent`、`offline-limited`、`partial`、`estimated`；无额外风险填空数组）。**置信度上限规则**：完备率 `< 55%`、缺失 `≥ 2` 项 `critical`、或存在 `conflict`/`offline-limited` 时上限为「低」；完备率 `55%–80%`、缺失 `1` 项 `critical`、或存在 `estimated`/`stale` 时上限为「中」；常规初值（`preliminary`）、合规具名转引（`secondary`）、局部缺口（`partial`）和跨资产背离（`divergent`）不再自动下调置信度。摘要内放唯一 `<p data-confidence="高">全局置信度：高</p>`（降级为中/低时可附一句主要约束）。附录展示分母、实得数、缺失行数和降级依据。
 - 每个未剔除的应覆盖编号**恰好一条**当期行。历史序列和初次公布快照另开 `data-role="history"` 行，额外计算分量用 `input`。调查与预期差用 `consensus`、`surprise`。附加行沿用指标编号，各有独立行编号，不增加覆盖率。具体时点与计算见[数据源指南](./data-sources-guide.md)。
 - 中国按[专用契约](./cn-research.md)绑定授权、调查冻结、分部门口径、合并期及逐笔分量。CN-NEW、CN-USED 各用 70 城等权环比作当期行，同比另作附加行。CN-USDCNH 按个人授权采集 TMA 香港定盘，可用当期、历史行及逐点有据的图表。公开转引标 `secondary`，定盘用 `data-series="CNHFIX"`，普通离岸即期只能用 `data-role="input" data-series="CNH-SPOT"`，分列时点和来源。中国同比及月度汇总按具体公式允许跨期输入。
 - 目录标记的主要发布项有当期值时，须附同编号同统计期的一条或多条调查行，无可靠调查也要登记暂缺。SME、SMA 是独立调查，不占用这些行。[FedWatch 和 OIS](./us-research.md) 分档、分节点入账。FedWatch 采集需要个人用途、授权标记、报价时间、会议日和完整档位清单。OIS 有节点时附录写可见 `data-ois-coverage` 说明实取与缺口。美元净流动性、零售控制组、收益率曲线斜率、跨市场及资金利差、净投放及[全球流动性合计](./data-sources-guide.md#全球流动性合计的输入)须用 `data-source="derived"` 并按公式顺序链接全部分量。
@@ -141,7 +141,8 @@ node "<kubai-icons-dir>/styles/line/export.mjs" \
 ```
 
 - 非缺失行必须用 `data-released` 标记所用版本的实际可得时间。原始数值须有直接链接和访问类型。免费匿名来源用 `data-access="free-anonymous"`。依赖专项授权的指定编号仅在冻结 `"purpose":"personal-education"` 时使用 `data-access="personal-authorized"`。二手来源同时标 `data-source="secondary"`。禁用 private。延迟行情另写 `data-quoted`，满足报价 ≤ 公开可得 ≤ 截止和检索时间。数字行加 `data-unit`，数值格只放与单位一致的一个十进制数及单位，如 `data-unit="%"` 配 `+2.40%`。水平或比率没有自然单位时使用“点”“倍”等明确口径。文本事件可无单位，值用描述性文字开头，日期放统计期列。统计期使用规范字符串，日度 `YYYY-MM-DD`，月度 `YYYY-MM`，季度 `YYYYQn`。
-- 缺失行的第六格写具体原因。附录内 `<p data-missing-disclosure data-missing-count="1">…</p>` 统计所有状态为 missing 的行，包括历史行，说明哪些项暂缺及如何影响置信度。正文、筛选菜单或备注提到“暂缺”不改变状态。引用使用 `<a href="#audit-XA-01">[XA-01]</a>`。
+- 缺失行的第六格写具体原因。附录内 `<p data-missing-disclosure data-missing-count="1">…</p>` 统计所有状态为 missing 的行，包括历史行，说明哪些项暂缺及是否影响置信度（评「高」时可说明占比低且未下调置信度）。正文、筛选菜单或备注提到“暂缺”不改变状态。`#audit-*` 跳转链接仅用于附录派生行第 9 列指向分量行（如 `<a href="#audit-XA-01">[XA-01]</a>`），**严禁在摘要、正文或图注中出现任何 `[编号]` / `#audit-*` 数据脚注**。
+- **参考研报与公开文献（`[data-research-refs]`）**：位于 `audit-trail` 内、指标表外，使用 `<div data-research-refs><h3>参考研报与公开文献</h3><ul>...</ul></div>` 列出本次 STEP 2 与 STEP 3 实际参考的公开研报、央行专栏、国际组织报告或智库文章，每条均须使用有效公开 HTTP(S) 链接与非空标题，不计入 10 列官方数值台账。
 - 以下 ID 是 [交互脚本](../assets/report.js) 的接口。经济体与状态下拉框的第一项均为 `value="all"`，按行属性的实际值补全所有可选择项，经济体用中文全称，状态用英文值。按钮设 `type="button"`，为三个输入控件提供可访问名称。
 
 | 元素 | ID |
@@ -152,7 +153,7 @@ node "<kubai-icons-dir>/styles/line/export.mjs" \
 
 ### 3.4 图表与逐点核对
 
-每个图使用一个 `<figure>`，含图题、带台账角标的统计口径、读图提示和正文引用。一个小型多图面板可以有多个画布。同一图内每个画布都有一个默认隐藏的静态摘要兄弟元素，文案与 JSON 的 `fallbackSummary` 一致。
+每个图使用一个 `<figure>`，含图题、自然语言来源机构与统计期副标题（严禁写 `[编号]` 角标）、读图提示和正文引用。一个小型多图面板可以有多个画布。同一图内每个画布都有一个默认隐藏的静态摘要兄弟元素，文案与 JSON 的 `fallbackSummary` 一致。
 
 ```html
 <div id="rates" data-chart style="height:320px"></div>
@@ -195,16 +196,15 @@ node "<kubai-icons-dir>/styles/line/export.mjs" \
 
 ## 判断与证据绑定
 
-在工作稿中，为摘要每个顶层 `li` 或 `[data-conclusion-item]`、正文每个 `h2` 和摘要或正文内其他标有 `data-core-claim` 的核心判断写入 `data-evidence`。列出实际支持该判断的台账**行编号**，以空格分隔，去重且不加 `audit-` 前缀。各行及其递归引用的 `data-inputs` 分量都须存在、非暂缺且依赖关系无环。正文和摘要的可见角标中，至少一个须指向支持性证据。说明限制时可另用普通角标引用暂缺行，不能把它列入支持性证据。
+在工作稿中，为摘要每个顶层 `li` 或 `[data-conclusion-item]`、正文每个 `h2` 和摘要或正文内其他标有 `data-core-claim` 的核心判断写入**对读者不可见的** `data-evidence` 属性。列出实际支持该判断的台账**行编号**，以空格分隔，去重且不加 `audit-` 前缀。各行及其递归引用的 `data-inputs` 分量都须存在、非暂缺且依赖关系无环。**摘要、正文与图注严禁出现可见的 `[编号]` 或 `<a href="#audit-...">` 数据脚注**（非旧版归档报告检出即 `[FAIL]`）。
 
-以下结构示例假设 N、Nov、Dec 为就业数据，Q 为暂缺的调查。
+以下结构示例假设 N、Nov、Dec 为就业数据：
 
 ```html
-<li data-evidence="N Nov Dec">就业增量放缓。<a href="#audit-N">[N]</a>
-  公布前调查暂缺，无法量化预期差。<a href="#audit-Q">[Q]</a></li>
+<li data-evidence="N Nov Dec">就业增量放缓，企业扩招动能边际降温。</li>
 <h2 data-evidence="N Nov Dec">就业增量连续两个月放缓</h2>
 ```
 
-无图时仍须在摘要或正文中标出至少一条已核实事实，例如 `<p data-core-claim data-evidence="N">本期就业人数增加。<a href="#audit-N">[N]</a></p>`。若没有任何可核实事实，说明阻塞和待核清单，不生成缺乏依据的成品。
+无图时仍须在摘要或正文中标出至少一条已核实事实，例如 `<p data-core-claim data-evidence="N">本期就业人数继续扩张。</p>`。若没有任何可核实事实，说明阻塞和待核清单，不生成缺乏依据的成品。
 
 按[写入任务信息](./report-workflow.md#写入任务信息)生成候选文件。脚本在 `audit-trail` 开头、指标表外自动插入唯一可见的 `p#report-mandate`，以纯文本展示原问题，并用 `data-task`、`data-scope` 和 `data-content-sha256` 保存任务编号、冻结摘要和内容摘要。不要手写、更改或隐藏该节点。筛选、断网、窄屏和打印时保留原问题，确保它不参与台账计数。

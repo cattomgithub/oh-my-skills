@@ -277,7 +277,8 @@ housing_imports 必须为 []，逐行写入 rows。下列 {len(expected)} 个编
 
 ## 定量预处理
 
-- coverage_notes 说明核验数及分母。仅计算未剔除的当期项。覆盖率低于 70%、任一关键项缺失（含剔除）或 conflict、stale、divergent、offline-limited 时上限为低。否则低于 90%、存在初值或转引、partial、estimated 时上限为中。data_risks 中除 other 外的 flag 全部同步到 scope_snapshot.flags。
+- coverage_notes 说明核验数及分母。仅计算未剔除的当期项。覆盖率低于 55%、缺失至少 2 项关键项（含剔除）或存在 conflict、offline-limited 时上限为低；覆盖率在 55%–80%、缺失单个关键项或存在 estimated、stale 时上限为中；初值（preliminary）、合规转引（secondary）、局部缺口（partial）和跨资产背离（divergent）不自动下调置信度。data_risks 中除 other 外的 flag 全部同步到 scope_snapshot.flags。
+- public_research 可同步整理 3–8 篇近期免费公开宏观研报、央行货币政策报告专栏/工作论文、BIS/IMF/OECD 报告、大行/券商公开宏观研报或智库文章（含 title、institution、published_date、公开 url、topic、key_viewpoint、debate_or_framework），仅用于分析框架与多空辩题参考，严禁混入 10 列官方数值台账；无则填 []。
 - marginal_changes 的 metric、latest、prior 与所引实值数值行及单位相符。compare_row_id 须同指标、同单位、同系列、同口径，来自较早期或同期较早版本。change 为最新值减基准的精确差额和单位，% 之差可用百分点或 bp，direction 依正负或零填 up、down、flat。
 - 无对比时 compare_row_id 和 prior 为 null，change 填「—」且 direction=mixed，或仅对已复算的派生差额填本行差额和相应方向。spreads_and_divergences 绑定实际值。chart_candidates 各系列只绑定匹配单位、非暂缺的数值行。没有适用记录的数组填 []。
 {supplement}
