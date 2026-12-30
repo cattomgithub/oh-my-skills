@@ -217,7 +217,7 @@ def _relevant_refs(codes: list[str], supplements: list[str]) -> list[str]:
         refs.append("references/cn-research.md")
     if prefixes & {"EU", "UK"} or "EU-SMA-ESTR" in supplements:
         refs.append("references/eu-research.md")
-    if "JP" in prefixes or jp_rules.EXTRAS.intersection(codes):
+    if "JP" in prefixes or jp_rules.EXTRAS.intersection(codes) or jp_rules.SUPPLEMENTS.keys() & set(supplements):
         refs.append("references/jp-research.md")
     if "US" in prefixes or "EU" in prefixes or supplements:
         refs.append("references/policy-data.md")
@@ -243,6 +243,9 @@ def _build_cli_prompt(manifest: dict, work_dir: Path) -> str:
     if "references/jp-research.md" in manifest["relevant_refs"]:
         japan = (f'\n日本及日本相关跨资产先运行 "{sys.executable}" -B "{ROOT / "scripts" / "jp_sources.py"}" '
                  f'--manifest "{work_dir / HANDOFF_DIRNAME / "manifest.json"}"。输出留在 evidence。'
+                 '日本采集器按冻结用途读取本机 e-Stat 和公开 Dashboard。严禁读取、复制或输出密钥及带凭据请求。'
+                 '检查 api.rows、api.supplements、api.trade_details 与 api.checks，按原件确认截止时点、基期、修订与冲突。'
+                 '仅已冻结的补充指标可用 input 或 history。不可将快照倒填到首发，贸易样本和复算生产环比仅供核验。'
                  '按日本手册逐项完成 browser_tasks、survey_search、issues 与时点核验，用 jp_calculate.py 复算。'
                  '日经 225 自动处理仅适用于本人的 personal-education，不能转授给调查或其他指数。'
                  'JP-ETF 账面净减少仅用 input。成交额缺证时 current 标暂缺。')

@@ -31,6 +31,13 @@ def previous(period):
     return (date.fromisoformat(period + "-01") - timedelta(days=1)).isoformat()[:7]
 
 
+def share(a, b):
+    """One rounding rule for release-backed results and separate API checks."""
+    if not 0 < a <= b:
+        raise ValueError("invalid quarterly nominal amounts")
+    return (a * 100 / b).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
 def calculate(metric, rows):
     expected = FORMULAS[metric]
     if len(rows) != len(expected) or tuple(r["series"] for r in rows) != expected:
@@ -61,9 +68,9 @@ def calculate(metric, rows):
             raise ValueError("same period and published vintage required")
         out["vintage"] = vintage
         if metric in SHARES:
-            if not re.fullmatch(r"\d{4}Q[1-4]", period) or not 0 < a <= b:
+            if not re.fullmatch(r"\d{4}Q[1-4]", period):
                 raise ValueError("invalid quarterly nominal amounts")
-            value = (a * 100 / b).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            value = share(a, b)
             out["unit"] = "%"
         else:
             if not re.fullmatch(r"FY\d{4}", period) or min(a, b) <= 0:

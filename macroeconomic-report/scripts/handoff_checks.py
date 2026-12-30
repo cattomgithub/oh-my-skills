@@ -61,7 +61,7 @@ _PATH = re.compile(
 )
 _SECRET = re.compile(
     r"(?<![a-z0-9])(?:bearer\s+\S|sk-[a-z0-9_-]{10,}|"
-    r"(?:(?:api|registration)[_ -]?key|password|passwd|(?:access[_ -]?|refresh[_ -]?)?token|"
+    r"(?:(?:api|registration)[_ -]?key|(?:estat[_ -]?)?app(?:lication)?[_ -]?id|password|passwd|(?:access[_ -]?|refresh[_ -]?)?token|"
     r"signature|cookie|session(?:[_ -]?id)?|thread[_ -]?id|(?:会话|线程)(?:\s*id|编号)?)"
     r"(?:['\"]?\s*[:=：]|\s+[a-z0-9_-]{8,}))", re.I
 )

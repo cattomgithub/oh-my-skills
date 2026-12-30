@@ -8,9 +8,10 @@ from urllib.parse import parse_qsl, urlsplit
 from zoneinfo import ZoneInfo
 
 if __package__:
-    from . import jp_calculate as calc
+    from . import jp_calculate as calc, jp_dashboard
 else:
     import jp_calculate as calc
+    import jp_dashboard
 
 JST = ZoneInfo("Asia/Tokyo")
 SURVEYS = {"JP-GDP", "JP-CORE", "JP-RATE"}
@@ -23,6 +24,37 @@ NIK_URLS = {DAILY + lang + ".csv" for lang in ("en", "jp")} | {
     f"https://{NIK_HOST}/nkave/index/profile?idx=nk225", f"https://{NIK_HOST}/en/nkave/archives/summary"}
 MARKETS = {"JP-JGB10", "JP-JGB30"}
 EXTRAS = {NIKKEI, "XA-JP10", "XA-SPREAD", "XA-USDJPY", "GL-CBASSETS", "GL-MONEY"}
+# Optional research rows may be frozen independently of the 30 current observations.
+SUPPLEMENTS = {
+    "JP-MACH": ("MACH", "百万日元", "M", "supplement"),
+    "JP-LEAD": ("LEAD", "点", "M", "supplement"),
+    "JP-COINC": ("COINC", "点", "M", "supplement"),
+    "JP-SERVICECPI": ("SERVICECPI", "%", "M", "supplement"),
+    "JP-PROFIT": ("PROFIT", "百万日元", "Q", "supplement"),
+    "JP-ACTCAPEX": ("ACTCAPEX", "百万日元", "Q", "supplement"),
+    "JP-WATCH": ("WATCH", "点", "M", "supplement"),
+    "JP-FIXEDPAY": ("FIXEDPAY", "%", "M", "supplement"),
+    "JP-IMPORTJPY": ("IMPORTJPY", "%", "M", "supplement"),
+    "JP-IMPORTFX": ("IMPORTFX", "%", "M", "supplement"),
+}
+
+# These are public, credential-free evidence pages for data fetched with an
+# individual registration. IP levels and annual trade detail are checks only.
+ESTAT_BASE = "https://www.e-stat.go.jp/stat-search/database?statdisp_id="
+ESTAT_TABLES = {
+    "0003113542": {"JP-GDP", "JP-ANNUAL"},
+    "0003109785": {"JP-CONS", "JP-EQUIP"},
+    "0004052037": {"JP-CORE", "JP-CORECORE", "JP-TOKYO", "JP-TOKYOCORE", "JP-SERVICECPI"},
+    "0002070001": {"JP-HHSPEND"},
+    "0003355222": {"JP-MACH"},
+    "0003446461": {"JP-LEAD", "JP-COINC"},
+    "0003060191": {"JP-PROFIT", "JP-ACTCAPEX"},
+    "0003348423": {"JP-WATCH"},
+}
+DASHBOARD = "https://dashboard.e-stat.go.jp/api/1.0/Json/getData"
+FIXED_PAY_RELEASE = re.compile(
+    r"https://www\.mhlw\.go\.jp/toukei/itiran/roudou/monthly/r\d+/(\d{4})([rp])/xls/\1t01\2\.xlsx")
+IMPORT_RELEASE = re.compile(r"https://www\.boj\.or\.jp/en/statistics/pi/cgpi_release/cgpi(\d{4})\.pdf")
 # Main series, unit, period type, permitted publisher group.
 SPEC = {
     "JP-GDP": ("REAL-QOQ", "%", "Q", "esri"),
@@ -73,10 +105,53 @@ HOSTS = dict(esri=("esri.cao.go.jp",), outlook=BOJ, tankan=BOJ, tokyo=MIC, natio
              funds=BOJ, yields=("mof.go.jp",), fiscal=("mof.go.jp", "jbaudit.go.jp"), trade=("customs.go.jp",))
 
 
+def estat_evidence(metric, urls):
+    return len(urls) == 1 and any(urls[0] == ESTAT_BASE + sid and metric in metrics
+                                  for sid, metrics in ESTAT_TABLES.items())
+
+
+def dashboard_evidence(metric, role, urls):
+    if len(urls) != 1 or metric not in jp_dashboard.SPEC or metric == "JP-IP":
+        return False
+    if metric == "GL-MONEY" and role != "input":
+        return False
+    if not urls[0].startswith(DASHBOARD + "?") or "#" in urls[0]:
+        return False
+    try:
+        query = parse_qsl(urlsplit(urls[0]).query, keep_blank_values=True, strict_parsing=True)
+    except ValueError:
+        return False
+    return sorted(query) == sorted(jp_dashboard.params(metric).items())
+
+
+def supplement_release(metric, urls):
+    if len(urls) == 1:
+        if metric == "JP-FIXEDPAY":
+            return FIXED_PAY_RELEASE.fullmatch(urls[0])
+        if metric in {"JP-IMPORTJPY", "JP-IMPORTFX"}:
+            return IMPORT_RELEASE.fullmatch(urls[0])
+    return None
+
+
 def source_ok(metric, role, source, urls):
+    if estat_evidence(metric, urls) or dashboard_evidence(metric, role, urls):
+        return (role in {"", "current", "history", "input"} and source in ("public", "")
+                and (metric not in SUPPLEMENTS or role in {"history", "input"})
+                and (metric not in calc.SHARES or role == "input"))
+    if metric in SUPPLEMENTS:
+        return (role in {"input", "history"} and source in {"", "public"}
+                and supplement_release(metric, urls) is not None)
     for url in urls:
         part = urlsplit(url)
         host = (part.hostname or "").lower().rstrip(".")
+        if host == "e-stat.go.jp" or host.endswith(".e-stat.go.jp"):
+            # An anonymous monthly file must not bypass table/series matching.
+            if (host != "www.e-stat.go.jp" or role == "consensus"
+                    or not part.path.startswith(("/stat-search/", "/en/stat-search/"))
+                    or part.path.rstrip("/").endswith("/database")
+                    or any(k.lower() in {"appid", "app_id", "statdisp_id"}
+                           for k, _ in parse_qsl(part.query, keep_blank_values=True))):
+                return False
         if host == NIK_HOST:
             if metric != NIKKEI or url not in NIK_URLS or source == "secondary":
                 return False
@@ -90,9 +165,6 @@ def source_ok(metric, role, source, urls):
             continue
         domains = HOSTS[SPEC[metric][3]]
         if source == "secondary" or not any(host == d or host.endswith("." + d) for d in domains):
-            return False
-        if "e-stat.go.jp" in host and (not part.path.startswith(("/stat-search/", "/en/stat-search/"))
-                or any(k.lower() in {"appid", "app_id"} for k, _ in parse_qsl(part.query))):
             return False
         if (metric in {"JP-CORE", "JP-CORECORE"} and part.path.endswith(("/index-t.html", "/kubu.pdf"))
                 or metric in {"JP-TOKYO", "JP-TOKYOCORE"} and part.path.endswith(("/index-z.html", "/zenkoku.pdf"))):
@@ -131,7 +203,21 @@ def check_row(row, urls, timestamp, check):
             check(series == "NK225" and quote and quote.astimezone(JST).strftime("%H:%M:%S") == close + ":00"
                   and quote.astimezone(JST).weekday() < 5, "expected authorized Nikkei 225 Tokyo close")
         return
-    main, unit, kind, group = SPEC[m]
+    main, unit, kind, group = SUPPLEMENTS[m] if m in SUPPLEMENTS else SPEC[m]
+    if m in SUPPLEMENTS:
+        check(role in {"history", "input"} and src in ("", "public"),
+              "Japan supplements require raw history or input rows")
+        if m == "JP-WATCH" and series == "WATCH-OUTLOOK":
+            main = series
+        original = supplement_release(m, urls)
+        if original:
+            edition = f"20{original[1][:2]}-{original[1][2:]}"
+            flash = row.period == edition and (m != "JP-FIXEDPAY" or original[2] == "p")
+            check(valid_period(edition, "M") and row.period <= edition
+                  and row.released and row.released.astimezone(JST).strftime("%Y-%m") > edition
+                  and vintage == ("flash" if flash else "final")
+                  and (row.status == "preliminary") == flash,
+                  "check Japan supplement release month and vintage")
     if role == "surprise":
         check(m in SURVEYS, "unexpected Japan surprise")
         return
@@ -176,6 +262,10 @@ def check_row(row, urls, timestamp, check):
               and vintage in ("provisional", "detailed", "revised"), "check Japan trade vintage")
     if group == "tankan" and m != "JP-CAPEX":
         check(-100 <= row.number <= 100 and row.number == int(row.number), "invalid Tankan DI")
+    if m == "JP-WATCH":
+        check(0 <= row.number <= 100, "invalid Economy Watchers DI")
+    if m in {"JP-MACH", "JP-ACTCAPEX", "JP-LEAD", "JP-COINC"}:
+        check(row.number >= 0, "invalid Japanese supplement level")
     if m in ("JP-FORECAST", "JP-CAPEX"):
         check(valid_period(node.get("data-horizon"), "FY"), "Japan forecast needs target fiscal year")
     if series == "UR-SA":

@@ -6,7 +6,7 @@
 
 ## 一、混合取数路由与优先级
 
-优先免费、无账号、无需注册或 API Key 的公开资料。用户已声明的个人研究授权按[中国取数流程](./cn-research.md)、[美国取数流程](./us-research.md)、[欧洲取数流程](./eu-research.md)和[日本取数流程](./jp-research.md)另行记录，不能推广到其他人或商业用途。仍不使用登录接口、试用套餐、付费终端、带凭据工具或受限缓存。不得为了取数登录、购买或绕过限制。
+优先免费、无账号、无需注册或 API Key 的公开资料。用户已声明的个人研究授权按[中国取数流程](./cn-research.md)、[美国取数流程](./us-research.md)、[欧洲取数流程](./eu-research.md)和[日本取数流程](./jp-research.md)另行记录，不能推广到其他人或商业用途。仅日本采集器可按本人授权使用已配置的 e-Stat API，限 personal-education 和钥匙串中的应用凭据。其他渠道仍不使用登录接口、试用套餐、付费终端、带凭据工具或受限缓存。不得为了取数登录、购买或绕过限制。
 
 1. 优先发布方的免费公开表格、统计接口和正式公告。使用无登录会话确认具体数值、单位、统计期、版本、许可及实际可得时间。匿名公开行写 `data-access="free-anonymous"`，依赖个人专项授权的行写 `data-access="personal-authorized"`。主笔自检时核对来源与实际用途是否相符。
 2. 专项规则允许时，可用符合相同条件的具名转引，标 secondary 并保留原机构和实际引用页。若指定源或同口径证据不可得，登记暂缺。仅 US-OIS、XA-MOVE 可按[专项约定](#美国及相关跨资产的取数约定)剔除。
@@ -59,7 +59,7 @@
 
 ### 4. 日本
 
-按[日本研究流程](./jp-research.md)用 [jp_sources.py](../scripts/jp_sources.py) 核对全部 30 项及相关跨资产。日经 225 的私人许可仅用于本人的自动采集、历史、分析和制图。事前调查限具名公开资料。季度结构占比、一般会计收支和 ETF 账面变化按 [jp_calculate.py](../scripts/jp_calculate.py) 复算。
+按[日本研究流程](./jp-research.md)用 [jp_sources.py](../scripts/jp_sources.py) 核对全部 30 项及相关跨资产。按[两套统计接口](./jp-research.md#统计接口与发布版本)核对日本统计局 Dashboard、e-Stat 数据库、官方公告与文件。e-Stat 注册接口只引用相应公开统计表，标 personal-authorized。免注册 Dashboard 和公开工作簿标 free-anonymous。日经 225 的私人许可仅用于本人的自动采集、历史、分析和制图。事前调查限具名公开资料。季度结构占比、一般会计收支和 ETF 账面变化按 [jp_calculate.py](../scripts/jp_calculate.py) 复算。
 
 | 指标类别 | 官方发布机构 | 推荐站点 / 检索入口 |
 | --- | --- | --- |

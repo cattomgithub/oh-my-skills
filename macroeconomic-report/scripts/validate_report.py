@@ -231,6 +231,8 @@ def is_valid_public_url(url):
     try:
         if not url or re.search(r"[\s\\\x00-\x1f\x7f]", url):
             return False, "empty, whitespace or malformed URL"
+        if policy_rules.has_app_id(url):
+            return False, "application credential in URL"
         parts = urlsplit(url)
         host = (parts.hostname or "").lower().rstrip(".")
         if (parts.scheme not in {"http", "https"} or not host or parts.username is not None
@@ -398,7 +400,8 @@ def market_zone(metric, urls, reference):
 def public_source(metric, role, source_type, urls):
     """Check routes offline. Permission and actual use are checked separately."""
     if source_type == "derived":
-        return metric not in PUBLIC_OPTIONAL | {"US-FEDWATCH"}
+        return (metric not in PUBLIC_OPTIONAL | {"US-FEDWATCH"} and metric not in jp_rules.SUPPLEMENTS
+                and not any(policy_rules.has_app_id(url) for url in urls))
     if source_type not in {"", "public", "secondary"} or not urls or not all(
             is_valid_public_url(url)[0] and policy_rules.public_route(metric, url) for url in urls):
         return False
@@ -554,7 +557,13 @@ class Validation:
                     if valid_source and metric in eu_rules.PERSONAL_GRANTS:
                         check(eu_rules.access_ok(metric, tr.get("data-role"), tr.get("data-source"), urls, access),
                               "European source and personal authorization must match")
-                    if access == "personal-authorized" or metric == "US-FEDWATCH":
+                    if valid_source and jp_rules.estat_evidence(metric, urls):
+                        check(personal and access == "personal-authorized",
+                              "e-Stat database requires personal authorization and personal-education purpose")
+                    elif valid_source and jp_rules.dashboard_evidence(metric, tr.get("data-role"), urls):
+                        check(access == "free-anonymous" and (metric != "GL-MONEY" or tr.get("data-series") == "JP-M2"),
+                              "Dashboard must use free-anonymous access and the matching Japanese series")
+                    elif access == "personal-authorized" or metric == "US-FEDWATCH":
                         check(personal and access == "personal-authorized"
                               and metric in policy_rules.PERSONAL_GRANTS
                               and (tr.get("data-role") != "consensus" or metric in eu_rules.SURVEYS),
@@ -582,7 +591,8 @@ class Validation:
                         if metric == "US-TGA":
                             check("WTREGEN" not in a.get("href").upper(), "weekly average TGA is not a Wednesday level")
             self.rows[key] = Observation(key, tr, metric, status, period, unit, number, released, basis)
-            if status != "missing" and (metric in jp_rules.SPEC or metric == jp_rules.NIKKEI):
+            if status != "missing" and (metric in jp_rules.SPEC or metric in jp_rules.SUPPLEMENTS
+                                        or metric == jp_rules.NIKKEI):
                 jp_rules.check_row(self.rows[key], urls, timestamp, check)
             if status != "missing" and metric.startswith("EU-") and tr.get("data-source") != "derived":
                 eu_rules.check_row(self.rows[key], timestamp(tr.get("data-quoted")), check)
@@ -1066,6 +1076,9 @@ class Validation:
         doc = self.doc
         for message in doc.errors:
             self.log("FAIL", "HTML", message)
+        self.require(not any(policy_rules.has_app_id(n.get(key)) for n in doc.nodes
+                             for key in ("href", "src") if key in n.attrs),
+                     "Privacy", "application credential in report link")
         html = doc.by_tag["html"]
         viewport = [n for n in doc.by_tag["meta"] if n.get("name").lower() == "viewport"]
         self.require(doc.doctype and len(html) == 1 and html[0].get("lang").lower() == "zh-cn"

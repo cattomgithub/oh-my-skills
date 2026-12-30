@@ -11,6 +11,24 @@ PYTHONDONTWRITEBYTECODE=1 MACRO_BROWSER_SKILL="$HOME/.codex/skills/design-taste-
 
 不设置 `MACRO_BROWSER_SKILL` 时会跳过七项浏览器检查。完整验收要求这些检查实际运行。测试使用[合成研究材料](fixtures/source.txt)及[报告样本](report_samples.py)，所有数字、机构和观测时间均为虚构。样本中的网址用于检查格式。
 
+## 日本 e-Stat 和 Dashboard 实采
+
+2026-12-30，基于 `5e58629`。项目虚拟环境全量 320 项通过，含 73 项日本测试和 7 项隔离 Chrome 测试，0 跳过。核心目录仍有 243 个编号，日本仍为 30 项。十项补充由 `scope.supplements` 在交接前冻结，只用作 input 或 history。
+
+在 macOS 登录钥匙串已配置 [日本研究流程](../references/jp-research.md#统计接口与发布版本) 中的条目时，可从仓库根目录复测。将输出重定向到本次任务证据目录。测试记录中的数量属于当次返回，后续月份和发布版本会变化。
+
+```sh
+jp=macroeconomic-report/scripts/jp_sources.py
+.venv/bin/python3 -B "$jp" --api-catalog
+.venv/bin/python3 -B "$jp" --api-only --purpose personal-education --periods 12 --supplements all --metrics JP-GDP JP-ANNUAL JP-CONS JP-EQUIP JP-TOKYO JP-TOKYOCORE JP-CORE JP-CORECORE JP-WAGE JP-REALWAGE JP-UR JP-HHSPEND JP-REALCONS JP-IP JP-TRADE JP-EXPORT JP-IMPORT GL-MONEY
+.venv/bin/python3 -B "$jp" --purpose personal-education --periods 3 --supplements all
+```
+
+- 两个 API 各序列 12 期检查返回码 0，36 份响应摘要，264 行核心相关数据、分量和复算，144 行研究补充及附加序列，48 行中美贸易样本。两套接口的 12 期两人以上家庭支出均一致。跨年检查含 2025 年 12 月和 2026 年 1–11 月。未将账户、凭据或接口原始响应写入夹具。
+- 日本全量原件测试以 --metrics 显式选取 30 项及 GL-MONEY 日本分量。29/30 项取得候选。JP-ETF 缺公开月度实际成交金额，年度计划和账面净变化没有补入。65 次比较中 62 次同值，3 次 M2 与日银月报按公布精度一致。保留了日银原始速报和次月发布的修订值。
+- 另用 prepare_handoff 真实冻结 17 个日本指标和 GL-MONEY，选中 10 个补充。用 --manifest 对其中日本相关子集实采 2 期，主项和补充均无缺口，43 次完全一致、2 次按 M2 公布精度一致。三期与十二期重叠的 114 行相符。
+- 完整采集返回码 2。除 ETF 外还有春斗扫描件、财政决算可得时间、日债报价及公开时间、全球合计分量和三项事前调查需要按手册核实。本项验收覆盖真实采集与离线校验，未委派真实模型生成完整研报。
+
 ## 欧洲来源复核与浏览器回退
 
 2026 年 12 月 30 日在 `263eb8e` 基础上执行全量回归。247 项通过，0 失败，0 跳过，含 7 项隔离 Chrome 测试。欧洲专项共 38 项，含[回退和历史轮次](test_eu_fallbacks.py)。全目录 243 个编号及顺序不变，欧元区 30 项、英国 3 项，四项调查和可选专题不计入当期分母。

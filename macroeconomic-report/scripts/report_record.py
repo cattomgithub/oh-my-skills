@@ -23,7 +23,7 @@ else:
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}")
 PRIVATE = re.compile(
     r"(?i)(?:file://|https?://|/(?:Users|home|private|var|tmp)/|[a-z]:[\\/]|"
-    r"\b(?:bearer\s+|sk-[\w-]{10,}|(?:api[_-]?key|password|token)\s*[=:]))"
+    r"\b(?:bearer\s+|sk-[\w-]{10,}|(?:api[_-]?key|(?:estat[_ -]?)?app(?:lication)?[_ -]?id|password|token)['\"]?\s*[=:：]))"
 )
 
 

@@ -7,6 +7,7 @@
 - 遵循[个人研究授权与取数流程](./us-research.md)。调查、政策决定、央行预测、实际资金利率、FedWatch、期权模型、OIS 和政策事件变化分别留档，不互相代填。CME 的个人研究授权限 FedWatch 页面及其数据，不扩展至其他产品。
 - 全景和区域报告依 [metric.md](./metric.md) 计入核心编号。专题补充在 `report-scope.supplements` 写选中的下列编号数组，与任务同时冻结。没有额外选项可省略。每项至少登记一条 `input` 或 `history`，查不到也写缺失原因。禁用 `current`，不参与覆盖率，不列入 `critical`。若核心结论依靠补充证据且证据缺失，撤回结论或将置信度降为低。
 - 可选编号为 `US-SME-GAP`、`US-SOFR-DISP`、`US-EFFR-DISP`、`EU-SMA-ESTR`、`US-FOMC-REACTION`、`XA-US5`、`XA-US30`、`XA-RVOL`。仅在明确的个人研究或教育任务中可再选 `US-MPT-PATH` 和 `US-MPT-RISK`，同时冻结 `"purpose":"personal-education"`。本用户已说明个人学习研究用途，按需直接选用 MPT。其他使用者用途不明时跳过 MPT。其余任务可省略 purpose。
+- [日本十项研究补充](./jp-research.md#十项研究补充)由 jp_sources.py 采集，随 supplements 冻结。日本项目使用月或季，原件与 API 同版对照。
 - 日经 225 的自动采集、历史与实现波动率计算仅用本人已确认的[个人研究授权](./jp-research.md#相关行情与全球分量)。日银 ETF 账面变化与计划只作补充分量，日银中性利率估计、调查与实际政策目标分列。
 - 不因选取额外证据扩大核心分母。未列入本次核心范围的上游分量用原始编号的 input 行。每个纳入范围的核心编号仅选一个当期代表值，其余同版分量用 input，旧版用 history。空档写 missing，不跨期拼接。
 

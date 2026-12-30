@@ -25,7 +25,7 @@ SPREADS = {
 }
 MPT = {"US-MPT-PATH", "US-MPT-RISK"}
 EXTRAS = MPT | {"US-SME-GAP", "US-SOFR-DISP", "US-EFFR-DISP", "US-FOMC-REACTION",
-                "EU-SMA-ESTR", "XA-US5", "XA-US30", "XA-RVOL"}
+                "EU-SMA-ESTR", "XA-US5", "XA-US30", "XA-RVOL"} | jp_rules.SUPPLEMENTS.keys()
 EVENTS = {"US-FOMC-MP1", "US-FOMC-MP2", "US-FOMC-SHOCK", "US-FOMC-REACTION"}
 PATHS = {"US-SME-PATH", "EU-SMA-PATH", "EU-SMA-ESTR", "US-SME-GAP"}
 DISTS = {"US-SME-DIST", "EU-SMA-DIST"}
@@ -47,11 +47,18 @@ PERSONAL_GRANTS = {"US-FEDWATCH", "US-ISMMFG", "US-ISMSVC", "US-MORTGAGE",
                    "XA-MOVE", "XA-IGOAS", "XA-HYOAS", jp_rules.NIKKEI} | cn_rules.PERSONAL_GRANTS | eu_rules.PERSONAL_GRANTS
 
 
+def has_app_id(url):
+    """Check nested URLs and fragments as well as ordinary query parameters."""
+    decoded = unquote(unquote(url))
+    return bool(re.search(r"(?:^|[?&#;/])\s*(?:estat[_-]?)?app(?:lication)?[_-]?id\s*(?:=|[&#;]|$)",
+                          decoded, re.I))
+
+
 def public_route(metric, url):
     u = urlsplit(url)
     host = (u.hostname or "").lower().rstrip(".")
     path = unquote(u.path).lower()
-    if (re.search(r"/(?:login|sign-in|signin|subscribe|paywall)(?:/|$)", path)
+    if (has_app_id(url) or re.search(r"/(?:login|sign-in|signin|subscribe|paywall)(?:/|$)", path)
             or any(k.lower() in {"token", "apikey", "api_key", "api-key", "access_token", "signature", "password",
                                  "session_id", "thread_id", "sessionid", "threadid"}
                    for k, v in parse_qsl(u.query, keep_blank_values=True))):
@@ -164,7 +171,9 @@ def audit(report, timestamp):
     versions = {}
     for r in report.rows.values():
         m, n = r.metric, r.node
-        if r.status == "missing" or m not in (EXTRAS | EVENTS | PATHS | DISTS | LEVELS | {"US-DOTS"}):
+        # JP month/quarter observations are checked in jp_rules.check_row.
+        if (r.status == "missing" or m in jp_rules.SUPPLEMENTS
+                or m not in (EXTRAS | EVENTS | PATHS | DISTS | LEVELS | {"US-DOTS"})):
             continue
         def check(ok, message):
             return report.require(ok, "PolicyData", f"{r.key}: {message}")

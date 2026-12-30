@@ -205,12 +205,19 @@ def _japan(codes, personal):
                    "quoted 为东京收盘，2024-11-05 起 15:30，此前常规 15:00。不得转授、分发或用期货代替。")
         else:
             yield "禁用日经个人授权采集。仅可按使用条件人工核实公开日经225收盘，否则暂缺。"
-    selected = [m for m in jp_rules.SPEC if m in codes]
+    selected = [m for m in (*jp_rules.SPEC, *jp_rules.SUPPLEMENTS) if m in codes]
     if not selected:
         return
-    yield "日本只查免登录官方原表，失败后操作浏览器查当期及历史发布。以下依次为编号、series、单位和频率。"
+    yield ("日本优先查官方原表和免注册 Dashboard，核对版本和发布时间。Desktop 不索取或传递任何个人密钥。"
+           "仅有当下修订快照时禁止回填历史首发，贸易样本和工业指数复算不可代填主值。以下依次为编号、series、单位和频率。")
+    if personal:
+        for sid, metrics in jp_rules.ESTAT_TABLES.items():
+            if metrics & codes:
+                yield ("本机已获准的 e-Stat 采集结果须复核公开表，原始行标 personal-authorized。"
+                       + " ".join(sorted(metrics & codes)) + " " + jp_rules.ESTAT_BASE + sid)
     for m in selected:
-        yield " ".join((m, *jp_rules.SPEC[m][:3]))
+        spec = jp_rules.SUPPLEMENTS[m] if m in jp_rules.SUPPLEMENTS else jp_rules.SPEC[m]
+        yield " ".join((m, *spec[:3]))
     yield ("Q 用 YYYYQn，FY 用 FYyyyy，按日本财年起始年。D 用 YYYY-MM-DD，M 用 YYYY-MM，Y 用 YYYY。"
            "内阁府 vintage=first 配 preliminary，second 或 revised 配 revised。消费和企业设备占比用同版同季同发布时刻的"
            "名义季调十亿日元 input，CONSUMPTION-SA 或 EQUIPMENT-SA 除以 GDP-SA 乘100，四舍五入两位。"
@@ -301,7 +308,7 @@ def build_prompt(manifest: dict, *, instructions: str = "", baseline: dict | Non
     if scope.get("supplements"):
         rules.append("已冻结的 supplements 每项至少一条 input 或 history，查无证据也登记暂缺，不进入当期分母。")
     if scope.get("purpose") == "personal-education":
-        allowed = "、".join(sorted(codes & policy_rules.PERSONAL_GRANTS))
+        allowed = "、".join(sorted(codes & (policy_rules.PERSONAL_GRANTS | set().union(*jp_rules.ESTAT_TABLES.values()))))
         if allowed:
             rules.append(f"仅本人已授权的个人学习研究可用 personal-authorized，本次可适用的编号为 {allowed}。"
                          "调查须有可查的公开原文，欧元区 GDP、HICP、核心 HICP 和英国 Bank Rate 的授权只用于调查行。")

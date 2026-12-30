@@ -10,7 +10,7 @@ import sys
 import tempfile
 import unicodedata
 import zipfile
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
@@ -174,6 +174,35 @@ def price(raw, tokyo=False, label=""):
                   status="preliminary" if tokyo else "verified", vintage="flash" if tokyo else "first")
 
 
+def tokyo_history(raw, edition, count):
+    """e-Stat table 1-2 carries the Tokyo flash month after the final reference month."""
+    rows = sheet(raw, "bm01-2 (3)")
+    basis = match(r"^(20\d\d)年基準消費者物価指数", rows[4]["I"])[1]
+    if (rows[6]["I"] != "中分類指数(東京都区部)" or rows[7]["H"] != "月次,前年同月比(%)"
+            or "最新月の数値は速報値" not in rows[8]["H"]
+            or (rows[10]["M"], rows[10]["N"]) != ("0001", "0161")
+            or not rows[11]["M"].startswith("総合") or not rows[11]["N"].startswith("生鮮食品を除く総合")
+            or not all(rows[14][c] == "前年同月比" and rows[15][c] == "%" for c in ("M", "N"))):
+        raise ValueError("check Tokyo CPI geography, vintage and year-on-year headings")
+    values = {}
+    for cells in rows.values():
+        m = re.fullmatch(r"((?:19|20)\d\d)00(0[1-9]|1[012])\2", cells.get("H", ""))
+        if not m:
+            continue
+        p = f"{m[1]}-{m[2]}"
+        if p in values or cells["J"] != "13100" or not cells["K"].startswith("東京都区部"):
+            raise ValueError("ambiguous Tokyo CPI month or region")
+        values[p] = cells
+    latest = max(values)
+    if (date.fromisoformat(latest+"-01") - timedelta(days=1)).isoformat()[:7] != edition:
+        raise ValueError("check Tokyo CPI workbook against its directory")
+    for p in sorted(values)[-count:]:
+        flash = p == latest
+        for metric, series, col in (("JP-TOKYO", "TOKYO-ALL", "M"), ("JP-TOKYOCORE", "TOKYO-EX-FRESH", "N")):
+            yield obs(metric, p, one_decimal(values[p][col]), series, base_year=int(basis),
+                      vintage="flash" if flash else "final", status="preliminary" if flash else "revised")
+
+
 def labor(raw):
     text = page(raw)
     rate = match(r"完全失業率\(季節調整値\)は([\d.]+)%", text)[1]
@@ -205,7 +234,7 @@ def one_decimal(s):
     return rounded
 
 
-def wages(raw, period):
+def wages(raw, period, flash=None):
     rows = sheet(raw, "賃金指数")
     if not ("5人以上" in rows[3]["A"] and "調査産業計" in rows[4]["C"].replace(" ", "")
             and rows[6]["D"] == "前年比" and rows[6]["E"].startswith("実質前年比")
@@ -218,7 +247,7 @@ def wages(raw, period):
         if i <= 8:
             continue
         key = cells.get("A", "").replace(" ", "")
-        m = re.fullmatch(r"(?:(\d{4})年)?(\d+)月", key)
+        m = re.fullmatch(r"(?:(\d{4})年)?(\d+)月(\(速報\))?", key)
         if not m:
             if found:
                 break
@@ -228,6 +257,8 @@ def wages(raw, period):
         elif not found and int(m[2]) > reference.month:
             year -= 1
         p = date(year, int(m[2]), 1).isoformat()[:7]
+        if m[3] and (p != period or flash is False):
+            raise ValueError("unexpected provisional wage label")
         if p in found:
             raise ValueError("duplicate wage period")
         found[p] = cells
@@ -408,6 +439,8 @@ def trade(raw):
         t = match(r"not seasonally adjusted \).*?millions of YEN.*?Exports ([\d,]+) [\d,]+ ([△\d.-]+) "
                   r"Imports ([\d,]+) [\d,]+ ([△\d.-]+) Balance ([△\d,-]+)", text)
         items, changes = [t[1], t[3], t[5]], [t[2], t[4]]
+    if re.search(r"First \d+ days", title, re.I):
+        raise ValueError("partial-month trade release")
     month = match(r"Value of Exports and Imports (\w+ 20\d\d)", title)[1]
     p = datetime.strptime(month, "%B %Y").strftime("%Y-%m")
     if abs(numeric(items[0]) - numeric(items[1]) - numeric(items[2])) > 1:
@@ -416,8 +449,10 @@ def trade(raw):
                                ("TRADE", items[2], "BALANCE")):
         provisional = ("Provisional" in title if key == "TRADE" else
                        re.search(key.title()+r"s:\s*Provisional", title) or "Provisional" in title and "Detailed" not in title)
+        revised = "Fixed Annual" in title or "Revised" in title
         yield obs("JP-"+key, p, value, series, "百万日元" if key == "TRADE" else "%", published=published,
-                  status="preliminary" if provisional else "verified", vintage="provisional" if provisional else "detailed")
+                  status="preliminary" if provisional else "revised" if revised else "verified",
+                  vintage="provisional" if provisional else "revised" if revised else "detailed")
 
 
 def fiscal(raw, year):
@@ -489,9 +524,19 @@ def money(raw):
     line = text.split("Average amounts outstanding, trillions of yen)", 1)[1]
     if "M2 M3" not in text or "M2" not in text.split("Average amounts outstanding")[0]:
         raise ValueError("check money stock columns")
-    value = match(rf"\s{p.month} (?:r )?([\d,]+\.\d+)\s", " "+line)[1]
-    yield obs("GL-MONEY", p.strftime("%Y-%m"), numeric(value)*1000, "JP-M2", "十亿日元",
-              published=published, role="input")
+    # BOJ prints the revised prior month before the current preliminary value.
+    # Only the first amount in each row is unadjusted M2.
+    prev = p - timedelta(days=1)
+    amount = r"([\d,]+\.\d+)\s"
+    previous = re.match(rf"\s*{prev.year}\s*/\s*{prev.month}\s+(r )?{amount}", line)
+    period = p.strftime("%Y-%m")
+    value = match(rf"\s{p.month} (?:r )?{amount}", " "+line)[1]
+    yield obs("GL-MONEY", period, numeric(value)*1000, "JP-M2", "十亿日元",
+              published=published, role="input", release_period=period, status="preliminary")
+    if previous:
+        yield obs("GL-MONEY", prev.strftime("%Y-%m"), numeric(previous[2])*1000, "JP-M2", "十亿日元",
+                  published=published, role="input", release_period=period,
+                  status="revised" if previous[1] else "verified")
 
 
 def bis(raw, assets):

@@ -1,4 +1,4 @@
-"""Collect Japanese research candidates from anonymous original releases and licensed Nikkei files."""
+"""Collect Japanese releases, authorized e-Stat data and public Dashboard candidates."""
 from __future__ import annotations
 
 import argparse
@@ -21,8 +21,11 @@ from urllib.parse import urljoin, urlsplit
 from xml.etree import ElementTree as ET
 
 if __package__:
+    from . import jp_series, jp_supplement_releases
     from . import eu_surveys, jp_calculate as calc, jp_rules as rules, jp_tables as t, policy_data, jp_surveys, us_calculate
 else:
+    import jp_series
+    import jp_supplement_releases
     import eu_surveys
     import jp_calculate as calc
     import jp_rules as rules
@@ -212,35 +215,48 @@ class Reader:
                 self.rows.append(r)
 
     def esri(self):
-        releases = []
-        for year in (self.end.year, self.end.year-1):
+        releases = {}
+        for year in range(self.end.year, max(1993, self.end.year - 2 - self.n // 4), -1):
             for url, _, context in self.links(ROUTES["esri"].format(year=year)):
                 m = re.search(r"/qe(\d\d)([1-4])(_2)?/gdemenuja.html$", url)
                 dates = re.findall(r"20\d\d年\d+月\d+日", context)
                 if m and dates:
                     when = t.jpdate(dates[-1])
-                    if when <= self.end:
-                        releases.append((when, url, f"20{m[1]}Q{m[2]}", "second" if m[3] else "first"))
-            if releases:
+                    if when == self.end and stamp(when) > self.args.as_of:
+                        self.issues[url] = "同日发布须回查具体公开时刻"
+                    if stamp(when) <= self.args.as_of:
+                        key = f"20{m[1]}Q{m[2]}", "second" if m[3] else "first"
+                        releases.setdefault(key, (when, url))
+            if len({q for q, _ in releases}) >= self.n:
                 break
         if not releases:
             return
-        latest = max(releases)[2]
-        selected = sorted((r for r in releases if r[2] == latest), reverse=True)
-        for when, url, quarter, vintage in selected:
+        quarters = sorted({q for q, _ in releases})[-self.n:]
+        if len(quarters) < self.n:
+            self.issues["esri/archive"] = f"发布档案仅定位到 {len(quarters)} 季，另核历史首发版"
+        latest = max(releases)
+        # Take revised history once, from the newest release. Each archived
+        # first/second estimate contributes only its own reference quarter.
+        for quarter, vintage in sorted(releases, reverse=True):
+            if quarter not in quarters:
+                continue
+            when, url = releases[quarter, vintage]
+            done = set()
             for path, _, _ in self.links(url):
                 m = re.search(r"/tables/(ritu-jk|nritu-jk|kiyo-jk|gaku-mk)\d+\.csv$", path)
                 if not m:
                     continue
                 kind = m[1]
                 related = {"gaku-mk": set(calc.SHARES), "nritu-jk": {"JP-ANNUAL"}}.get(kind, {"JP-GDP"})
-                if not related & self.codes:
+                if kind in done or not related & self.codes:
                     continue
-                count = self.n if when == selected[0][0] else 1
+                count = self.n if (quarter, vintage) == latest else 1
                 rows = self.read(path, lambda raw: t.gdp(raw, kind, quarter, count), when)
+                if rows:
+                    done.add(kind)
                 for row in rows:
                     v = vintage if row["period"] == quarter else "revised"
-                    row.update(vintage=v, status="preliminary" if v == "first" else "revised")
+                    row.update(vintage=v, release_period=quarter, status="preliminary" if v == "first" else "revised")
                 self.add(rows)
 
     def index(self, group, pattern, parser, limit, *, source=None, label=None):
@@ -283,21 +299,70 @@ class Reader:
 
     def prices(self, tokyo):
         url = self.routes["tokyo" if tokyo else "national"]
-        rows = self.read(url, t.price) if not tokyo else []
+        rows = [] if tokyo else self.read(url, t.price)
         if not rows:
-            label = t.page(self.get(url))
             for path, _, _ in self.links(url):
                 if path.endswith("/kubu.pdf" if tokyo else "/zenkoku.pdf"):
+                    label = t.page(self.get(url))
                     rows = self.read(path, lambda raw: t.price(raw, tokyo, label))
+                    if rows:
+                        break
+        if rows:
+            base = re.search(r"(20\d\d)年基準\s*消費者物価指数", t.page(self.get(url)))
+            if base:
+                for row in rows:
+                    row.update(jp_series.jp_estat.cpi_basis(row["period"], int(base[1])))
+        if not tokyo or (rows and self.n == 1):
+            self.add(rows)
+            return
+        # The monthly workbook labels only its latest month as flash. Its
+        # directory date bounds this edition, not the original release time.
+        from urllib.parse import quote
+        listing = STAT+"files?layout=dataset&toukei=00200573&cycle=1&query="+quote("中分類指数 東京都区部 月次")
         self.add(rows)
+        try:
+            directory = t.decode(self.get(listing))
+        except ERRORS as exc:
+            self.fail(listing, exc)
+            return
+        entries = set()
+        for block in re.findall(r'<article class="stat-resource_list-item[^>]*>(.*?)</article>', directory, re.S):
+            text = t.clean(block).replace(" ", "").split("ファイル:")[0]
+            info = re.search(r"調査年月(20\d\d)年(\d+)月公開\(更新\)日(\d{4}-\d\d-\d\d).*?中分類指数\(東京都区部\)月次", text)
+            file_id = re.search(r"statInfId=(\d+)&(?:amp;)?fileKind=0", block)
+            if info and file_id and stamp(date.fromisoformat(info[3])) <= self.args.as_of:
+                entries.add((f"{info[1]}-{int(info[2]):02}", date.fromisoformat(info[3]), file_id[1]))
+        seen = {(r["metric"], r["period"], r["vintage"]): r for r in rows}
+        periods = {r["period"] for r in rows}
+        for edition, when, file_id in sorted(entries, reverse=True)[:self.n]:
+            path = STAT+f"file-download?statInfId={file_id}&fileKind=0"
+            history = self.read(path, lambda raw: t.tokyo_history(raw, edition, self.n), when)
+            for row in reversed(history):
+                p = row["period"]
+                row.update(jp_series.jp_estat.cpi_basis(p, row["base_year"]))
+                if p not in periods and len(periods) >= self.n:
+                    continue
+                periods.add(p)
+                key = row["metric"], p, row["vintage"]
+                if key in seen:
+                    if t.numeric(seen[key]["value"]) != t.numeric(row["value"]):
+                        self.issues["/".join(key)] = "东京 CPI 同月同阶段数值不同，核查发布版本与基期"
+                    continue
+                seen[key] = row
+                self.add([row])
 
     def wages(self):
-        entries = []
+        entries = set()
         for url, _, _ in self.links(self.routes["wages"]):
             m = re.search(r"/monthly/r\d+/(\d\d)(\d\d)([rp])/", url)
             if m and f"20{m[1]}-{m[2]}" <= self.end.isoformat():
-                entries.append((f"20{m[1]}-{m[2]}", m[3], url))
-        for p, version, url in sorted(entries, reverse=True)[:self.n+2]:
+                entries.add((f"20{m[1]}-{m[2]}", m[3], url))
+        candidates = {}
+        revisions = []
+        periods = set()
+        for p, version, url in sorted(entries, reverse=True)[:2*self.n+4]:
+            if p not in periods and len(periods) >= self.n:
+                break
             links = self.links(url)
             if not links:
                 continue
@@ -306,7 +371,8 @@ class Reader:
                 continue
             when = t.jpdate(re.sub(r"\(令和\d+\)", "", dates[0]))
             rows = []
-            for pat, parser in ((r"t01[rp]\.xlsx$", t.wages), (r"/pdf\d+[rp]\.pdf$", t.wage_pdf)):
+            for pat, parser in ((rf"t01{version}\.xlsx$", lambda b, month: t.wages(b, month, version == "p")),
+                                (rf"/pdf\d+{version}\.pdf$", t.wage_pdf)):
                 for path, _, _ in links:
                     if re.search(pat, path):
                         rows = self.read(path, lambda raw: parser(raw, p), when)
@@ -315,14 +381,20 @@ class Reader:
                 if rows:
                     break
             if rows:
+                periods.add(p)
                 for r in rows:
                     if r["period"] < p or version == "r":
                         r.update(status="revised", vintage="final")
                     else:
                         r.update(status="preliminary", vintage="flash")
-                periods = sorted({a["period"] for a in rows})[-self.n:]
-                self.add([r for r in rows if r["period"] in periods])
-                break
+                    key = r["metric"], r["period"], r["vintage"]
+                    if r["period"] == p or key not in candidates:
+                        later = candidates.get(key)
+                        if later and later["release_period"] > p and later["value"] != r["value"]:
+                            revisions.append(later)
+                        candidates[key] = dict(r, release_period=p)
+        window = sorted({p for _, p, _ in candidates})[-self.n:]
+        self.add([r for r in [*candidates.values(), *revisions] if r["period"] in window])
 
     def rengo(self):
         for y in (self.end.year, self.end.year-1):
@@ -351,7 +423,7 @@ class Reader:
         url = self.routes["production"]
         source = t.decode(self.get(url))
         # Each e-Stat result has one file ID, a publication day and an explicit edition.
-        found = set()
+        found, seen = set(), set()
         for block in re.split(r'公開（更新）日(?:&nbsp;|\s)*</span>', source)[1:]:
             info = re.search(r"(\d{4})-(\d\d)-(\d\d).*?statInfId=(\d+)&(?:amp;)?fileKind=0.*?"
                              r"鉱工業（生産・出荷・在庫）指数\s*(20\d\d)年(\d+)月分(速報|確報)", block, re.S)
@@ -360,7 +432,7 @@ class Reader:
             when = date(*map(int, info.group(1,2,3)))
             period = f"{info[5]}-{int(info[6]):02}"
             flash = info[7] == "速報"
-            if period not in found and len(found) >= self.n:
+            if (period, flash) in seen or (period not in found and len(found) >= self.n):
                 continue
             path = STAT+f"file-download?statInfId={info[4]}&fileKind=0"
             rows = self.read(path, lambda b: t.production(b, period, flash), when,
@@ -370,6 +442,7 @@ class Reader:
                                        action="查同版 PDF 第一页生産、季節調整済、前月比，乱码时看原页"))
             if rows:
                 found.add(period)
+                seen.add((period, flash))
                 self.add(rows)
 
     def intervention(self):
@@ -433,21 +506,43 @@ class Reader:
                 break
 
     def trade(self):
-        count = tries = 0
+        months = defaultdict(set)
         for path, _, _ in self.links(self.routes["trade"]):
-            if not re.search(r"/\d{4}/\d{7}e\.html$", path):
+            # 1 and 2 are only the first ten/twenty days. The monthly index
+            # replaces links as editions change, but prior XMLs remain public.
+            m = re.search(r"/(20\d\d)/(\1(?:0[1-9]|1[012]))([4567])e\.html$", path)
+            if not m or m[2] > self.end.strftime("%Y%m"):
                 continue
-            if path.split("/")[-1][:6] > self.end.strftime("%Y%m"):
-                continue
-            tries += 1
-            if tries > self.n+3:
+            months[m[2]].add(path)
+        found = 0
+        for month in sorted(months, reverse=True)[:self.n+2]:
+            if found >= self.n:
                 break
-            rows = self.read(path[:-4]+"xml", t.trade) or self.read(path, t.trade)
-            self.add(rows)
-            count += bool(rows)
-            if count >= self.n:
-                break
+            paths = months[month]
+            current = max(paths)
+            if "/trade-st_e/" in current:
+                paths.update(current[:-7]+str(n)+"e.html" for n in range(4, int(current[-7])))
+            available = False
+            for path in sorted(paths, reverse=True):
+                edition = path[-7]
+                parsed = False
 
+                def parse(raw):
+                    nonlocal parsed
+                    for row in t.trade(raw):
+                        if row["period"].replace("-", "") != month:
+                            raise ValueError("customs release month does not match index")
+                        yield dict(row, edition=edition)
+                    parsed = True
+
+                xml = path[:-4]+"xml"
+                rows = self.read(xml, parse)
+                if not rows and not parsed:
+                    rows = self.read(path, parse)
+                if rows:
+                    available = True
+                    self.add(rows)
+            found += available
 
     def yields(self):
         rows = self.read(self.routes["yields"], t.market)
@@ -522,6 +617,9 @@ class Reader:
 
     def money(self):
         self.index("money", r"/ms\d{4}\.pdf$", t.money, self.n)
+        periods = sorted({r["period"] for r in self.rows if r["series"] == "JP-M2"})[-self.n:]
+        while self.rows and self.rows[-1]["series"] == "JP-M2" and self.rows[-1]["period"] not in periods:
+            self.rows.pop()
         rows = self.read(FALLBACK["money"], lambda b: t.bis(b, False))
         self.add(sorted(rows, key=lambda r:r["period"])[-self.n:])
 
@@ -602,6 +700,13 @@ class Reader:
         return result
 
     def collect(self):
+        api = None
+        if not self.args.offline and not self.args.no_api:
+            api = jp_series.collect(self.args)
+            if self.args.api_only:
+                jp_series.compare(api, [])
+                api["needs_web_check"] = bool(api["missing"] or api["issues"])
+                return api
         methods = {"national":lambda:self.prices(False), "tokyo":lambda:self.prices(True),
                    "labor":lambda:self.add(self.read(self.routes["labor"],t.labor)),
                    "household":lambda:self.add(self.read(self.routes["household"],t.household))}
@@ -612,6 +717,16 @@ class Reader:
             except ERRORS as exc:
                 self.fail(self.routes[group], exc)
         self.derive()
+        extra = jp_supplement_releases.collect(self)
+        for i, row in enumerate(extra, 1):
+            row["id"] = f"JS{i}"
+        if api:
+            jp_series.check_tables(api, self)
+            jp_series.compare(api, self.rows + extra)
+            self.issues.update(api["issues"])
+        missing_extras = jp_series.availability(api, self.rows + extra, self.args.supplements)
+        for m in missing_extras:
+            self.issues[m] = "冻结研究补充未核实，按原表补查或登记暂缺，不计入当期分母"
         lookups = self.consensus()
         main = set()
         for r in self.rows:
@@ -642,7 +757,8 @@ class Reader:
                           m,"核对原表、口径及版本，浏览器保存同源文件后用 --file URL FILE 补跑，缺证保留暂缺")
             self.tasks.append(dict(metrics=[m], source=self.routes[group], fallback=FALLBACK.get(group), action=action))
         return dict(candidate_only=True, purpose=self.args.purpose, as_of=self.args.as_of.isoformat(),
-                    requested=sorted(self.wanted), rows=self.rows, evidence=self.evidence, missing=missing,
+                    requested=sorted(self.wanted), rows=self.rows, evidence=self.evidence, missing=missing, api=api,
+                    supplement_releases=extra, missing_supplements=missing_extras,
                     attempts=self.attempts, issues=self.issues, browser_tasks=self.tasks, surveys=self.surveys,
                     survey_search=lookups, needs_web_check=bool(missing or self.issues or self.tasks or lookups or self.attempts))
 
@@ -650,6 +766,11 @@ class Reader:
 def arguments(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--catalog", action="store_true")
+    cli.add_argument("--api-catalog", action="store_true", help="show database, Dashboard and research mappings")
+    cli.add_argument("--supplements", nargs="+", choices=["all", *sorted(rules.SUPPLEMENTS)])
+    modes = cli.add_mutually_exclusive_group()
+    modes.add_argument("--api-only", action="store_true", help="diagnose API data, without release verification")
+    modes.add_argument("--no-api", action="store_true", help="only use original releases")
     cli.add_argument("--manifest", type=Path)
     cli.add_argument("--as-of")
     cli.add_argument("--purpose", choices=["personal-education","general"])
@@ -660,8 +781,12 @@ def arguments(argv=None):
     cli.add_argument("--week", action="append", default=[])
     cli.add_argument("--survey-file", type=Path)
     args = cli.parse_args(argv)
-    if args.catalog:
+    if args.catalog or args.api_catalog:
         return args
+    if args.api_only and (args.offline or args.file or args.survey_file or args.week):
+        cli.error("API diagnostics cannot use offline files or surveys")
+    if args.supplements and "all" in args.supplements:
+        args.supplements = sorted(rules.SUPPLEMENTS)
     if __package__:
         from . import codex_collect, validate_report
     else:
@@ -672,13 +797,20 @@ def arguments(argv=None):
             cli.error("manifest already specifies purpose and cutoff")
         manifest = codex_collect._read_manifest(args.manifest)
         scope = manifest["scope"]
+        frozen = set(scope.get("supplements", [])) & rules.SUPPLEMENTS.keys()
+        if args.supplements and not set(args.supplements) <= frozen:
+            cli.error("expected Japan supplements within frozen scope")
+        args.supplements = args.supplements or sorted(frozen)
         allowed = set(manifest["expected_metrics"]) & (rules.SPEC.keys() | rules.EXTRAS)
         if not allowed or args.metrics and not set(args.metrics) <= allowed:
             cli.error("expected metrics within frozen scope")
         args.metrics = args.metrics or sorted(allowed)
         args.purpose = scope.get("purpose") or "general"
         args.as_of = scope["asOf"]
+    args.supplements = args.supplements or []
     args.metrics = args.metrics or sorted(rules.SPEC)
+    if args.api_only and not (set(args.metrics) & jp_series.AVAILABLE or args.supplements):
+        cli.error("no API series requested")
     args.as_of = validate_report.timestamp(args.as_of) if args.as_of is not None else datetime.now(timezone.utc)
     args.purpose = args.purpose or "general"
     args.public = lambda url: validate_report.public_source("JP-GDP","consensus","secondary",[url])
@@ -701,6 +833,6 @@ def arguments(argv=None):
 if __name__ == "__main__":
     logging.getLogger("pypdf").setLevel(logging.ERROR)
     config = arguments()
-    result = catalog() if config.catalog else Reader(config).collect()
+    result = jp_series.catalog() if config.api_catalog else catalog() if config.catalog else Reader(config).collect()
     print(json.dumps(result, ensure_ascii=False, allow_nan=False, indent=2))
     sys.exit(2 if result.get("needs_web_check") else 0)

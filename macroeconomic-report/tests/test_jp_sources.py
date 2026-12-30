@@ -17,7 +17,7 @@ NK = b'Date of Data,Close,Open,High,Low\n"2025/05/19",100,101,105,99\n"2025/05/2
 
 
 def read(metrics, files, *options):
-    reader = j.Reader(j.arguments(["--as-of",AS_OF,"--metrics",*metrics,*options]))
+    reader = j.Reader(j.arguments(["--no-api","--as-of",AS_OF,"--metrics",*metrics,*options]))
     def get(url):
         if url not in files:
             raise OSError("not supplied")
