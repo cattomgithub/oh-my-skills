@@ -127,7 +127,7 @@ node "<kubai-icons-dir>/styles/line/export.mjs" \
 - 每个未剔除的应覆盖编号**恰好一条**当期行。历史序列和初次公布快照另开 `data-role="history"` 行，额外计算分量用 `input`。调查与预期差用 `consensus`、`surprise`。附加行沿用指标编号，各有独立行编号，不增加覆盖率。具体时点与计算见[数据源指南](./data-sources-guide.md)。
 - 中国按[专用契约](./cn-research.md)绑定授权、调查冻结、分部门口径、合并期及逐笔分量。CN-NEW、CN-USED 各用 70 城等权环比作当期行，同比另作附加行。CN-USDCNH 按个人授权采集 TMA 香港定盘，可用当期、历史行及逐点有据的图表。公开转引标 `secondary`，定盘用 `data-series="CNHFIX"`，普通离岸即期只能用 `data-role="input" data-series="CNH-SPOT"`，分列时点和来源。中国同比及月度汇总按具体公式允许跨期输入。
 - 目录标记的主要发布项有当期值时，须附同编号同统计期的一条或多条调查行，无可靠调查也要登记暂缺。SME、SMA 是独立调查，不占用这些行。[FedWatch 和 OIS](./us-research.md) 分档、分节点入账。FedWatch 采集需要个人用途、授权标记、报价时间、会议日和完整档位清单。OIS 有节点时附录写可见 `data-ois-coverage` 说明实取与缺口。美元净流动性、零售控制组、收益率曲线斜率、跨市场及资金利差、净投放及[全球流动性合计](./data-sources-guide.md#全球流动性合计的输入)须用 `data-source="derived"` 并按公式顺序链接全部分量。
-- 欧洲按[欧洲取数契约](./eu-research.md)核对个人授权、初终版、结算合约、十年期基准券、调查和四项同日利差。TTF 的 `data-contract`、`data-prev-expiry`、`data-expiry` 随行保留，换月不做普通价格差比较。
+- 欧洲按[欧洲取数契约](./eu-research.md)核对个人授权、初终版、结算合约、十年期基准券、调查和四项同日利差。TTF 的 `data-contract`、`data-prev-expiry`、`data-expiry` 随行保留，换月不做普通价格差比较。EU-DE10、EU-IT10、EU-FR10 若仅核到交易日，填 `data-quote-precision="day"`，省略 `data-quoted`，口径格明确日频与时点限制，仍须核实可得时间。Boursorama 仅对本人两项意法备选标 `secondary` 和 `personal-authorized`。四项欧洲公开事前调查依授权使用时只在 `consensus` 行标此访问类型。
 - 按[政策数据契约](./policy-data.md)冻结 `supplements` 和用途。例如 `"supplements":["XA-US5","XA-US30","XA-RVOL"]`。这些编号只可作为 input 或 history，逐项披露，不计核心分母。MPT 还需明确个人或教育用途和可见使用声明。原任务未选的专题不得事后加入。
 
 ### 3.3 台账与交互控件
@@ -141,7 +141,7 @@ node "<kubai-icons-dir>/styles/line/export.mjs" \
 </tr>
 ```
 
-- 非缺失行必须用 `data-released` 标记所用版本的实际可得时间。原始数值须有直接链接和访问类型。免费匿名来源用 `data-access="free-anonymous"`。依赖专项授权的指定编号仅在冻结 `"purpose":"personal-education"` 时使用 `data-access="personal-authorized"`。二手来源同时标 `data-source="secondary"`。禁用 private。延迟行情另写 `data-quoted`，满足报价 ≤ 公开可得 ≤ 截止和检索时间。数字行加 `data-unit`，数值格只放与单位一致的一个十进制数及单位，如 `data-unit="%"` 配 `+2.40%`。水平或比率没有自然单位时使用“点”“倍”等明确口径。文本事件可无单位，值用描述性文字开头，日期放统计期列。统计期使用规范字符串，日度 `YYYY-MM-DD`，月度 `YYYY-MM`，季度 `YYYYQn`。
+- 非缺失行必须用 `data-released` 标记所用版本的实际可得时间。原始数值须有直接链接和访问类型。免费匿名来源用 `data-access="free-anonymous"`。依赖专项授权的指定编号仅在冻结 `"purpose":"personal-education"` 时使用 `data-access="personal-authorized"`。二手来源同时标 `data-source="secondary"`。禁用 private。除上述欧洲日频例外，延迟行情另写 `data-quoted`，满足报价 ≤ 公开可得 ≤ 截止和检索时间。数字行加 `data-unit`，数值格只放与单位一致的一个十进制数及单位，如 `data-unit="%"` 配 `+2.40%`。水平或比率没有自然单位时使用“点”“倍”等明确口径。文本事件可无单位，值用描述性文字开头，日期放统计期列。统计期使用规范字符串，日度 `YYYY-MM-DD`，月度 `YYYY-MM`，季度 `YYYYQn`。
 - 缺失行的第六格写具体原因。附录内 `<p data-missing-disclosure data-missing-count="1">…</p>` 统计所有状态为 missing 的行，包括历史行，说明哪些项暂缺及是否影响置信度（评「高」时可说明占比低且未下调置信度）。正文、筛选菜单或备注提到“暂缺”不改变状态。`#audit-*` 跳转链接仅用于附录派生行第 9 列指向分量行（如 `<a href="#audit-XA-01">[XA-01]</a>`），**严禁在摘要、正文或图注中出现任何 `[编号]` / `#audit-*` 数据脚注**。
 - **参考研报与公开文献（`[data-research-refs]`）**：位于 `audit-trail` 内、指标表外，使用 `<div data-research-refs><h3>参考研报与公开文献</h3><ul>...</ul></div>` 列出本次 STEP 2 与 STEP 3 实际参考的公开研报、央行专栏、国际组织报告或智库文章，每篇使用独立的 `li`，附非空可见标题、无凭据及会话参数的公开 HTTP(S) 原文链接、机构、发布时间和核心参考要点。日期写在 `time` 内，`datetime` 与可见文本须相符，例如 `<time datetime="2025-02-06">2025-02-06</time>`。不得晚于 `asOf`，截止日当天须有带时区的具体可得时刻，例如 `<time datetime="2025-02-08T07:30:00+08:00">2025-02-08 07:30 UTC+8</time>`。无合适文献时保留空清单说明，补入首篇时移除 `[data-research-empty]`。文献清单与台账表格分开，研报中可核验的调查及转引按[数据源指南](./data-sources-guide.md#公布前一致预期)入账。
 - 以下 ID 是 [交互脚本](../assets/report.js) 的接口。经济体与状态下拉框的第一项均为 `value="all"`，按行属性的实际值补全所有可选择项，经济体用中文全称，状态用英文值。按钮设 `type="button"`，为三个输入控件提供可访问名称。

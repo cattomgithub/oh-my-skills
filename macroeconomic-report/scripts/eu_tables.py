@@ -209,10 +209,17 @@ def bis_rate(raw):
 def ons(raw, metric):
     code = UK[metric].split("/")[-2].upper()
     text = raw.decode("utf-8-sig")
-    if re.search(r"^Series ID:", text, re.M):
-        if re.findall(r"^Series ID:\s*(\w+)", text, re.M) != [code]:
+    if re.search(r"<table\b", text, re.I):
+        doc = Tables(raw)
+        ids = re.findall(r"Series ID:\s*(\w+)", " ".join(doc.words))
+        if ids != [code]:
+            raise ValueError("mismatched ONS HTML series")
+        text = "Series ID: " + code + "\n" + "\n".join(
+            " | ".join(row) for table in doc.tables for row in table if len(row) == 2)
+    if re.search(r"^\s*Series ID:", text, re.M):
+        if re.findall(r"^\s*Series ID:\s*(\w+)", text, re.M) != [code]:
             raise ValueError("mismatched ONS web series")
-        for period, value in re.findall(r"^(\d{4} [A-Z]{3})[ \t]+\|?[ \t]*(-?\d+(?:\.\d+)?)[ \t]*$", text, re.M):
+        for period, value in re.findall(r"^[ \t]*(\d{4} [A-Z]{3})[ \t]+\|?[ \t]*(-?\d+(?:\.\d+)?)[ \t]*\r?$", text, re.M):
             yield observation(metric, datetime.strptime(period, "%Y %b").strftime("%Y-%m"), code, value)
         return
     rows = list(csv.reader(io.StringIO(text)))

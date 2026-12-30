@@ -72,7 +72,9 @@ def public_route(metric, url):
     if metric.startswith("US-SME-"):
         return host == NY and bool(re.fullmatch(r"/medialibrary/media/markets/survey/\d{4}/[a-z]+-\d{4}-data\.xlsx", path))
     if metric.startswith("EU-SMA-"):
-        return host == ECB and bool(re.fullmatch(r"/stats/ecb_surveys/sma/shared/pdf/ecb\.smar\d{6}_[a-z]+\.en\.csv", path))
+        return (u.scheme == "https" and host == ECB and u.port in (None, 443)
+                and bool(re.fullmatch(r"/stats/ecb_surveys/sma/shared/pdf/ecb\.smar\d{6}_[a-z]+"
+                                      r"(?:_\d{4}_results)?(?:\.en\.csv|(?:\.en)?\.pdf)", path)))
     if metric in ("US-SOFR", "US-EFFR"):
         endpoint = "secured/sofr" if metric == "US-SOFR" else "unsecured/effr"
         return ((host == "markets.newyorkfed.org" and path.startswith("/api/rates/" + endpoint + "/"))
@@ -86,6 +88,7 @@ def public_route(metric, url):
                 or (host == ECB and metric == "EU-ESTR" and "euro_short-term_rate" in path)
                 or (host == ECB and metric != "EU-ESTR" and
                     ("/key-ecb-interest-rates/" in path or "/key-ecb-interest-rates." in path
+                     or "/key_ecb_interest_rates/" in path
                      or "/press/pr/date/" in path)))
     if metric in ("XA-US5", "XA-US30"):
         return host == "home.treasury.gov" and "/interest-rates/" in path
@@ -249,6 +252,8 @@ def audit(report, timestamp):
             if m in DISTS:
                 check(bucket.strip() and 0 <= r.number <= 100 and series == "PROB", "bad probability or missing bin")
                 if not us:
+                    check(r.period >= "2023-10-12" and full_date(horizon) and horizon >= r.period,
+                          "SMA meeting distributions need dated horizons from the October 2023 round onward")
                     check(n.get("data-item") in {"FIRST", "SEC"} and (not current or n.get("data-item") == "FIRST"),
                           "identify the meeting relative to survey close")
                     sma_meetings[r.period, r.released].add((horizon, n.get("data-item")))

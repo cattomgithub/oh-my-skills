@@ -66,10 +66,10 @@ python3 "$reader" treasury --period 2026
 
 ### ECB SMA
 
-[调查目录](https://www.ecb.europa.eu/stats/ecb_surveys/sma/html/all-releases.en.html)及[历史日历](https://www.ecb.europa.eu/stats/ecb_surveys/sma/shared/pdf/list_of_sma_survey_round_dates.csv)。按会议月份选文件，用 survey_sent、survey_deadline、results_publication，不能将 vintage_date 当成公开日。兼容 ISO 和日/月/年格式，时间戳为月末时保留原期限，另查会议日。
+[调查目录](https://www.ecb.europa.eu/stats/ecb_surveys/sma/html/all-releases.en.html)及[历史日历](https://www.ecb.europa.eu/stats/ecb_surveys/sma/shared/pdf/list_of_sma_survey_round_dates.csv)。按会议月匹配[实际发布列表](https://www.ecb.europa.eu/stats/ecb_surveys/sma/html/index_include.en.html)的结果链接和公开日，另核历史日历中的 `survey_sent`、`survey_deadline`、`results_publication`。不能将文件名日期或 vintage_date 当成公开日。CSV 无法读取时按[欧洲回退规则](./eu-research.md#官方统计和政策)操作电脑查官方 CSV 或结果 PDF。兼容 ISO 和日/月/年格式，时间戳为月末时保留原期限，另查会议日。
 
 - EU-SMA-PATH 的 data-item 为 DFR、MRO、MLF。MEDIAN 映射为 P50，首列 DFR 中位数作代表。专题 EU-SMA-ESTR 用同源 ESTR。原表已经是百分数。
-- EU-SMA-DIST 取 DFR_SIZE_DIST_FIRST/SEC 的 MEAN。data-item 为 FIRST 或 SEC，分别对应发卷时未来前两次会议。按问卷逐档核实调整基点，data-bin 规范为 `<-75 -75 -50 -25 -10 0 10 25 50 75 >75` 中的一项，HTML 转义尖括号。FIRST 的 0 bp 档为代表。会议已过时只称该轮预期。
+- EU-SMA-DIST 取 DFR_SIZE_DIST_FIRST/SEC 的 MEAN。data-item 为 FIRST 或 SEC，分别对应发卷时未来前两次会议。按问卷逐档核实调整基点，data-bin 规范为 `<-75 -75 -50 -25 -10 0 10 25 50 75 >75` 中的一项，HTML 转义尖括号。FIRST 的 0 bp 档为代表。会议已过时只称该轮预期。只采用 2023 年 10 月起明确询问未来两次会议的分布，保留原表期限。此前轮次保留其他路径，不能用利率变动次序替换会议次序。
 
 ## 6. FOMC 事件
 

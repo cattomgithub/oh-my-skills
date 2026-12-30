@@ -29,8 +29,13 @@ class EuropeAudit(unittest.TestCase):
                 lock=report_record.freeze("Euro", "欧洲融资利差如何变化？", plan), work_dir=root)
             self.assertIn("references/eu-research.md", data["relevant_refs"])
             p = root / "codex-handoff"
-            self.assertIn("eu_sources.py", (p / "prompt-cli.md").read_text())
+            cli = (p / "prompt-cli.md").read_text()
+            self.assertIn("eu_sources.py", cli)
+            self.assertIn("browser_tasks", cli)
             desktop = (p / "prompt-desktop.md").read_text()
+            for prompt in (cli, desktop):
+                for word in ("Boursorama", "操作浏览器或电脑", "Aggregate Results PDF", "MNI", "LTD", "BIS"):
+                    self.assertIn(word, prompt)
             for term in ("BMK0200", "prev-expiry", "BTP10", "UK-BANK", "EU-TTF", "personal-authorized"):
                 self.assertIn(term, desktop)
             self.assertNotIn(tmp, desktop)
@@ -60,6 +65,8 @@ class EuropeAudit(unittest.TestCase):
         report = personal([metric], [r])
         self.check_html(report)
         self.check_html(report.replace(eu_rules.ICE,"https://www.ice.com/report/160"), "specified public source")
+        self.check_html(report.replace(eu_rules.ICE,eu_rules.EXPIRIES), "specified public source")
+        self.check_html(report.replace(eu_rules.ICE,eu_rules.ICE + '">EOD</a><a href="' + eu_rules.EXPIRIES))
         self.check_html(report.replace('contract="2025-03"', 'contract="2025-04"'), "front-month")
         self.check_html(report.replace('series="TFM"', 'series="SPOT"'), "TFM")
         self.check_html(report.replace('prev-expiry="2025-01-30"', 'prev-expiry="2025-02-06"'), "front-month")
@@ -74,16 +81,33 @@ class EuropeAudit(unittest.TestCase):
             ("De","EU-DE10","BUND10",2.625,"https://www.bundesbank.de/en/statistics/")]:
             item = attrs(row(key,code,series,"2025-02-07",value,"%","input",series=series,public_url=url),
                          quoted="2025-02-07T10:00+01:00")
-            raw.append(attrs(item,source="secondary") if key == "Fr" else item)
+            raw.append(licensed(attrs(item,source="secondary")) if key == "Fr" else item)
         diff = row("OatBund",metrics[0],"法德利差","2025-02-07",87.5,"bp",inputs="Fr De")
-        report = extended_sample(metrics,raw+[diff])
+        report = personal(metrics,raw+[diff])
         self.check_html(report)
+        self.check_html(extended_sample(metrics,raw+[diff]), "personal authorization")
+        self.check_html(report.replace("personal-authorized","free-anonymous"), "personal authorization")
+        self.check_html(report.replace(eu_rules.benchmark_url("EU-FR10"),"https://www.aft.gouv.fr/fr/"),
+                        "personal authorization")
+        self.check_html(report.replace("personal-authorized","free-anonymous").replace(
+            eu_rules.benchmark_url("EU-FR10"),"https://www.aft.gouv.fr/fr/"))
         self.check_html(report.replace("87.5bp","87.6bp"), "incorrect European spread")
         self.check_html(report.replace("OAT10","TEC10"), "benchmark yield")
         self.check_html(report.replace("FRABM10A","ITABM10A"), "specified public source")
         self.check_html(report.replace(raw[0],raw[0].replace("2025-02-07","2025-02-06")), "matching period")
         self.check_html(report.replace(diff,diff.replace("22:00 UTC","23:00 UTC")), "latest availability")
         self.check_html(report.replace('data-inputs="Fr De"', 'data-inputs="De Fr"'), "input row in order")
+
+    def test_sovereign_day_precision_is_explicit(self):
+        m = "EU-DE10"
+        daily = row("B",m,"德债","2025-02-06",2.8,"%",series="BUND10",public_url=eu_sources.catalog()[m]["source"])
+        html = extended_sample([m],[attrs(daily,quote_precision="day")])
+        self.check_html(html, "day precision")
+        daily = daily.replace("合成值，时间为模拟发布与检索","日表，仅核到交易日")
+        self.check_html(extended_sample([m],[daily]), "day precision")
+        self.check_html(extended_sample([m],[attrs(daily,quote_precision="day")]))
+        self.check_html(extended_sample([m],[attrs(daily,quote_precision="day",quoted="2025-02-06 17:00 UTC")]),
+                        "day precision")
 
     def test_policy_rate_corridor(self):
         rates = [row(key,code,key,"2025-02-06",v,"%","input",series="RATE",
@@ -106,6 +130,17 @@ class EuropeAudit(unittest.TestCase):
         self.check_html(report.replace('data-for="Flash"','data-for="Final"'), "target the flash estimate")
         self.check_html(report.replace("2025-02-02 20:00","2025-02-04 20:00"), "must precede")
         self.check_html(report.replace("TOT_X_NRG_FOOD","TOT_X_NRG"), "headline/core")
+        self.check_html(personal([m],[first,actual,licensed(forecast)]))
+        self.check_html(extended_sample([m],[first,actual,licensed(forecast)]), "personal authorization")
+        self.check_html(personal([m],[first,licensed(actual),forecast]), "personal authorization")
+        self.check_html(personal([m],[first,actual,licensed(forecast).replace(
+            "https://www.federalreserve.gov/",eu_rules.benchmark_url("EU-IT10"))]), "specified public source")
+
+    def test_bis_level_cannot_be_a_policy_decision(self):
+        m = "UK-BANK"
+        actual = row("Rate",m,"利率","2025-02-06",4.5,"%",public_url=eu_sources.catalog()[m]["fallback"])
+        missing = row("NoPoll",m,"调查","2025-02-06",None,"","consensus",status="missing")
+        self.check_html(extended_sample([m],[actual,missing]),"specified public source")
 
     def test_pending_european_survey(self):
         current = row("Bank","UK-BANK","利率","2025-02-10",None,"",status="missing")
@@ -126,6 +161,10 @@ class EuropeAudit(unittest.TestCase):
                         "%",role,public_url=url,series="PROB")
                 rows.append(attrs(r,item=item,start="2025-01-15",horizon=horizon,bin=escape(bucket)))
         self.check_html(extended_sample([metric],rows))
+        self.check_html(extended_sample([metric],rows).replace(".en.csv",".en.pdf#page=2"))
+        self.check_html(extended_sample([metric],rows).replace(".en.csv",".pdf"))
+        self.check_html(extended_sample([metric],rows).replace("smar250203_february.en.csv",
+                                                             "sma250203_questionnaire.en.pdf"),"specified public source")
         self.check_html(extended_sample([metric],rows[:11]),"both SMA meetings")
         self.check_html(extended_sample([metric],rows[:-1]),"eleven DFR moves")
 

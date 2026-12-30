@@ -11,6 +11,16 @@ PYTHONDONTWRITEBYTECODE=1 MACRO_BROWSER_SKILL="$HOME/.codex/skills/design-taste-
 
 不设置 `MACRO_BROWSER_SKILL` 时会跳过七项浏览器检查。完整验收要求这些检查实际运行。测试使用[合成研究材料](fixtures/source.txt)及[报告样本](report_samples.py)，所有数字、机构和观测时间均为虚构。样本中的网址用于检查格式。
 
+## 欧洲来源复核与浏览器回退
+
+2026 年 12 月 30 日在 `263eb8e` 基础上执行全量回归。247 项通过，0 失败，0 跳过，含 7 项隔离 Chrome 测试。欧洲专项共 38 项，含[回退和历史轮次](test_eu_fallbacks.py)。全目录 243 个编号及顺序不变，欧元区 30 项、英国 3 项，四项调查和可选专题不计入当期分母。
+
+另在临时目录复核真实来源，未将授权原表、价格或本机路径写入夹具。
+
+- [ECB 官方目录](https://www.ecb.europa.eu/stats/ecb_surveys/sma/html/all-releases.en.html)从 2021 年 6 月至 2026 年 12 月共 45 轮。全部读到政策利率及 €STR 路径。核对 2022 年 2 月问卷标签、2025 年 4 月实际发布日与 2026 年 7 月文件名差异。[2023 年 9 月](https://www.ecb.europa.eu/stats/ecb_surveys/sma/shared/pdf/ecb.smar230918_september.en.pdf#page=6)的两次变动不可充当未来两次会议。[10 月起](https://www.ecb.europa.eu/stats/ecb_surveys/sma/shared/pdf/ecb.smar231030_october.en.pdf#page=6)共 26 轮会议分布，52 组各 11 档，概率合计均在原表舍入容差内。
+- 经浏览器导出的 S&P Global 2026 年 4 月三份新闻稿，解析出制造业和服务业各自初终值。英国三项官方网页可打开，按 MPC 和 ONS 公开文本片段验证补录。脚本的官方直连仍有 403。四项事前调查在 Scotiabank 有匹配样本，另用 MNI 历史预览验证总体与核心通胀调查。Boursorama 意法备选行情按个人授权复测，核对访问类型和同日配对。
+- 按 [ICE 月合约规则](https://www.ice.com/products/27996665/Dutch-TTF-Natural-Gas-Futures)及[到期页](https://www.ice.com/products/27996665/Dutch-TTF-Natural-Gas-Futures/expiry)核对 TFM、单位和相邻月份 LTD 字段。日终报告直连和浏览器访问受限，未核实真实结算价。结算、错列、到期日冲突及换月仅用合成价格测试。以上为分来源验证，未执行完整模型采集、Desktop 会话或当期研报交付。
+
 ## 欧洲采集与复算
 
 在 `8f28fa9` 上扩展欧洲流程。2026 年 12 月 30 日运行 234 项测试，全部通过，含 7 项 Chrome 测试。目录 243 个编号和顺序不变。[欧洲读取测试](test_eu_sources.py)与[欧洲审计测试](test_eu_research.py)共 25 项，覆盖四个派生值、授权原件、重复或错日、主权基准券、换月、调查、交接和回读。

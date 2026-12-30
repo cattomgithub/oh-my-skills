@@ -159,23 +159,40 @@ def _china(codes: set[str]):
                "商业银行债券综合曲线不可替代纯同业存单。")
 
 
-def _europe(codes: set[str]):
+EU_FALLBACK = (
+    "欧洲脚本直连或解析失败时，由采集模型操作浏览器或电脑查原文，已成功项保留。"
+    "S&P Global 欧元区 PMI 查同月初值及制造业、综合终稿，核对标题指数和 UTC 解禁。"
+    "ECB SMA 依结果目录核对轮次、发卷、截止和实际公布日，CSV 不通改查当轮 Aggregate Results PDF。"
+    "英国核对 MPC 原决议含维持不变，变动表和 BIS 只作 input，ONS 核对 D7NN、KAI9 月度行。"
+    "四项事前预期尽可能逐源查 Scotiabank、MNI Preview、Reuters 具名调查及带原始时间戳的日历，"
+    "只有个人学习授权范围内的公开调查可按需用 personal-authorized。缺调查保留实值，不计算预期差。"
+    "普通研究可用截止时可得的最新可比版本，历史复盘和预期差另查当时版本。"
+    "常规分析优先 DFR、€STR−DFR 和两项主权利差。MRO、固定利差及低频旧值降权，不改采集分母。"
+)
+
+
+def _europe(codes: set[str], personal: bool):
     if not any(code.startswith(("EU-", "UK-")) for code in codes):
         return
+    yield EU_FALLBACK
     yield ("欧元区实际 GDP 用非折年季环比。Eurostat prc_hicp_minr 的 TOTAL、TOT_X_NRG_FOOD、NRG、SERV "
            "分别查总体、核心、能源、服务，series 填对应代码，vintage=flash 配 preliminary，终值用 final，"
-           "预期对齐初值。协商工资用 ECB INW.Q.U2.N.INWR.000000.4F0.GY.IX。"
-           "英国查 BoE、ONS D7NN、KAI9。公布前预期逐源查公开机构周报、具名媒体调查及保留原时间的日历，缺失不买库。")
+           "预期对齐初值。协商工资用 ECB INW.Q.U2.N.INWR.000000.4F0.GY.IX。")
     if codes & {"EU-PMIMFG", "EU-PMISVC"}:
         yield ("限本人的 personal-education，S&P Global 公开新闻稿用 personal-authorized。制造业总指数、"
                "服务业商务活动分别用 MFG-PMI、SVC-ACTIVITY，单位点，period 为调查月，vintage=flash 或 final。")
     if "EU-TTF" in codes:
         yield ("EU-TTF 取 ICE Endex 近月 TFM 结算价，欧元/MWh，含 quoted。本人获授权的 ICE 原件用 "
                "personal-authorized，公开同口径转引用 secondary 和 free-anonymous。series=TFM、contract=YYYY-MM，"
-               "prev-expiry 和 expiry 分别为前月及本合约最后交易日，前者 < 交易日 ≤ 后者。不得用普通收盘。")
+               "prev-expiry 和 expiry 分别为前月及本合约最后交易日 LTD，前者 < 交易日 ≤ 后者。"
+               "对照 ICE 27996665 月合约日终 Settlement 及两侧到期表，不用 FSD、现货、最后成交或普通收盘。")
     if codes & {"EU-DE10", "EU-IT10", "EU-FR10"}:
         yield ("德意法十年期基准券 series 分别为 BUND10、BTP10、OAT10，单位 %。优先德国央行现券、"
-               "意央行 BMK0200 和法国央行实际券，意法可用同口径具名 secondary。核对 quoted，禁用月均或 TEC10。")
+               "意央行 BMK0200 和法国央行实际券，意法可用同口径具名 secondary。禁用月均或 TEC10。"
+               "只核到交易日时可用 quote-precision=day、quoted=null，basis 写日频和时点限制，仍核实 released。")
+    if personal and codes & {"EU-IT10", "EU-FR10"}:
+        yield ("本人已获研究用途自动采集许可。Boursorama 仅备选 ITABM10A、FRABM10A，"
+               "使用 secondary 和 personal-authorized，核对交易日及日表。")
 
 
 def _policy(codes: set[str]):
@@ -196,14 +213,14 @@ def _policy(codes: set[str]):
                "单位人。按人数展开、线性插值分位，P50 等统计量须链接同组全部 COUNT，下一自然年 P50（%）作 current。"
                "N 用人，IQR 和同预测年度本版减上版 P50 的 REVISION 用 bp。")
     if codes & (policy_rules.PATHS | policy_rules.DISTS):
-        yield ("纽约联储 SME 用该轮 data.xlsx 原表，ECB SMA 用该轮结果 CSV。分组写 start 发卷日、period 截止日、"
+        yield ("纽约联储 SME 用该轮 data.xlsx 原表，ECB SMA 用该轮结果 CSV 或官方结果 PDF。分组写 start 发卷日、period 截止日、"
                "released 结果公开时间、horizon 预测期限、item。"
                "路径每组齐列 P25、P50、P75（%），分布用 PROB、bin 和 %，逐档列足，禁止归一化。"
                "SME 的 item=FFTR，填 n、panel（Combined、Dealer、Participant）和分布 bins。"
                "Combined 最早会议 P50、最大概率档分别为代表。US-SME-GAP 用同轮同期限 Dealer、Participant 的"
                " US-SME-PATH P50 依序相减乘 100 得 bp。SMA 不填 panel，路径 item 为 DFR、MRO、MLF 或补充 ESTR，"
                "代表为 DFR 的 P50。分布 item 为 FIRST 或 SEC，各组齐列 <-75 -75 -50 -25 -10 0 10 25 50 75 >75，"
-               "代表为 FIRST 的 0 档。")
+               "代表为 FIRST 的 0 档。两次会议口径从 2023 年 10 月轮次起，horizon 填原表日期。此前的两次变动不可代用。")
     if codes & policy_rules.EVENTS:
         yield ("旧金山联储 USMPD 用 usmpd.xlsx 和综合冲击的 usmpd-chart2-time-series.csv。"
                "记录事件日、event 开始时刻及结果发布时刻。series 为 MP1、MP2、SHOCK 或补充反应的"
@@ -249,13 +266,15 @@ def build_prompt(manifest: dict, *, instructions: str = "", baseline: dict | Non
     for metric in list(codes):
         if metric in validate_report.FORMULAS:
             codes.update(validate_report.FORMULAS[metric][0])
-    rules = [*_calculations(codes), *_china(codes), *_europe(codes), *_policy(codes)]
+    rules = [*_calculations(codes), *_china(codes), *_europe(codes, scope.get("purpose") == "personal-education"),
+             *_policy(codes)]
     if scope.get("supplements"):
         rules.append("已冻结的 supplements 每项至少一条 input 或 history，查无证据也登记暂缺，不进入当期分母。")
     if scope.get("purpose") == "personal-education":
         allowed = "、".join(sorted(codes & policy_rules.PERSONAL_GRANTS))
         if allowed:
-            rules.append(f"仅本人已授权的个人学习研究可用 personal-authorized，本次可适用的编号为 {allowed}。调查预期只能用免费公开来源。")
+            rules.append(f"仅本人已授权的个人学习研究可用 personal-authorized，本次可适用的编号为 {allowed}。"
+                         "调查须有可查的公开原文，欧元区 GDP、HICP、核心 HICP 和英国 Bank Rate 的授权只用于调查行。")
     else:
         rules.append("本次只允许免费免登录的公开来源，不可使用个人专项授权。")
     count = len(manifest.get("user_materials") or [])

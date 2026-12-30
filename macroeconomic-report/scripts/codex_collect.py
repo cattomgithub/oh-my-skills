@@ -39,7 +39,7 @@ HANDOFF_DIRNAME = "codex-handoff"
 EXTRA_ATTR_ALLOWLIST = frozenset({
     "auction", "basis", "bin", "bins", "calendar", "city", "comparable",
     "comparison", "complete", "contract", "cusip", "effective", "end", "event", "exact",
-    "expiry", "prev-expiry",
+    "expiry", "prev-expiry", "quote-precision",
     "for", "frozen", "horizon", "id", "input-kind", "item", "maturity",
     "meeting", "method", "n", "panel", "partial", "published", "ranges",
     "sample", "scheduled", "sector", "series", "start", "target", "tenor",
@@ -231,8 +231,10 @@ def _build_cli_prompt(manifest: dict, work_dir: Path) -> str:
     if "references/eu-research.md" in manifest["relevant_refs"]:
         europe = (f'\n欧洲先运行 "{sys.executable}" -B "{ROOT / "scripts" / "eu_sources.py"}" '
                   f'--manifest "{work_dir / HANDOFF_DIRNAME / "manifest.json"}"。只将候选输出保存在 evidence。'
-                  '退出码 2 保留成功项，按欧洲手册核对原版、补查新闻稿、ICE 和分国基准券，重跑 eu_calculate.py。'
-                  '四项事前预期逐源查机构周报、具名媒体调查和带原始时间的经济日历，调查缺失不影响实值。')
+                  '读取 browser_tasks 和 survey_search，按欧洲手册逐项执行回退和补采，重跑 eu_calculate.py。'
+                  'TTF 核实 ICE Endex 月合约日终 Settlement 和两个 LTD。'
+                  '仅本人 personal-education 可自动采集 Boursorama 意法备选，标 secondary 和 personal-authorized。'
+                  + handoff_desktop.EU_FALLBACK)
     return f"""# Macroeconomic Report STEP 2 Data Collection & Quantitative Preprocessing
 
 你正在作为 `macroeconomic-report` 的 **STEP 2 数据采集与定量预处理执行器**（`{TARGET_MODEL}` / `{TARGET_EFFORT}`）。

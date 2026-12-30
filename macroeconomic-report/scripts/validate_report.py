@@ -404,7 +404,19 @@ def public_source(metric, role, source_type, urls):
         return False
     if metric == "US-FEDWATCH":
         return source_type != "secondary"
-    if metric in eu_rules.PERSONAL_GRANTS or metric in eu_calculate.BONDS:
+    if metric == "UK-BANK" and role != "input":
+        if any(("." + (urlsplit(url).hostname or "").rstrip(".")).endswith(".bis.org") or
+               "/boeapps/database/bank-rate.asp" in urlsplit(url).path.lower() for url in urls):
+            return False
+    if any(map(eu_rules.bourse_host, urls)) and metric not in eu_rules.SYMBOLS:
+        return False
+    if metric == "EU-TTF":
+        # The calendar documents roll dates. It cannot establish a settlement on its own.
+        calendars = {eu_rules.TFM + "/expiry", eu_rules.EXPIRIES}
+        urls = [u for u in urls if u.split("#", 1)[0].rstrip("/") not in calendars]
+        if not urls:
+            return False
+    if metric in eu_rules.LICENSED_ORIGINALS or metric in eu_calculate.BONDS:
         return all(eu_rules.raw_source(metric, source_type, url) for url in urls)
     if metric == "US-EXISTING" and source_type != "secondary":
         hosts = [(urlsplit(url).hostname or "").lower().rstrip(".") for url in urls]
@@ -531,17 +543,19 @@ class Validation:
                                                  tr.get("data-source"), urls, tr.get("data-series")),
                               "China source, indicator and authorization must match")
                     personal = self.scope.get("purpose") == "personal-education"
-                    if metric in eu_rules.PERSONAL_GRANTS:
-                        expected = "free-anonymous" if tr.get("data-source") == "secondary" else "personal-authorized"
-                        check(access == expected, "European source and personal authorization must match")
+                    if valid_source and metric in eu_rules.PERSONAL_GRANTS:
+                        check(eu_rules.access_ok(metric, tr.get("data-role"), tr.get("data-source"), urls, access),
+                              "European source and personal authorization must match")
                     if access == "personal-authorized" or metric == "US-FEDWATCH":
                         check(personal and access == "personal-authorized"
                               and metric in policy_rules.PERSONAL_GRANTS
-                              and tr.get("data-role") != "consensus",
+                              and (tr.get("data-role") != "consensus" or metric in eu_rules.SURVEYS),
                               "requires personal-education purpose and a matching personal authorization")
                     else:
                         check(access == "free-anonymous", "declare free anonymous access")
                     quote = timestamp(tr.get("data-quoted"))
+                    if tr.get("data-quote-precision"):
+                        check(metric in eu_calculate.BONDS, "day precision only applies to European 10Y benchmarks")
                     if tr.get("data-quoted"):
                         check(quote and released and quote <= released, "quote time must precede availability")
                     # Spreads, crosses and realized volatility bind their day to
@@ -562,6 +576,8 @@ class Validation:
             self.rows[key] = Observation(key, tr, metric, status, period, unit, number, released, basis)
             if status != "missing" and metric.startswith("EU-") and tr.get("data-source") != "derived":
                 eu_rules.check_row(self.rows[key], timestamp(tr.get("data-quoted")), check)
+            if status != "missing" and metric == "UK-BANK" and tr.get("data-series") == "D:GB":
+                check(tr.get("data-role") == "input", "BIS Bank Rate level is only a cross-check")
 
         self.require(self.rows, "AuditTrailRows", "no audit entries")
         missing = sum(row.status == "missing" for row in self.rows.values())
@@ -637,6 +653,7 @@ class Validation:
                 current[metric] = row
             if role in {"current", "history"}:
                 identity = (metric, row.period, row.basis, row.released, node.get("data-series"),
+                            node.get("data-item") if metric.startswith("EU-SMA-") else "",
                             node.get("data-horizon"), node.get("data-panel"), node.get("data-bin"), node.get("data-window"))
                 self.require(identity not in seen, "MetricCoverage", f"{row.key}: duplicate observation")
                 seen.add(identity)

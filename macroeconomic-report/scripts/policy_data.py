@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import re
 import sys
 import zipfile
 from collections import defaultdict
@@ -26,6 +27,9 @@ FED = "https://www.federalreserve.gov"
 NY = "https://markets.newyorkfed.org/api/rates/"
 ECB = "https://data-api.ecb.europa.eu/service/data/"
 SMA = "https://www.ecb.europa.eu/stats/ecb_surveys/sma/shared/pdf/"
+SMA_INDEX = "https://www.ecb.europa.eu/stats/ecb_surveys/sma/html/index_include.en.html"
+SMA_MEETINGS_FROM = "2023-10"
+SMA_CSV = re.compile(r"ecb\.smar\d{6}_([a-z]+)(?:_\d{4}_results)?\.en\.csv")
 SF = "https://www.frbsf.org/wp-content/uploads/"
 MPT = ("https://www.atlantafed.org/-/media/Project/Atlanta/FRBA/Documents/"
        "research-and-data/data/market-probability-tracker/mpt_histdata.xlsx")
@@ -133,12 +137,58 @@ def sme(raw):
                    bucket=r["bucket_range"], stat=stat, value=value, row=r["_row"])
 
 
+def sma_directory(raw):
+    """Pair each official publication date with its CSV. File dates can differ."""
+    html = raw.decode("utf-8-sig")
+    for published, body in re.findall(r'<dt\b[^>]*\bisodate=["\'](\d{4}-\d\d-\d\d)["\'][^>]*>.*?</dt>\s*'
+                                      r'<dd\b[^>]*>(.*?)</dd>', html, re.I | re.S):
+        for name in re.findall(r'href=["\'](?:https://www\.ecb\.europa\.eu)?/stats/ecb_surveys/sma/'
+                               r'shared/pdf/([^/?\'"]+\.csv)(?:\?[^\'"]*)?["\']', body):
+            match = SMA_CSV.fullmatch(name)
+            if match and match[1] in FULL:
+                yield day(published), match[1], SMA + name
+
+
+def sma_release(entry, directory):
+    """Use the result listing's date and link together, not the file's date stamp."""
+    meeting = day(entry["govc_date"])
+    month = FULL[int(meeting[5:7]) - 1]
+    links = {(stamp, url) for stamp, label, url in directory if stamp[:4] == meeting[:4] and label == month}
+    if len(links) > 1:
+        raise ValueError("ambiguous SMA result links")
+    if links:
+        published, url = links.pop()
+        if published < meeting:
+            raise ValueError("SMA results dated before meeting")
+        return url, dict(entry, results_publication=published)
+    published = day(entry["results_publication"])
+    return SMA + f"ecb.smar{date.fromisoformat(published):%y%m%d}_{month}.en.csv", entry
+
+
 def sma(raw, calendar):
+    meeting = day(calendar["govc_date"])
+    expected = datetime.strptime(meeting, "%Y-%m-%d").strftime("%b%y").lower()
+    start, deadline = day(calendar["survey_sent"]), day(calendar["survey_deadline"])
+    published = day(calendar["results_publication"])
+    if not start <= deadline < meeting <= published:
+        raise ValueError("inconsistent SMA calendar dates")
     for r in csv_rows(raw):
         item = r["item"]
         if item not in ("DFR", "MRO", "MLF", "ESTR", "DFR_SIZE_DIST_FIRST", "DFR_SIZE_DIST_SEC"):
             continue
+        vintage = r["vintage"].strip()
+        # ECB's February 2022 result is labelled by the January fieldwork.
+        fieldwork = ((start, deadline, meeting, published) == ("2022-01-17", "2022-01-20", "2022-02-03", "2022-02-11")
+                     and vintage == "JAN22" and day(r["vintage_date"]) == "2022-01-01")
+        if not fieldwork and (not re.fullmatch(r"[a-zA-Z]{3}-?[0-9]{2}", vintage)
+                or vintage.lower().replace("-", "") != expected
+                or (r.get("vintage_date") not in (None, "", "NULL") and day(r["vintage_date"])[:7] != meeting[:7])):
+            raise ValueError("wrong SMA round")
         dist = item.startswith("DFR_SIZE_DIST")
+        # September 2023 Q1.2 uses the same keys for the next two *changes*.
+        # The October 2023 questionnaire first specifies the next two meetings.
+        if dist and meeting[:7] < SMA_MEETINGS_FROM:
+            continue
         if r["measure"] not in ({"MEAN"} if dist else {"MEDIAN", "P25", "P75"}):
             raise ValueError("unknown SMA measure")
         horizon = r["date_descr"] if dist else r["time_stamp"]
@@ -150,8 +200,7 @@ def sma(raw, calendar):
             if horizon in ("", "NULL"):
                 raise ValueError("unidentified SMA horizon")
         yield dict(metric="EU-SMA-DIST" if dist else "EU-SMA-ESTR" if item == "ESTR" else "EU-SMA-PATH",
-                   survey_start=day(calendar["survey_sent"]), period=day(calendar["survey_deadline"]),
-                   publication_day=day(calendar["results_publication"]),
+                   survey_start=start, period=deadline, publication_day=published,
                    vintage=r["vintage"], series=item, stat=r["measure"], horizon=horizon,
                    bucket=r["bin_descr"], value=number(r["value"]) if r["value"] not in ("", "NULL") else None)
 
@@ -233,9 +282,13 @@ def collect(args):
         else:
             calendar_url = SMA + "list_of_sma_survey_round_dates.csv"
             entry, = [r for r in csv_rows(fetch(calendar_url)) if day(r["govc_date"])[:7] == args.period]
-            published = date.fromisoformat(day(entry["results_publication"]))
-            url = SMA + f"ecb.smar{published:%y%m%d}_{FULL[m]}.en.csv"
-            extra.update(calendar=calendar_url, meeting=day(entry["govc_date"]))
+            try:
+                directory = list(sma_directory(fetch(SMA_INDEX)))
+            except (OSError, ValueError):
+                directory = []
+            extra.update(calendar=calendar_url, meeting=day(entry["govc_date"]), directory=SMA_INDEX,
+                         calendar_publication=day(entry["results_publication"]))
+            url, entry = sma_release(entry, directory)
             records = sma(fetch(url), entry)
     elif ds in ("events", "shocks"):
         url = SF + ("USMPD.xlsx" if ds == "events" else "usmpd-chart2-time-series.csv")

@@ -42,7 +42,9 @@ class Readers(unittest.TestCase):
         codes = {c for c in validate_report.read_catalogue() if c.startswith(("EU-", "UK-"))}
         self.assertEqual(set(eu.catalog()), codes)
         self.assertEqual({k for k, v in eu.catalog().items() if "survey" in v}, codes & validate_report.SURVEY_METRICS)
-        self.assertEqual({k for k, v in eu.catalog().items() if "access" in v}, eu_rules.PERSONAL_GRANTS)
+        self.assertEqual({k for k, v in eu.catalog().items() if "access" in v}, eu_rules.LICENSED_ORIGINALS)
+        self.assertEqual({k for k, v in eu.catalog().items() if v.get("secondary_access")=="personal-authorized"},
+                         {"EU-FR10", "EU-IT10"})
         self.assertNotIn("EU-SMA-ESTR", codes)
 
     def test_sparse_jsonstat_uses_axis_codes_not_object_order(self):
@@ -153,7 +155,7 @@ class Readers(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(eu,"fetch",side_effect=fetch):
             f = Path(tmp) / "btp.csv"
             f.write_text("table,benchmark,unit,date,gross_yield\nBMK0200,BTP10,%,2026-12-23,3.154\n")
-            args = ["--periods","1","--btp-csv",str(f),"--metrics","EU-ITSPREAD"]
+            args = ["--purpose","personal-education","--periods","1","--btp-csv",str(f),"--metrics","EU-ITSPREAD"]
             r = run(*args)
             spread, = [row for row in r["rows"] if row["metric"] == "EU-ITSPREAD"]
             self.assertEqual((spread["value"],spread["period"]), ("65.400","2026-12-23"))
