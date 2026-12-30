@@ -17,8 +17,10 @@ from html import escape
 from pathlib import Path
 
 if __package__:
+    from . import jp_rules
     from . import cn_calculate, cn_housing, cn_rules, handoff_checks, handoff_desktop, policy_rules, report_record, validate_report
 else:
+    import jp_rules
     import cn_calculate
     import cn_housing
     import cn_rules
@@ -215,6 +217,8 @@ def _relevant_refs(codes: list[str], supplements: list[str]) -> list[str]:
         refs.append("references/cn-research.md")
     if prefixes & {"EU", "UK"} or "EU-SMA-ESTR" in supplements:
         refs.append("references/eu-research.md")
+    if "JP" in prefixes or jp_rules.EXTRAS.intersection(codes):
+        refs.append("references/jp-research.md")
     if "US" in prefixes or "EU" in prefixes or supplements:
         refs.append("references/policy-data.md")
     return refs
@@ -235,6 +239,13 @@ def _build_cli_prompt(manifest: dict, work_dir: Path) -> str:
                   'TTF 核实 ICE Endex 月合约日终 Settlement 和两个 LTD。'
                   '仅本人 personal-education 可自动采集 Boursorama 意法备选，标 secondary 和 personal-authorized。'
                   + handoff_desktop.EU_FALLBACK)
+    japan = ""
+    if "references/jp-research.md" in manifest["relevant_refs"]:
+        japan = (f'\n日本及日本相关跨资产先运行 "{sys.executable}" -B "{ROOT / "scripts" / "jp_sources.py"}" '
+                 f'--manifest "{work_dir / HANDOFF_DIRNAME / "manifest.json"}"。输出留在 evidence。'
+                 '按日本手册逐项完成 browser_tasks、survey_search、issues 与时点核验，用 jp_calculate.py 复算。'
+                 '日经 225 自动处理仅适用于本人的 personal-education，不能转授给调查或其他指数。'
+                 'JP-ETF 账面净减少仅用 input。成交额缺证时 current 标暂缺。')
     return f"""# Macroeconomic Report STEP 2 Data Collection & Quantitative Preprocessing
 
 你正在作为 `macroeconomic-report` 的 **STEP 2 数据采集与定量预处理执行器**（`{TARGET_MODEL}` / `{TARGET_EFFORT}`）。
@@ -258,7 +269,7 @@ def _build_cli_prompt(manifest: dict, work_dir: Path) -> str:
 
 ## 2. 必读规范与可用脚本
 先读取以下参考文档（位于技能目录 `{ROOT}`）：
-{refs_list}{europe}
+{refs_list}{europe}{japan}
 
 宿主 Python 为 `{sys.executable}`。优先使用已有依赖环境，运行 Python 脚本时加 `-B`。可运行的官方采集与复算脚本位于 `{ROOT / "scripts"}`（如 `us_sources.py`, `us_calculate.py`, `fedwatch.py`, `cn_sources.py`, `cn_markets.py`, `cn_tma.py`, `cn_calculate.py`, `cn_housing.py`, `policy_data.py`, `policy_math.py`）。
 

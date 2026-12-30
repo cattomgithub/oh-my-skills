@@ -41,8 +41,8 @@ def csv_rows(raw):
         yield row
 
 
-def excel_rows(raw, name):
-    """Stream sparse Excel rows by named sheet, retaining blank columns."""
+def excel_rows(raw, name, *, header=True):
+    """Stream a named sheet. Use column letters for multi-level official tables."""
     with zipfile.ZipFile(io.BytesIO(raw)) as book:
         if sum(f.file_size for f in book.infolist()) > 320_000_000:
             raise ValueError("unexpected workbook size")
@@ -83,6 +83,9 @@ def excel_rows(raw, name):
                 position = row.get("r")
                 row.clear()
                 if not fields:
+                    continue
+                if not header:
+                    yield {"_row": position, **fields}
                     continue
                 if not headers:
                     if len(fields) != len(set(fields.values())):

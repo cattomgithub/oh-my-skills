@@ -1,0 +1,81 @@
+# 日本研究取数与核验
+
+适用日本 30 项、全球研究中的日本分量，以及所有报告共同的日债、美日利差、美元兑日元及日经 225。公布前调查、政策计划、持仓变化及全球合计的日本输入单列，均不扩大日本分母。
+
+## 执行与回退
+
+本用户已确认个人非商业学习研究，并声明取得日本经济新闻社对本次日经 225 相关使用的许可。为本人冻结 `purpose="personal-education"`。仅限私人自动采集、保存历史、复算、制图与个人报告，不公开展示、商业分发或转授。一般任务或其他用户不得继承。日本其他指标和事前调查仍使用匿名公开原件，禁止登录、试用、注册、传凭据或绕过限制。
+
+沿用 [STEP 2 委派](./codex-data-pipeline.md)。在任务证据目录工作，选择有 pypdf 的现有 Python 3.11+ 解释器。CSV、XML、网页、XLSX 和 ZIP 用标准库。macOS 可用 Swift 和 PDFKit 回退，扫描版春斗首页可通过 Vision 离线识别，标记 `scan=true` 时逐项对照原图。缺少依赖或识别不可靠时用隔离浏览器读原页。
+
+```sh
+jp="$skill_dir/scripts/jp_sources.py"
+manifest="$tmp/codex-handoff/manifest.json"
+python3 -B "$jp" --catalog
+python3 -B "$jp" --manifest "$manifest" --periods 3 > "$tmp/evidence/jp-initial.json"
+```
+
+- [采集器](../scripts/jp_sources.py)使用冻结清单的范围、用途、时区截止。专题或补采可传 `--metrics JP-GDP JP-CONS JP-EQUIP`，只取冻结范围内的子集。独立检查不传 manifest 时默认只取 JP，无专项授权。另选 XA-NIKKEI 时须明确个人用途。禁止用独立检查改写冻结条件。
+- `--periods` 为每组目标观察期数，1–365，受目录可用长度限制。工资、GDP 可取同版历史。单一最新月报仅代表该版。春斗保留年内所有可得轮次，政策保留多个财年及计划，派生项保留所需分量。更早时点按发布档案逐期回查，尤其是统计局滚动页面、旧版短观与决算，不将今天下载的修订值回填首发。
+- 输出只作候选。检查 `rows`、`evidence`、`attempts`、`issues`、`missing`、`browser_tasks`、`surveys` 和 `survey_search`。返回码 2 表示已有结果仍需补核，保留成功项并逐项处理。返回码 0 也须核实原件和时点。退回较早一期时写明最新一期缺口与滞后。报告分母内所有缺证项保留暂缺和原因。
+- 由采集模型在浏览器核对真实数据页、链接、表头、发布版本和可得时间。传 `--file 原始URL 文件` 可复用目录或文档，支持重复指定。PDF 可改用保留表头和日期的 UTF-8 可见原文。文件只匹配脚本原来会读取的 URL。加 `--offline` 时须同时提供目录及所需原件。解析仍失败时允许依据原件人工核实后入账。记录网页或原表的真实地址，不能将本地路径、哈希当来源。
+- `published_month` 或 `publication_day` 为公开精度，日期按日本当地日末作可得上界，月精度按月末作保守上界，写清精度及原始证据。不得把上界当作日内发布时间，历史复盘或同日调查以可核验的实际先后为准。季度 GDP、工资和调查版本不得混用。行情另记 `quoted`。缺 `released` 的候选须查证实际可得时间，不能用检索时间、报价或公告日程代填。
+- 交接时重映射唯一 id 与有序 inputs，给各原始行填机构、统计期、数值、单位、口径、出处、发布与检索时刻。下述 series、vintage、item、horizon、start、end 等放入 `extra_attrs`，只写名称，HTML 自动加 data-。每编号选一个 current，同口径旧期和首发版作 history，附加信息和分量用 input。派生结果用 derived、access=null，并按分量顺序逐个链接。调查缺证独立于实值。
+
+## 日本 30 项
+
+以下列出正式 series 及额外口径。月用 YYYY-MM，季用 YYYYQn，日用 YYYY-MM-DD，春斗用 YYYY，日本财年用起始年 FYyyyy。
+
+| 核验项 | 取数、版本和校验 |
+| --- | --- |
+| JP-GDP、JP-ANNUAL | [内阁府历年目录](https://www.esri.cao.go.jp/jp/sna/data/data_list/sokuhou/files/files_sokuhou.html)按发布日选择实际季调环比 REAL-QOQ 和折年率 REAL-SAAR，均为 %。分别读取 ritu-jk 和 nritu-jk。国内需求 DOMESTIC、净出口 NET-EXPORTS 的季度贡献用 kiyo-jk，单位百分点，归 JP-GDP input。vintage 为 first 配 preliminary、second 或 revised 配 revised，第一版历史另列。 |
+| JP-CONS、JP-EQUIP | 同版 gaku-mk 名义季调结构占比 CONS-SHARE、EQUIP-SHARE。私营企业设备投资排除住宅，不能用年度占比或增长贡献代填。 |
+| JP-FORECAST | [日银展望](https://www.boj.or.jp/en/mopo/outlook/index.htm)用发布月，REAL-GDP-MEDIAN 取委员实际增速预测中位数 %，horizon 为目标财年。当前代表取本财年，比较时固定目标年，区间不取均值。 |
+| JP-MFG、JP-NONMFG、JP-CAPEX | [短观摘要](https://www.boj.or.jp/en/statistics/tk/index.htm)的大型制造业和大型非制造业实际景气 DI 均用 LARGE-DI，单位点。下一季预测用 LARGE-OUTLOOK 作 input。大型全行业含土地、不含软件和研发的投资计划同比用 LARGE-ALL-LAND 和 %，horizon 写实际计划财年。3 月调查可能同时列两财年，核对 Forecast 栏。 |
+| JP-TOKYO、JP-TOKYOCORE | [东京都区部](https://www.stat.go.jp/data/cpi/sokuhou/tsuki/index-t.html)的综合和剔生鲜同比用 TOKYO-ALL、TOKYO-EX-FRESH。中旬速报用 flash 配 preliminary，确报用 final。核查基期。 |
+| JP-CORE、JP-CORECORE | [全国月报](https://www.stat.go.jp/data/cpi/sokuhou/tsuki/index-z.html)第 2、3 项，同比 %。JP-EX-FRESH 剔生鲜，JP-EX-FRESH-ENERGY 再剔能源。 |
+| JP-WAGE、JP-REALWAGE | [厚劳省](https://www.mhlw.go.jp/toukei/list/30-1a.html)先查工资指数第 1 表再查概况。5 人及以上事业所全部产业现金工资总额名义、实际同比用 CASH-YOY、REAL-EX-RENT-YOY。实际工资按剔除自有住房估算租金的指数平减。速报 flash、确报 final。 |
+| JP-BASE、JP-PAY | [连合历次春斗](https://www.jtuc-rengo.or.jp/activity/roudou/shuntou/)用 BASE-ONLY 的明确披露纯加薪样本、TOTAL-INCL-STEP 的含定期晋薪总涨幅，均为加权 %。item 写轮次数字，sample 分别填各自工会数量。first、interim、final 依次配 preliminary、revised、verified。 |
+| JP-UR | [劳动力调查](https://www.stat.go.jp/data/roudou/sokuhou/tsuki/index.html)全国季调完全失业率 UR-SA，%。 |
+| JP-HHSPEND、JP-REALCONS | [家计调查](https://www.stat.go.jp/english/data/kakei/156.htm)第一组两人及以上家庭，HOUSEHOLD-2+ 名义日元、HOUSEHOLD-REAL-YOY 实际同比 %。不取第二组工薪家庭。 |
+| JP-IP | [e-Stat](https://www.e-stat.go.jp/stat-search/files?page=1&layout=dataset&toukei=00550300&tstat=000001022877&cycle=1&tclass1=000001078035&tclass2val=0)定位月报，工作簿「鉱工業」Production 季调环比 PRODUCTION-SA-MOM，% 。查同版 PDF 第一页或[经济产业省](https://www.meti.go.jp/statistics/tyo/iip/result-1.html)回退。flash 初值、final 确报。不调用需注册的 API。 |
+| JP-FXINT | [财务省](https://www.mof.go.jp/policy/international_policy/reference/feio/data/index.html)的 INTERVENTION 为实际公告期总额，亿日元，start、end 为起止日，period=end。零值须有原文。季度披露后再列 QUARTER 合计、DAILY 逐日交易及 item 方向、horizon 季度，均为 input。 |
+| JP-RATE | [政策决定](https://www.boj.or.jp/en/mopo/mpmdeci/index.htm)按公告日，CALL-TARGET 为无担保隔夜拆借利率目标，%，包括维持会议。中性利率仅用 NEUTRAL-ESTIMATE input，注明估计、method、来源及模型假设，不视作政策目标。 |
+| JP-BUY | [日银月度实绩](https://www.boj.or.jp/en/statistics/boj/fm/juqf/index.htm)的 JGB-ACTUAL 用当月国债买入，亿日元。季度计划 JGB-PLAN、[分期限操作](https://www.boj.or.jp/en/statistics/boj/fm/ope/index.htm) JGB-AWARD 另列 input。报价、中标面额和资金结算数分开。 |
+| JP-ETF | 实际成交额 ETF-SALES 仅在明确披露月度市场成交金额时使用，单位亿日元。未核到时当期暂缺。[计划](https://www.boj.or.jp/en/mopo/measures/term_cond/etf_s1.htm)按决议日列 ETF-PLAN、十亿日元/年，另记生效月。[每旬账户](https://www.boj.or.jp/en/statistics/boj/other/acmai/index.htm)仅取月末 ETF 信托余额 ETF-BOOK，排除 J-REIT。计划、账面余额及变化均仅作 input。 |
+| JP-JGB10、JP-JGB30 | [财务省日表及历史 CSV](https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/index.htm)查 10Y、30Y，series=JGB10、JGB30，%，[东京 15 时](https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/qa.htm)。 |
+| JP-DEFICIT | [会计检查院](https://www.jbaudit.go.jp/report/)一般会计决算，GA-BALANCE，万亿日元，赤字为负。采用其已调整的税収等和財政経費，按原表精度计算，注明分量有舍入。查[定义及注 11–13](https://report.jbaudit.go.jp/org/r06/2024-r06-0712-0.htm)及[财务省决算](https://www.mof.go.jp/policy/budget/budger_workflow/account/index.html)。不得代入总收入、法定结余或基础财政收支。 |
+| JP-TRADE、JP-EXPORT、JP-IMPORT | [海关月报](https://www.customs.go.jp/toukei/shinbun/happyou_e.htm)优先 XML，失败查同版 HTML、PDF。全国未季调日元余额 BALANCE 用百万日元，出口 EXPORT-YOY 和进口 IMPORT-YOY 为金额同比 %。各自标 provisional 初值、detailed 详值或 revised 修订，收支按较早阶段。 |
+
+## 计算与派生录入
+
+使用 [jp_calculate.py](../scripts/jp_calculate.py) 复算。输入为两个 JSON 对象的有序数组，逐项含 id、metric、series、period、value（纯数字）、unit、vintage 和带时区的 ISO released，role=input。各输入用派生结果所属的编号，引用原件。报告检验使用相同公式。
+
+```sh
+python3 -B "$skill_dir/scripts/jp_calculate.py" JP-CONS "$tmp/evidence/cons-inputs.json"
+```
+
+| 结果 | 左、右输入顺序 | 算法 |
+| --- | --- | --- |
+| JP-CONS | CONSUMPTION-SA、GDP-SA | 同版同季名义十亿日元相除乘 100，四舍五入至两位 % |
+| JP-EQUIP | EQUIPMENT-SA、GDP-SA | 同上 |
+| JP-DEFICIT | ADJ-REVENUE、FISCAL-EXPENSE | 同一财年一般会计调整后收入减含利息的财政经费。两行及结果的 vintage 均为 FYyyyy |
+| JP-ETF | ETF-BOOK、ETF-BOOK | 前月末减本月末，千日元，结果为本月 ETF-BOOK-DECREASE，仅作 input，不填 vintage。口径写“账面净减少”，禁止充当实际成交金额 |
+
+## 公布前一致预期
+
+JP-GDP 季调环比首发、JP-CORE 全国剔生鲜同比、JP-RATE 会议目标水平分别绑定首发。先看事件前的 Scotiabank 周报，按加拿大东部时间换算日本公告日，也可传 `--week YYYY-MM-DD`。严格区分 Consensus、机构预测、前值和总体 CPI。缺样本或冻结时间的周报仅作 lead，按 survey_search 补查 Reuters 公开具名调查、机构前瞻和有事前快照的日历，保留来源分歧。
+
+核读后可传 `--survey-file FILE`，UTF-8 CSV 表头如下。每行保留具名来源、样本、方法及三个带时区时间。脚本检查冻结 ≤ 公开 < 首发 ≤ 截止并匹配日本发布日，计算 surprise_pp。首发时分必须回查原件，不能把当地日末上界填作精确首发时刻。
+
+```csv
+metric,period,series,value,unit,agency,source,sample,method,frozen,released,first_release
+```
+
+交接时 consensus 用同编号、同统计期、相同 series、basis 和 unit，附 sample、method、frozen 和 for 指向首发。修订后须另存初值 history。调查仅用 free-anonymous，缺证保留暂缺调查行，禁止计算预期差。实值待发布时仅可用可核实的未来 scheduled 关联当期暂缺行。
+
+## 相关行情与全球分量
+
+- XA-NIKKEI 依次尝试[日经官方英文 CSV](https://indexes.nikkei.co.jp/nkave/historical/nikkei_stock_average_daily_en.csv)、日文 CSV 和[日线表](https://indexes.nikkei.co.jp/en/nkave/archives/data)。确认收盘而非盘中，NK225、点、personal-authorized。常规东京收盘自 2024-11-05 起为 15:30，之前 15:00。特殊日回查公告。保留所用日期及历史覆盖，缺日不补。不把该许可用于其他指数、调查或第三方。日经实现波动率沿用[专题规则](./policy-data.md)。
+- XA-JP10 可与 JP-JGB10 共用原件，分别入账。XA-SPREAD 只按同日 XA-US10 减 XA-JP10 再乘 100 得 bp，按[美国复算](./us-research.md)核验，两地休市不填补。XA-USDJPY 优先[日银美元兑日元](https://www.boj.or.jp/en/statistics/market/forex/fxdaily/index.htm)东京 17 时买价，日元/美元，明确买卖方向。ECB 回退用同一快照 EURJPY 除以 EURUSD，核实两行 quoted。
+- GL-CBASSETS 日本分量取 [BIS CBTA](https://data.bis.org/topics/CBTA) 同频断点调整美元总资产 JP-CB。GL-MONEY 取[日银](https://www.boj.or.jp/en/statistics/money/ms/index.htm)未季调 M2 月均余额 JP-M2 和 [BIS 月末汇率](https://data.bis.org/topics/XRU) JPY-PER-USD。使用[匿名批量包](https://data.bis.org/bulkdownload)避开单序列接口故障。均只作 input，按[全球合计](./data-sources-guide.md#全球流动性合计的输入)四地同期间计算，不能以日本输入表示合计已完成。

@@ -18,11 +18,13 @@ from zoneinfo import ZoneInfo
 
 if __package__:
     from . import report_record, policy_rules, us_calculate, cn_calculate, cn_rules, eu_calculate, eu_rules, legacy_report
+    from . import jp_rules
 else:
     import cn_calculate
     import cn_rules
     import eu_calculate
     import eu_rules
+    import jp_rules
     import legacy_report
     import report_record
     import policy_rules
@@ -375,7 +377,7 @@ US_CONTEXT = {
 US_SURVEYS = {
     "US-GDP", "US-CPI", "US-CORECPI", "US-COREPCE", "US-NFP", "US-UR", "US-ISMMFG", "US-ISMSVC",
 }
-SURVEY_METRICS = US_SURVEYS | cn_rules.SURVEYS | eu_rules.SURVEYS | {"JP-GDP", "JP-CORE", "JP-RATE"}
+SURVEY_METRICS = US_SURVEYS | cn_rules.SURVEYS | eu_rules.SURVEYS | jp_rules.SURVEYS
 
 
 def market_zone(metric, urls, reference):
@@ -399,6 +401,8 @@ def public_source(metric, role, source_type, urls):
         return metric not in PUBLIC_OPTIONAL | {"US-FEDWATCH"}
     if source_type not in {"", "public", "secondary"} or not urls or not all(
             is_valid_public_url(url)[0] and policy_rules.public_route(metric, url) for url in urls):
+        return False
+    if not jp_rules.source_ok(metric, role, source_type, urls):
         return False
     if metric != cn_rules.TMA and any(cn_rules.tma_url(url) for url in urls):
         return False
@@ -532,6 +536,7 @@ class Validation:
                            or (metric == "US-ISSUE" and tr.get("data-role") == "input")
                            or (metric in {"US-REV1", "US-REV2", "XA-USDJPY"} and tr.get("data-role") != "input")
                            or metric in policy_rules.CALCULATED or metric in cn_rules.CALCULATED
+                           or metric in jp_rules.calc.FORMULAS
                            or tr.get("data-role") == "surprise") and inputs
                           and [a.get("href") for a in links] == ["#audit-" + key for key in inputs]
                           and all(a.text() and not a.hidden() for a in links),
@@ -543,6 +548,9 @@ class Validation:
                                                  tr.get("data-source"), urls, tr.get("data-series")),
                               "China source, indicator and authorization must match")
                     personal = self.scope.get("purpose") == "personal-education"
+                    if valid_source and metric == jp_rules.NIKKEI:
+                        check(jp_rules.nikkei_access(tr.get("data-source"), urls, access),
+                              "Nikkei 225 authorization must match the daily source")
                     if valid_source and metric in eu_rules.PERSONAL_GRANTS:
                         check(eu_rules.access_ok(metric, tr.get("data-role"), tr.get("data-source"), urls, access),
                               "European source and personal authorization must match")
@@ -574,6 +582,8 @@ class Validation:
                         if metric == "US-TGA":
                             check("WTREGEN" not in a.get("href").upper(), "weekly average TGA is not a Wednesday level")
             self.rows[key] = Observation(key, tr, metric, status, period, unit, number, released, basis)
+            if status != "missing" and (metric in jp_rules.SPEC or metric == jp_rules.NIKKEI):
+                jp_rules.check_row(self.rows[key], urls, timestamp, check)
             if status != "missing" and metric.startswith("EU-") and tr.get("data-source") != "derived":
                 eu_rules.check_row(self.rows[key], timestamp(tr.get("data-quoted")), check)
             if status != "missing" and metric == "UK-BANK" and tr.get("data-series") == "D:GB":
@@ -844,7 +854,7 @@ class Validation:
             if actual and row.metric in {"EU-HICP", "EU-COREHICP"} and actual.status != "missing":
                 check(actual.status == "preliminary" and actual.node.get("data-vintage") == "flash",
                       "European inflation surveys must target the flash estimate")
-            if actual and actual.status == "missing" and row.metric in US_SURVEYS | cn_rules.SURVEYS | eu_rules.SURVEYS:
+            if actual and actual.status == "missing" and row.metric in SURVEY_METRICS:
                 scheduled = timestamp(row.node.get("data-scheduled"))
                 check(actual.node.get("data-role") in {"", "current"}
                       and (row.metric, row.period) == (actual.metric, actual.period)
@@ -868,6 +878,9 @@ class Validation:
                       and row.number == actual.number - survey.number
                       and row.node.get("data-source") == "derived"
                       and row.released == actual.released, "invalid surprise")
+            return
+        if row.metric in jp_rules.calc.FORMULAS and row.node.get("data-source") == "derived":
+            jp_rules.derived(row, sources, check)
             return
         if row.metric in cn_rules.CALCULATED and row.node.get("data-source") == "derived":
             cn_rules.derived(row, sources, check)

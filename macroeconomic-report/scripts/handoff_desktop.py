@@ -5,8 +5,10 @@ import json
 from pathlib import Path
 
 if __package__:
+    from . import jp_rules
     from . import cn_calculate, cn_rules, policy_rules, report_record, validate_report
 else:
+    import jp_rules
     import cn_calculate
     import cn_rules
     import policy_rules
@@ -195,6 +197,34 @@ def _europe(codes: set[str], personal: bool):
                "使用 secondary 和 personal-authorized，核对交易日及日表。")
 
 
+def _japan(codes, personal):
+    if jp_rules.NIKKEI in codes:
+        if personal:
+            yield ("本人获日本经济新闻社许可，个人非商业研究可自动采集日经225历史、制图和计算。"
+                   "日经官网 daily CSV 或历史页，personal-authorized，series=NK225，单位点，"
+                   "quoted 为东京收盘，2024-11-05 起 15:30，此前常规 15:00。不得转授、分发或用期货代替。")
+        else:
+            yield "禁用日经个人授权采集。仅可按使用条件人工核实公开日经225收盘，否则暂缺。"
+    selected = [m for m in jp_rules.SPEC if m in codes]
+    if not selected:
+        return
+    yield "日本只查免登录官方原表，失败后操作浏览器查当期及历史发布。以下依次为编号、series、单位和频率。"
+    for m in selected:
+        yield " ".join((m, *jp_rules.SPEC[m][:3]))
+    yield ("Q 用 YYYYQn，FY 用 FYyyyy，按日本财年起始年。D 用 YYYY-MM-DD，M 用 YYYY-MM，Y 用 YYYY。"
+           "内阁府 vintage=first 配 preliminary，second 或 revised 配 revised。消费和企业设备占比用同版同季同发布时刻的"
+           "名义季调十亿日元 input，CONSUMPTION-SA 或 EQUIPMENT-SA 除以 GDP-SA 乘100，四舍五入两位。"
+           "一般会计按会计检查院同财年同版 ADJ-REVENUE 减 FISCAL-EXPENSE，万亿日元，vintage=FYyyyy。"
+           "派生行依序链接同编号原始输入。日银 ETF 实际成交额缺证标暂缺，年度计划 ETF-PLAN（十亿日元/年）"
+           "及月末 ETF-BOOK（千日元）只用 input。相邻上月末减本月末也用 input、derived、ETF-BOOK-DECREASE，"
+           "口径注明账面净减少，千日元，取最晚可得时刻。购债用日银月度实绩，JGB-PLAN 计划只作 input。"
+           "东京 CPI、工资、工业生产区分 flash 初值与 final，工业生产查 e-Stat 公开工作簿。进出口分别标 provisional、detailed 或 revised。"
+           "春斗 item=轮次数字、sample=工会数、vintage=first/interim/final 分别配初值/修订/已核验。"
+           "日银展望和短观设备投资填 horizon=FYyyyy，大企业 DI 预测另列 LARGE-OUTLOOK input。"
+           "外汇干预 period=end，start/end 按财务省区间，逐日方向等季度明细公开。日债 quoted=东京15:00。"
+           "中性利率仅作注明模型的估计。日本调查仅限公开具名样本，需 sample、method、frozen，缺证暂缺。")
+
+
 def _policy(codes: set[str]):
     if "US-FEDWATCH" in codes:
         yield ("US-FEDWATCH 仅用个人授权的 CME FedWatch 官方 Current 快照。纽约报价日、quoted、meeting 日期、"
@@ -267,7 +297,7 @@ def build_prompt(manifest: dict, *, instructions: str = "", baseline: dict | Non
         if metric in validate_report.FORMULAS:
             codes.update(validate_report.FORMULAS[metric][0])
     rules = [*_calculations(codes), *_china(codes), *_europe(codes, scope.get("purpose") == "personal-education"),
-             *_policy(codes)]
+             *_japan(codes, scope.get("purpose") == "personal-education"), *_policy(codes)]
     if scope.get("supplements"):
         rules.append("已冻结的 supplements 每项至少一条 input 或 history，查无证据也登记暂缺，不进入当期分母。")
     if scope.get("purpose") == "personal-education":
@@ -284,7 +314,7 @@ def build_prompt(manifest: dict, *, instructions: str = "", baseline: dict | Non
     if surveys:
         rules.append(f"需要公布前调查的编号为 {'、'.join(surveys)}。有当期值时须逐源附同编号、同统计期的 consensus。"
                      "无可靠调查也登记暂缺。调查行的 for 指向首发实值，basis、unit 与首发一致，调查 released 严格早于首发。"
-                     "修订值另列首发 history。中国调查加 sample、method、frozen，冻结不晚于调查公开。尚未公布的中美欧英指标"
+                     "修订值另列首发 history。中国调查加 sample、method、frozen，冻结不晚于调查公开。尚未公布的中美欧英日指标"
                      "可用 scheduled 记录已核实的未来日程，实值暂缺。surprise 依次链接首发、调查，首发减调查，% 之差用百分点。")
     rule_text = "\n".join("- " + rule for rule in rules)
     supplement = ""

@@ -6,7 +6,7 @@
 
 ## 一、混合取数路由与优先级
 
-优先免费、无账号、无需注册或 API Key 的公开资料。用户已声明的个人研究授权按[中国取数流程](./cn-research.md)、[美国取数流程](./us-research.md)和[欧洲取数流程](./eu-research.md)另行记录，不能推广到其他人或商业用途。仍不使用登录接口、试用套餐、付费终端、带凭据工具或受限缓存。不得为了取数登录、购买或绕过限制。
+优先免费、无账号、无需注册或 API Key 的公开资料。用户已声明的个人研究授权按[中国取数流程](./cn-research.md)、[美国取数流程](./us-research.md)、[欧洲取数流程](./eu-research.md)和[日本取数流程](./jp-research.md)另行记录，不能推广到其他人或商业用途。仍不使用登录接口、试用套餐、付费终端、带凭据工具或受限缓存。不得为了取数登录、购买或绕过限制。
 
 1. 优先发布方的免费公开表格、统计接口和正式公告。使用无登录会话确认具体数值、单位、统计期、版本、许可及实际可得时间。匿名公开行写 `data-access="free-anonymous"`，依赖个人专项授权的行写 `data-access="personal-authorized"`。主笔自检时核对来源与实际用途是否相符。
 2. 专项规则允许时，可用符合相同条件的具名转引，标 secondary 并保留原机构和实际引用页。若指定源或同口径证据不可得，登记暂缺。仅 US-OIS、XA-MOVE 可按[专项约定](#美国及相关跨资产的取数约定)剔除。
@@ -58,6 +58,8 @@
 | 英国政策利率、服务业 CPI、常规薪资（不含奖金） | Bank of England / ONS | `https://www.bankofengland.co.uk/`、`https://www.ons.gov.uk/` |
 
 ### 4. 日本
+
+按[日本研究流程](./jp-research.md)用 [jp_sources.py](../scripts/jp_sources.py) 核对全部 30 项及相关跨资产。日经 225 的私人许可仅用于本人的自动采集、历史、分析和制图。事前调查限具名公开资料。季度结构占比、一般会计收支和 ETF 账面变化按 [jp_calculate.py](../scripts/jp_calculate.py) 复算。
 
 | 指标类别 | 官方发布机构 | 推荐站点 / 检索入口 |
 | --- | --- | --- |
@@ -147,7 +149,7 @@ OIS 保留来源时区和纽约日期，单位 `%`。按[美国取数流程](./u
 | EU-TTF | [ICE Endex Dutch TTF Natural Gas Futures](https://www.ice.com/products/27996665/Dutch-TTF-Natural-Gas-Futures) | 按本人 ICE 授权取 TFM 近月结算价和历史。最后交易日后换月，允许来源和使用条件可核的同口径转引 |
 | JP-UR | [日本总务省劳动力调查](https://www.stat.go.jp/english/data/roudou/results/month/index.html) | Unemployment rate，季调月值 |
 | JP-HHSPEND JP-REALCONS | [日本总务省家计调查](https://www.stat.go.jp/english/data/kakei/156.htm) | Two-or-more-person households，同版消费支出金额与实际同比 |
-| JP-IP | [日本经济产业省 IIP](https://www.meti.go.jp/english/statistics/tyo/iip/index.html) | Production 季调指数月变动，核查基年及速报、确报 |
+| JP-IP | [日本经济产业省 IIP](https://www.meti.go.jp/statistics/tyo/iip/result-1.html)、[e-Stat 月报](https://www.e-stat.go.jp/stat-search/files?page=1&layout=dataset&toukei=00550300&tstat=000001022877&cycle=1&tclass1=000001078035&tclass2val=0) | Production 季调指数月变动，核查基年及速报、确报 |
 | JP-FXINT | [日本财务省外国為替平衡操作](https://www.mof.go.jp/policy/international_policy/reference/feio/index.html) | 保留每次月报起止日，不能强行改为自然月。季度逐日明细仅在披露后使用，零干预须有公告 |
 | GL-PMI | [J.P.Morgan / S&P Global PMI](https://www.spglobal.com/market-intelligence/en/solutions/products/pmi) | J.P.Morgan Global Manufacturing PMI 月报，标题指数 |
 | GL-BDI | [波罗的海交易所干散货指数](https://www.balticexchange.com/en/data-services/market-information0/dry-services.html) | Baltic Dry Index，能免费匿名取得的公开版本及其发布日 |
@@ -179,6 +181,8 @@ OIS 保留来源时区和纽约日期，单位 `%`。按[美国取数流程](./u
 5. **美债信用利差**。XA-IGOAS、XA-HYOAS 的每个数值均限纽约截止日 D 往前推三年的区间 `(D−3年, D]`，闰日周年无对应日用 2 月 28 日。查询时限制起止日，优先收集窗口内日度走势，用 bp。来源窗口更短时按实际可得日期截断，不补旧值或用窗口外历史比较。仍须遵守原报告时点与来源许可。
 
 #### 公布前一致预期
+
+日本 JP-GDP 季调环比首发、JP-CORE 全国剔生鲜同比、JP-RATE 会议政策利率按[日本事前调查](./jp-research.md#公布前一致预期)核实。逐源记录样本、方法、冻结和公开时刻。原始时间或样本缺证时预期标暂缺，保留实值。日经指数许可不延伸至调查。
 
 欧元区 GDP、HICP、核心 HICP 和英国 Bank Rate 按[欧洲事前调查](./eu-research.md#公布前一致预期)逐源查机构前瞻、具名媒体调查与保留原始时间的日历。用户确认本人个人学习研究获准采集这四项公开调查。尽可能查 Scotiabank、MNI、Reuters 及带原始时点的其他来源，逐源保留分歧。仅依赖该授权的四项调查行可用 `personal-authorized`，公开匿名证据保留 `free-anonymous`。首发前因时间或版本缺证而无法核实时保留暂缺，不计算预期差。
 
@@ -224,7 +228,7 @@ OIS 保留来源时区和纽约日期，单位 `%`。按[美国取数流程](./u
 
 - 先锁定报告信息截止时点 `asOf`（含时区）。历史复盘默认使用窗口结束时已经公开的版本，最新报告用本次信息截止时点。取数可以晚于截止时点。每行分别记录统计期、该版实际可得时间 `data-released` 和本次检索时间。数据修订用修订发布时间，不能回填到初值发布日期。行情用该市场收盘/报价时刻，派生项用最晚输入可得时间。历史快照不可证实时标暂缺，不得猜测时分；仅知发布日时可用发布地当日结束作为可得上界并注明，不能据此判断日内先后。用户明确要求事后修订复盘时另设截止时点并标明事后视角，不能混入原时点判断。
 - 数值预期差要求可核验的**公布前**具名调查或预测快照、统计口径和带时区的可得时刻。美国八项按上文公开取数规定，其他调查同时核实样本及冻结时刻。调查、首次公布值的指标、统计期、基准、单位一致。调查行 `data-role="consensus" data-for="US-01"`，`data-released` 为快照实际公开时刻，严格早于 US-01 初次发布，保留公开调查原链。将调查样本与方法记入来源格，口径格与实值保持相同。预期差行 `data-role="surprise" data-inputs="US-01 US-02"` 依次引用实值与调查，计算实值减该来源公布的对应预期值，按原文注明统计方法，百分数之差为百分点。若当前为修订值，另列首次公布的历史行。缺可靠快照、日内时序不明或口径不一时登记预期暂缺，禁算超预期幅度和方向。叙事共识、市场隐含路径、调查预期分开。
-- 派生值单列，`data-inputs` 填有序、空格分隔的**行编号**，除零售环比、SEP 跨版修正、国债月度标售汇总和实现波动率窗口外均与结果同统计期。原始分量用当期或历史行，超出范围的计算输入用 `data-role="input"`。美元净流动性、零售控制组及跨资产派生项必须用 `data-source="derived"`，第九格按输入顺序给每个分量一个 `href="#audit-行编号"` 的可点击角标，原始分量各自提供可核验出处。发布机构格注明“自行计算”及源机构，不编造结果链接。缺分量则结果暂缺。所有派生计算保留输入精度。
+- 派生值单列，`data-inputs` 填有序、空格分隔的**行编号**，除日本 ETF 相邻月末账面净减少、零售环比、SEP 跨版修正、国债月度标售汇总和实现波动率窗口外均与结果同统计期。原始分量用当期或历史行，超出范围的计算输入用 `data-role="input"`。美元净流动性、零售控制组及跨资产派生项必须用 `data-source="derived"`，第九格按输入顺序给每个分量一个 `href="#audit-行编号"` 的可点击角标，原始分量各自提供可核验出处。发布机构格注明“自行计算”及源机构，不编造结果链接。缺分量则结果暂缺。所有派生计算保留输入精度。
 
 | 派生编号 | 分量顺序与输出 |
 | --- | --- |
@@ -236,6 +240,8 @@ OIS 保留来源时区和纽约日期，单位 `%`。按[美国取数流程](./u
 | CN-PRICEGAP、CN-MGAP、CN-GDPGAP | 同月 CN-PPI 减 CN-CPI、CN-M1 减 CN-M2，同季 CN-NOMGDP 减 CN-GDP。输入均为同比 %，输出为百分点 |
 | CN-OMO | 同一操作日 CN-OMOIN 减 CN-OMOOUT，分量均为非负数，输入与输出单位为亿元。无一侧发生时须核实为零 |
 | CN-CREDIT、CN-USSPREAD | 同日 CN-MTN3 减 CN-CGB3、CN-CGB10 减 XA-US10，利率用 %，差乘 100 得 bp |
+
+日本的 JP-CONS、JP-EQUIP、JP-DEFICIT 及 JP-ETF 的辅助净变化按[日本计算与派生录入](./jp-research.md#计算与派生录入)核对。
 
 中国另按[中国计算与入账规则](./cn-research.md#计算与入账)复核上年同期、累计流量、70 城和逐笔操作。这些输入允许按对应公式跨期，取最晚分量可得时间。
 
