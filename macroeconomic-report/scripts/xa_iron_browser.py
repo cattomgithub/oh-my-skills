@@ -7,8 +7,10 @@ from datetime import date, datetime, timedelta
 from urllib.parse import urlsplit
 
 if __package__:
+    from .collection_runtime import isolated_chrome
     from .xa_iron import DELAYED, SOURCES, URL, ZONE, adjacent
 else:
+    from collection_runtime import isolated_chrome
     from xa_iron import DELAYED, SOURCES, URL, ZONE, adjacent
 
 
@@ -20,7 +22,7 @@ SNAPSHOT = r"""body => {
   const shown = e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
   const tables = Array.from(body.querySelectorAll('table'))
     .filter(t => shown(t) && !t.querySelector('table,input,select') &&
-                 t.rows.length && t.rows[0].cells.length === 14)
+                 t.rows.length && [2,12,13,14].includes(t.rows[0].cells.length))
     .map(t => Array.from(t.rows, r => Array.from(r.cells, c => c.innerText)));
   const status = (body.innerText.replace(/\s/g, '').match(/查询日期[:：]\d{8}|本年第\d+个交易日/g) || []).join(' ');
   return [status, tables, Array.from(body.querySelectorAll('.ant-spin-spinning')).some(shown)];
@@ -34,6 +36,22 @@ def _parse(status, tables):
         raise ValueError("expected the DCE query date and four daily quote tables")
     day = datetime.strptime(dates[0], "%Y%m%d").date().isoformat()
     header, prices, fixed_header, contracts = tables
+    # In compact layouts the frozen and scrolling blocks omit hidden cells.
+    # Normalize only the documented 12 price columns, two contract columns
+    # and optional empty scrollbar. Do not guess the order from numbers.
+    if (len(header) == len(fixed_header) == 1 and len(header[0]) in (12,13)
+            and len(fixed_header[0]) == 2):
+        expected = "开盘价 最高价 最低价 收盘价 前结算价 结算价 涨跌 涨跌1 成交量 持仓量 持仓量变化 成交额".split()
+        if ([x.strip() for x in header[0][:12]] != expected or any(x.strip() for x in header[0][12:])
+                or any(len(r) != 2 for r in contracts) or not prices or not contracts
+                or any(len(r) != 12 for r in prices[:-1]) or len(prices[-1]) not in (4,12)):
+            raise ValueError("invalid compact DCE price or contract columns")
+        total = prices[-1] if len(prices[-1]) == 12 else [""]*8 + prices[-1]
+        header = [["",""] + expected]
+        prices = [["",""] + r for r in prices[:-1] + [total]]
+        fixed_header = [fixed_header[0] + [""]*12]
+        contracts = [r + [""]*12 for r in contracts]
+        tables = [header, prices, fixed_header, contracts]
     if (len(header) != 1 or len(fixed_header) != 1 or not contracts or len(contracts) != len(prices)
             or any(len(r) != 14 for t in tables for r in t)
             or header[0][7].strip() != "结算价" or header[0][11].strip() != "持仓量"
@@ -140,15 +158,25 @@ def _dce_frame(url):
 def daily_frame(page, error):
     """Observe ordinary page navigation, including a transient 412 followed by a document reload."""
     statuses = []
+    allowed = SOURCES + (DELAYED, DELAYED.replace("http:", "https:"))
+
     def record(response):
-        if response.request.resource_type == "document" and response.url in SOURCES:
-            statuses.append(str(response.status))
+        if response.request.resource_type == "document" and response.url in allowed:
+            statuses.append(response.url.rsplit("/", 1)[1][:3] + ":" + str(response.status))
     page.on("response", record)
-    try:
-        page.goto(URL, wait_until="domcontentloaded", timeout=30000)
+
+    def open_daily(sidebar):
+        response = page.goto(DELAYED if sidebar else URL, wait_until="domcontentloaded", timeout=30000)
+        if response and response.status in (401, 403, 429):
+            raise ValueError(f"DCE access restricted (HTTP {response.status})")
+        if page.url not in allowed:
+            raise ValueError("unexpected DCE navigation")
+        if sidebar:
+            page.get_by_role("link", name="行情统计", exact=True).first.click(timeout=8000)
+            page.get_by_role("link", name="日行情", exact=True).first.click(timeout=8000)
         iframe = page.locator("iframe#variety-iframe")
         iframe.wait_for(state="visible", timeout=12000)
-        if page.url not in SOURCES + (DELAYED, DELAYED.replace("http:", "https:")):
+        if page.url not in allowed:
             raise ValueError("unexpected DCE navigation")
         iframe.content_frame.get_by_placeholder("请选择日期").wait_for(state="visible")
         frame = iframe.element_handle().content_frame()
@@ -156,6 +184,18 @@ def daily_frame(page, error):
                 or "dayFuturesQuotation" not in frame.url):
             raise ValueError("expected DCE daily futures frame")
         return frame
+
+    try:
+        try:
+            return open_daily(False)
+        except error:
+            # A 412 may resolve, or end in an ordinary 400. Try the documented
+            # navigation once, never click through a challenge or an access denial.
+            if (any(code.endswith((":401", ":403", ":429")) for code in statuses)
+                    or page.url not in allowed
+                    or page.get_by_text(re.compile(r"验证码|安全验证|access denied|captcha", re.I)).count()):
+                raise
+            return open_daily(True)
     except error as exc:
         sequence = " → ".join(statuses[-4:]) or "unknown"
         raise ValueError(f"DCE daily panel unavailable (HTTP {sequence}). "
@@ -166,26 +206,15 @@ def capture(as_of, periods):
     """Collect newest first, including one predecessor for contract selection."""
     if not isinstance(as_of, datetime) or as_of.utcoffset() is None or not isinstance(periods, int) or periods < 1:
         raise ValueError("expected a zoned cutoff and a positive period count")
-    try:
-        from playwright.sync_api import Error, sync_playwright
-    except ImportError as exc:
-        raise ValueError("DCE rendering needs optional Playwright and local Chrome") from exc
     cutoff = min(as_of.astimezone(ZONE), datetime.now(ZONE))
     day = cutoff.date() - timedelta(days=int(cutoff.hour < 15))
-    try:
-        with sync_playwright() as pw:
-            browser = pw.chromium.launch(channel="chrome", headless=True)
-            try:
-                page = browser.new_page(locale="zh-CN", timezone_id="Asia/Shanghai", accept_downloads=False,
-                                        viewport={"width": 1640, "height": 1050})
-                page.set_default_timeout(12000)
-                frame = daily_frame(page, Error)
-                futures = frame.get_by_role("radio", name="期货", exact=True)
-                if not futures.is_checked():
-                    raise ValueError("DCE futures tab not selected")
-                frame.get_by_text("铁矿石", exact=True).first.click()
-                return _collect(frame, day, periods)
-            finally:
-                browser.close()
-    except Error as exc:
-        raise ValueError("DCE daily page or public date control unavailable in Chrome") from exc
+    with isolated_chrome() as (browser, Error):
+        page = browser.new_page(locale="zh-CN", timezone_id="Asia/Shanghai", accept_downloads=False,
+                                viewport={"width": 1640, "height": 1050})
+        page.set_default_timeout(12000)
+        frame = daily_frame(page, Error)
+        futures = frame.get_by_role("radio", name="期货", exact=True)
+        if not futures.is_checked():
+            raise ValueError("DCE futures tab not selected")
+        frame.get_by_text("铁矿石", exact=True).first.click()
+        return _collect(frame, day, periods)

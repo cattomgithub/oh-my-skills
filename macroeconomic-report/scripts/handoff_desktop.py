@@ -25,7 +25,7 @@ XA_RULES = (
     "selection-day、selection-no、trade-no、open-interest 分别为选约日、两日年内交易序号及选约日持仓手数，"
     "positions 填选约日全部持仓（iYYMM=手数，空格分隔），单位元/吨，标 public 和 free-anonymous。"
     "162 延时行情只用于交叉核对，地址栏不变时以实际显示的日行情面板为准。缺证保留暂缺。"
-    "沪深 300、恒生指数分别从中证 000300 和恒指公司 HSI 的已渲染日终面板或带日期图表提示读取，排除盘中值。"
+    "沪深 300 分栏核对点位、昨收与涨跌，恒指按港交所全日或半日市收盘核对。历史用带日期提示，面板昨收须核相邻交易日。排除盘中值和旧值冒充当期。"
     "GoldSilver 的 Gold PM、Silver (Noon) 及 Westmetall 的 LME Copper Cash-Settlement 为具名二手，"
     "依个人授权标 secondary、personal-authorized。金银用美元/金衡盎司，铜用美元/公吨。"
     "授权的 series 依次为 LBMA-GOLD-PM-USD、LBMA-SILVER-USD、LME-CU-CASH。"
@@ -40,7 +40,7 @@ GL_RULES = (
     "全球先行个人专项限 personal-education 和 personal-authorized。GL-BDI 只用具名公开二手来源，"
     "标 secondary、BDI。GL-SCFI 用上海航运交易研究所（筹）官方 SCFI 综合值，二者按发布日、点。"
     "SCFI 历史只用可核官方综合值，遇登录停止，缺周不补。"
-    "GL-PMI 从 S&P Global 发布目录下载 J.P.Morgan Global Manufacturing PMI 官方新闻稿 PDF，"
+    "韩国、印度和台湾目录失败时检索发布方原件，区分初终值和外销订单美元产品表。GL-PMI 从 S&P Global 发布目录下载 J.P.Morgan Global Manufacturing PMI 官方新闻稿 PDF，"
     "也可回读所附官方 PDF。核对原稿链接、禁发截止、调查月和标题指数，按正文解读新订单、产出和价格，"
     "series=JPM-GLOBAL-MFG、点，排除综合、产出和地区 PMI。"
     "韩国按前 10 日、前 20 日、全月及半导体分列，印度用不变价自然季度同比，台湾用外销订单。"
@@ -223,11 +223,6 @@ def _europe(codes: set[str], personal: bool):
     if codes & {"EU-PMIMFG", "EU-PMISVC"}:
         yield ("限本人的 personal-education，S&P Global 公开新闻稿用 personal-authorized。制造业总指数、"
                "服务业商务活动分别用 MFG-PMI、SVC-ACTIVITY，单位点，period 为调查月，vintage=flash 或 final。")
-    if "EU-TTF" in codes:
-        yield ("EU-TTF 取 ICE Endex 近月 TFM 结算价，欧元/MWh，含 quoted。本人获授权的 ICE 原件用 "
-               "personal-authorized，公开同口径转引用 secondary 和 free-anonymous。series=TFM、contract=YYYY-MM，"
-               "prev-expiry 和 expiry 分别为前月及本合约最后交易日 LTD，前者 < 交易日 ≤ 后者。"
-               "对照 ICE 27996665 月合约日终 Settlement 及两侧到期表，不用 FSD、现货、最后成交或普通收盘。")
     if codes & {"EU-DE10", "EU-IT10", "EU-FR10"}:
         yield ("德意法十年期基准券 series 分别为 BUND10、BTP10、OAT10，单位 %。优先德国央行现券、"
                "意央行 BMK0200 和法国央行实际券，意法可用同口径具名 secondary。禁用月均或 TEC10。"

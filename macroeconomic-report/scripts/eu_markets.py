@@ -1,14 +1,13 @@
-"""Public benchmark yields, licensed Eurozone PMI headlines and ICE Endex settlements."""
+"""Public benchmark yields and licensed Eurozone PMI headlines."""
 from __future__ import annotations
 
 import csv
 import io
 import json
 import re
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from html.parser import HTMLParser
-from zoneinfo import ZoneInfo
 
 if __package__:
     from . import eu_rules as rules
@@ -79,6 +78,17 @@ def benchmark(raw, metric, history):
                           provider_symbol=symbol, provider_clock=quote["tradeDate"], precision="snapshot")
 
 
+def bond_extract(raw, metric):
+    """Normalized reviewed daily benchmark table. Never substitute an interpolated yield."""
+    seen = set()
+    for row in csv_rows(raw):
+        if (list(row) != ["series","date","yield_pct"] or row["series"] != rules.BONDS[metric]
+                or row["date"] in seen or day(row["date"]) != row["date"]):
+            raise ValueError("expected unique ISO dates and the exact bond benchmark")
+        seen.add(row["date"])
+        yield observation(metric, row["date"], row["series"], row["yield_pct"], precision="daily table")
+
+
 def official_btp(raw):
     """Normalized extract of a reviewed Bank of Italy BMK0200 export, never BMK0100."""
     for r in csv_rows(raw):
@@ -118,68 +128,3 @@ def pmi(text):
             raise ValueError("absent or ambiguous Eurozone PMI headline")
         yield observation(metric, survey.isoformat()[:7], rules.PMI[metric], hits[0], "点",
                           vintage="flash" if flash else "final", sponsor=head[3], released=release.isoformat())
-
-
-def ice_expiries(raw):
-    """Read the exchange CSV or visible expiry table, never its FSD column."""
-    text = raw.decode("utf-8-sig")
-    if re.search(r"<table\b", text, re.I):
-        table, = [t for t in Tables(raw).tables if t and t[0] and t[0][0] == "Contract Symbol"]
-        reader = iter(table)
-    elif re.search(r"Contract Symbol\s*[|\t]", text):
-        reader = (re.split(r"\s*[|\t]\s*", line.strip().strip("|").strip()) for line in text.splitlines())
-    else:
-        reader = csv.reader(io.StringIO(text))
-    header = next((r for r in reader if r and r[0].strip() == "Contract Symbol"), None)
-    if not header:
-        raise ValueError("expected ICE contract calendar")
-    column, = [i for i, h in enumerate(header) if h.strip() in ("LTD", "LTD (Last Trade Date)")]
-    seen = set()
-    for r in reader:
-        if not r or not re.fullmatch(r"[A-Za-z]{3}\d{2}", r[0].strip()):
-            continue
-        month = datetime.strptime(r[0].strip(), "%b%y").strftime("%Y-%m")
-        expiry = datetime.strptime(r[column].strip(), "%m/%d/%Y").date().isoformat()
-        if month in seen:
-            raise ValueError("duplicate ICE contract month")
-        seen.add(month)
-        yield month, expiry
-
-
-def ttf(raw, calendar=None, *, strip=None):
-    """Read normalized EOD settlements. Select the front of a strip only with verified LTDs."""
-    seen = set()
-    dates = set()
-    for r in csv_rows(raw):
-        if (r["exchange"], r["symbol"], r["unit"]) != ("ICE Endex", "TFM", "EUR/MWh"):
-            raise ValueError("expected ICE Endex TFM settlements in EUR/MWh")
-        when, contract = r["date"], r["contract"]
-        dates.add(when)
-        embedded = "prev_expiry" in r or "expiry" in r
-        if (strip is True and embedded) or (strip is False and not embedded) or (not embedded and not calendar):
-            raise ValueError("expected adjacent LTD columns for daily input or a calendar for a strip")
-        if calendar is not None:
-            delivery = date.fromisoformat(contract + "-01")
-            previous = (delivery - timedelta(days=1)).strftime("%Y-%m")
-            if contract not in calendar or previous not in calendar:
-                if embedded:
-                    raise ValueError("check archived LTDs for both adjacent contracts")
-                continue
-            if embedded and (r.get("prev_expiry"), r.get("expiry")) != (calendar[previous], calendar[contract]):
-                raise ValueError("settlement extract disagrees with ICE LTDs")
-            r["prev_expiry"], r["expiry"] = calendar[previous], calendar[contract]
-            if not embedded and not r["prev_expiry"] < when <= r["expiry"]:
-                continue
-        if not rules.ttf_window(when, contract, r["prev_expiry"], r["expiry"]):
-            raise ValueError("contract outside front-month window or missing adjacent LTDs")
-        quoted, released = (datetime.fromisoformat(r[k]) for k in ("quoted", "released"))
-        if (not quoted.tzinfo or not released.tzinfo or released < quoted or when in seen
-                or quoted.astimezone(ZoneInfo("Europe/Amsterdam")).date().isoformat() != when):
-            raise ValueError("invalid or duplicate ICE quote, trading day or publication time")
-        seen.add(when)
-        yield observation("EU-TTF", when, "TFM", r["settlement"], "欧元/MWh", contract=contract,
-                          expiry_checked=calendar is not None,
-                          prev_expiry=r["prev_expiry"], expiry=r["expiry"], quoted=quoted.isoformat(),
-                          released=released.isoformat())
-    if seen != dates:
-        raise ValueError("no unambiguous front month for every trade date, check both adjacent LTDs")

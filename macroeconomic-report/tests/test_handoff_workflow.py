@@ -116,6 +116,8 @@ class WorkflowTests(unittest.TestCase):
         old_ref = self.payload["preprocessing"]["public_research"][0]
         new_ref = dict(old_ref, title="利率传导专题", url="https://www.bis.org/publ/study.htm")
         self.cli("supplement", "--work-dir", self.work, "--instructions", "修订并补充研究", "--prepare-only")
+        self.assertIn("require_escalated", (self.out / "prompt-supplement.md").read_text())
+        self.assertNotIn("require_escalated", (self.out / "prompt-desktop-supplement.md").read_text())
         for filename in ("prompt-supplement.md", "prompt-desktop-supplement.md"):
             self.assertIn("保留基线 public_research", (self.out / filename).read_text())
         for refs, error in (([], "dropped"), ([new_ref], "dropped"),

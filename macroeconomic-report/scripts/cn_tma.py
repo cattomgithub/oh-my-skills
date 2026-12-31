@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from pathlib import Path
 from unicodedata import normalize
@@ -14,8 +15,10 @@ from zoneinfo import ZoneInfo
 
 if __package__:
     from . import cn_markets as markets
+    from .policy_tables import csv_rows
 else:
     import cn_markets as markets
+    from policy_tables import csv_rows
 
 
 PAGE = "https://benchmark.tma.org.hk/benchmark/marketdata"
@@ -96,22 +99,45 @@ def day_text(value):
 
 
 def history_lines(lines):
-    """Transpose only the named USD/CNY(HK) history table, preserving every column."""
-    normalized = [" ".join(normalize("NFKC", s).split()) for s in lines if s.strip()]
-    for heading, dates, values in zip(normalized, normalized[1:], normalized[2:]):
-        if not LABEL.fullmatch(heading):
+    """Accept visible horizontal rows, vertical daily tables or individual visible cells."""
+    normalized = []
+    for original in lines:
+        line = " ".join(normalize("NFKC", original).replace("|", " ").split()).lstrip("# ")
+        if line and not (line.startswith("---") and not line.strip("-: ")):
+            normalized.append(line)
+    date_col = {"日期", "Date"}
+    rate_col = {"同业拆息", "同業拆息", "汇率", "匯率", "Rate"}
+    for i, heading in enumerate(normalized):
+        if not LABEL.fullmatch(heading) or i+2 >= len(normalized):
             continue
-        # The Chinese site uses a generic interest-rate row label even here.
-        # Match both the full heading and the dedicated URL before trusting it.
-        d, v = dates.split(), values.split()
-        if d[0] not in {"日期", "Date"} or v[0] not in {"同业拆息", "同業拆息", "汇率", "匯率", "Rate"}:
+        header = normalized[i+1].split()
+        if header[0] not in date_col:
             continue
-        if (len(d) < 2 or len(d) != len(v) or len(set(d)) != len(d)
-                or not all(re.fullmatch(r"\d{1,2}/\d{1,2}/\d{4}", x) for x in d[1:])
-                or not all(re.fullmatch(rf"{RATE}|N/A|—|-", x) for x in v[1:])):
+        # Only the dedicated TMA history page may use the generic rate label.
+        if len(header) == 2 and header[1] in rate_col:
+            yield heading
+            for line in normalized[i+2:]:
+                if not re.fullmatch(rf"{DAY} (?:{RATE}|N/A|—|-)", line):
+                    break
+                yield line
+            continue
+        fields = header[1:]
+        j = i+2
+        while j < len(normalized) and re.fullmatch(r"\d{1,2}/\d{1,2}/\d{4}", normalized[j]):
+            fields.append(normalized[j])
+            j += 1
+        if j == len(normalized) or normalized[j].split()[0] not in rate_col:
+            continue
+        rates = normalized[j].split()[1:]
+        j += 1
+        while j < len(normalized) and re.fullmatch(rf"{RATE}|N/A|—|-", normalized[j]):
+            rates.append(normalized[j])
+            j += 1
+        if (not fields or len(fields) != len(rates) or len(set(map(day_text, fields))) != len(fields)
+                or not all(re.fullmatch(rf"{RATE}|N/A|—|-", x) for x in rates)):
             raise ValueError("ambiguous TMA history columns")
         yield heading
-        for date_cell, rate in zip(d[1:], v[1:]):
+        for date_cell, rate in zip(fields, rates, strict=True):
             yield f"{date_cell} {rate}"
 
 
@@ -185,10 +211,96 @@ def parse(lines, day=None, *, spot=False, secondary=False):
     return row
 
 
-def collect(directory, purpose, day=None, *, url=None, text=None, retrieved=None):
+FIXING_FIELDS = "source,sha256,period,value,quoted,published,released"
+CLOCKS = ("quoted", "published", "released")
+
+
+def read_fixing_times(path):
+    if not path:
+        return {}
+    with path.open("rb") as stream:
+        data = stream.read(1_000_001)
+    if len(data) > 1_000_000:
+        raise ValueError("oversized fixing time evidence")
+    result = {}
+    receipt = sha256(data).hexdigest()
+    for item in csv_rows(data):
+        if (list(item) != FIXING_FIELDS.split(",") or not is_primary(item["source"])
+                or not re.fullmatch("[0-9a-f]{64}", item["sha256"]) or not re.fullmatch(RATE, item["value"])):
+            raise ValueError("invalid TMA time source, digest or value")
+        day = markets.check_day(item["period"])
+        if day in result:
+            raise ValueError("duplicate TMA time evidence")
+        clocks = {k: datetime.fromisoformat(item[k]) for k in CLOCKS}
+        if any(t.utcoffset() is None for t in clocks.values()):
+            raise ValueError("TMA timestamps require offsets")
+        result[day] = (item["source"], item["sha256"], item["value"], clocks, receipt)
+    if not result:
+        raise ValueError("empty TMA time file")
+    return result
+
+
+def check_fixing(row, page, digest, fetched, cutoff, times):
+    p = row["period"]
+    if p in times:
+        source, version, value, stamps, receipt = times[p]
+        if (source, version, value) != (page, digest, row["value"]):
+            raise ValueError("unmatched TMA time source, version or rate")
+        for k, stamp in stamps.items():
+            if row.get(k) and datetime.fromisoformat(row[k]) != stamp:
+                raise ValueError("time conflicts with original")
+            row[k] = stamp.isoformat()
+        row.update(missing=[], time_review_sha256=receipt)
+    stamps = {k: datetime.fromisoformat(row[k]) for k in CLOCKS if k in row}
+    if (p > fetched.astimezone(HK).date().isoformat()
+            or "quoted" in stamps and stamps["quoted"].astimezone(HK).date().isoformat() != p
+            or any(t.astimezone(HK).date().isoformat() < p or t > fetched for t in stamps.values())
+            or list(stamps.values()) != sorted(stamps.values())):
+        raise ValueError("inconsistent TMA timestamps or observation after retrieval")
+    if is_primary(page) and p >= "2024-06-01":
+        row["minimum_delay_hours"] = 24
+        if "published" in stamps and "released" in stamps and stamps["released"] < stamps["published"]+timedelta(hours=24):
+            raise ValueError("TMA public release contradicts minimum delay")
+    return not cutoff or (p <= cutoff.astimezone(HK).date().isoformat()
+                          and all(t <= cutoff for t in stamps.values()))
+
+
+def history_rows(lines, day, periods):
+    cells = list(history_lines(lines))
+    if periods == 1:
+        return [parse(cells, day)]
+    observations = {}
+    for cell in cells:
+        if LABEL.fullmatch(cell):
+            continue
+        field, value = cell.rsplit(" ", 1)
+        p = day_text(field)
+        if p in observations and observations[p] != value:
+            raise ValueError("conflicting TMA history values")
+        observations[p] = value
+    if day and day not in observations:
+        raise ValueError("no matching TMA history date")
+    dates = sorted((d for d in observations if not day or d <= day), reverse=True)[:periods]
+    rows = [parse(["USD/CNY(HK) Spot Rate", p+" "+observations[p]], p)
+            for p in dates if re.fullmatch(RATE, observations[p])]
+    if not rows or day and rows[0]["period"] != day:
+        raise ValueError("missing TMA fixing for requested day")
+    return rows
+
+
+def collect(directory, purpose, day=None, *, url=None, text=None, retrieved=None, periods=1,
+            as_of=None, fixing_times=None, compare_text=None, compare_retrieved=None):
     """Prefer TMA, then a supplied public republication, then a separate spot input."""
     if purpose != "personal-education":
         raise ValueError("TMA collection requires the personal research grant")
+    if not 1 <= periods <= 365 or as_of is not None and as_of.utcoffset() is None:
+        raise ValueError("use 1–365 periods and a zoned cutoff")
+    times = read_fixing_times(fixing_times)
+    if (compare_text or compare_retrieved) and not (text and url == HISTORY and compare_text and compare_retrieved
+            and compare_retrieved.utcoffset() is not None and compare_retrieved <= datetime.now(timezone.utc)):
+        raise ValueError("use --compare-text and --compare-retrieved with the dedicated history page")
+    if text is not None and periods > 1 and url != HISTORY:
+        raise ValueError("multiple periods require the TMA history page")
     if day is not None:
         markets.check_day(day)
     if url is not None and not (is_primary(url) or is_secondary(url)):
@@ -201,12 +313,13 @@ def collect(directory, purpose, day=None, *, url=None, text=None, retrieved=None
         if retrieved is not None or (url and not is_primary(url) and not is_spot_url(url)
                                      and urlsplit(url).hostname not in PUBLISHERS):
             raise ValueError("use --url, --text and --retrieved together for other public pages")
-        pages = [PAGE]
-        if day or url in (HISTORY, HISTORY + "/"):
+        pages = [HISTORY] if periods > 1 else [PAGE]
+        if periods == 1 and (day or url in (HISTORY, HISTORY + "/")):
             pages.append(HISTORY)
-        if url and not is_primary(url) and url != SPOT_PAGE:
+        if periods == 1 and url and not is_primary(url) and url != SPOT_PAGE:
             pages.append(url)
-        pages.append(SPOT_PAGE)
+        if periods == 1:
+            pages.append(SPOT_PAGE)
     report = dict(candidate_only=True, purpose=purpose, rows=[], supplements=[], evidence={}, errors={},
                   public_pages={METRIC: pages}, attempts=[], needs_web_check=True)
     for page in pages:
@@ -230,36 +343,55 @@ def collect(directory, purpose, day=None, *, url=None, text=None, retrieved=None
                 lines = raw.decode("utf-8-sig").splitlines()
                 fetched = retrieved
             history = page.rstrip("/") == HISTORY
-            row = parse(history_lines(lines) if history else lines, day, spot=spot, secondary=not primary)
-            if (row["period"] > fetched.astimezone(HK).date().isoformat()
-                    or any(datetime.fromisoformat(row[k]) > fetched for k in ("quoted", "published", "released") if k in row)):
-                raise ValueError("observation after retrieval")
+            content = "\n".join(lines).encode()
+            digest = sha256(content).hexdigest()
+            batch = history_rows(lines, day, periods) if history else [parse(lines, day, spot=spot, secondary=not primary)]
+            if compare_text:
+                with compare_text.open("rb") as stream:
+                    cmp_raw = stream.read(markets.LIMIT+1)
+                if len(cmp_raw) > markets.LIMIT:
+                    raise ValueError("oversized comparison text")
+                other = parse(cmp_raw.decode("utf-8-sig").splitlines())
+                if other["period"] > compare_retrieved.astimezone(HK).date().isoformat():
+                    raise ValueError("comparison after retrieval")
+                overlap = parse(history_lines(lines), other["period"])
+                if overlap["value"] != other["value"]:
+                    raise ValueError("TMA market and history disagree")
+                report["overlap"] = dict(source=PAGE, period=other["period"], value=other["value"],
+                                         retrieved=compare_retrieved.isoformat(), sha256=sha256(cmp_raw).hexdigest())
+            if set(times) - {r["period"] for r in batch}:
+                raise ValueError("unmatched TMA time period")
+            batch = [r for r in batch if check_fixing(r, page, digest, fetched, as_of, times)]
+            if not batch or day and batch[0]["period"] != day:
+                raise ValueError("TMA observation after cutoff")
         except markets.ERRORS as exc:
-            report["attempts"].append(dict(url=page, error=str(exc)))
+            report["attempts"].append(dict(url=page, error=type(exc).__name__ if isinstance(exc,OSError) else str(exc)))
             continue
         artifact = Path(directory) / (key + ".txt")
-        content = "\n".join(lines).encode()
         try:
             with artifact.open("xb") as stream:
                 stream.write(content)
         except OSError as exc:
             report["errors"][key] = str(exc)
             break
-        row.update(evidence=key, access="personal-authorized" if primary else "free-anonymous",
-                   source="public" if primary else "secondary", url=page)
-        if primary and row["period"] >= "2024-06-01":
-            row["minimum_delay_hours"] = 24
+        for row in batch:
+            row.update(evidence=key, access="personal-authorized" if primary else "free-anonymous",
+                       source="public" if primary else "secondary", url=page)
         report["evidence"][key] = dict(artifact=str(artifact), sha256=sha256(content).hexdigest(),
                                        url=page, method="GET" if text is None else "manual-text",
                                        retrieved=fetched.isoformat(), processed=datetime.now(timezone.utc).isoformat())
-        report["supplements" if spot else "rows"].append(row)
-        report["needs_web_check"] = spot or bool(row["missing"])
+        report["supplements" if spot else "rows"].extend(batch)
+        report["needs_web_check"] = spot or any(r["missing"] for r in batch) or len(batch) < periods
+        report["shortfall"] = periods - len(batch)
+        if primary:
+            report["time_review"] = [dict(source=page, sha256=digest, period=r["period"], value=r["value"],
+                                          **{k:r.get(k, "") for k in CLOCKS}) for r in batch if r["missing"]]
         break
     if not report["rows"]:
         report["errors"].setdefault(METRIC, "未核实香港定盘，普通离岸即期仅供独立补充")
     if report["needs_web_check"]:
         report["guidance"] = ("先按中国研究流程在浏览器核对 TMA 官网和历史表，可用 --url、--text、--retrieved 导入原文。"
-                              "核实 CNHFIX 报价、公布及实际可得时间，不能用检索时间或最低延迟推算。")
+                              "核实 CNHFIX 报价、公布及实际可得时间。按 time_review 核对 --fixing-times，不能用检索时间或最低延迟推算。")
     return report
 
 
@@ -267,6 +399,11 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--purpose", choices=["personal-education"], required=True)
     cli.add_argument("--output-dir", type=Path, required=True)
+    cli.add_argument("--as-of", type=datetime.fromisoformat, help="zoned availability cutoff")
+    cli.add_argument("--periods", type=int, default=1, help="latest N history columns through --date")
+    cli.add_argument("--compare-text", type=Path, help="market page text for overlapping history date")
+    cli.add_argument("--compare-retrieved", type=datetime.fromisoformat)
+    cli.add_argument("--fixing-times", type=Path, help="reviewed UTC-offset clocks: " + FIXING_FIELDS)
     cli.add_argument("--date", help="exact observation day, YYYY-MM-DD")
     cli.add_argument("--url", help="public republication to try after TMA, or original URL for --text")
     cli.add_argument("--text", type=Path, help="offline UTF-8 visible page text")
@@ -276,8 +413,10 @@ if __name__ == "__main__":
         cli.error("use an existing output directory")
     try:
         result = collect(args.output_dir, args.purpose, args.date, url=args.url, text=args.text,
-                         retrieved=args.retrieved)
-    except ValueError as exc:
+                         retrieved=args.retrieved, periods=args.periods, as_of=args.as_of,
+                         compare_text=args.compare_text, compare_retrieved=args.compare_retrieved,
+                         fixing_times=args.fixing_times)
+    except (ValueError, OSError, csv.Error) as exc:
         cli.error(str(exc))
     print(json.dumps(result, ensure_ascii=False, allow_nan=False))
     sys.exit(2 if result["needs_web_check"] else 0)

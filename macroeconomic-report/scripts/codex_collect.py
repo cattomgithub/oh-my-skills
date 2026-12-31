@@ -17,9 +17,10 @@ from html import escape
 from pathlib import Path
 
 if __package__:
-    from . import jp_rules
+    from . import collection_runtime, jp_rules
     from . import cn_calculate, cn_housing, cn_rules, handoff_checks, handoff_desktop, policy_rules, report_record, validate_report
 else:
+    import collection_runtime
     import jp_rules
     import cn_calculate
     import cn_housing
@@ -41,7 +42,7 @@ HANDOFF_DIRNAME = "codex-handoff"
 EXTRA_ATTR_ALLOWLIST = frozenset({
     "auction", "basis", "bin", "bins", "calendar", "city", "comparable",
     "comparison", "complete", "contract", "cusip", "effective", "end", "event", "exact",
-    "expiry", "prev-expiry", "quote-precision", "selection-day", "selection-no", "trade-no", "open-interest", "positions",
+    "quote-precision", "selection-day", "selection-no", "trade-no", "open-interest", "positions",
     "for", "frozen", "horizon", "id", "input-kind", "item", "maturity",
     "meeting", "method", "n", "panel", "partial", "published", "ranges",
     "sample", "scheduled", "sector", "series", "start", "survey-grade", "target", "tenor",
@@ -229,17 +230,34 @@ def _relevant_refs(codes: list[str], supplements: list[str]) -> list[str]:
 
 
 def _build_cli_prompt(manifest: dict, work_dir: Path) -> str:
+    python, missing = collection_runtime.collector_python()
+    unavailable = f"未通过导入检查的模块有{'、'.join(missing)}。按来源指南回退，不自动安装软件。" if missing else ""
     refs_list = "\n".join(f"- `{ROOT / r}`" for r in manifest["relevant_refs"])
     metrics_str = ", ".join(manifest["expected_metrics"])
     surveys_str = ", ".join(manifest["required_surveys"]) or "无"
     materials = manifest.get("user_materials") or []
     mat_block = "\n".join(f"- `{m}`" for m in materials) if materials else "- 无"
     inactive = manifest.get("inactive_cn_policy") or "无"
+    manifest_path = work_dir / HANDOFF_DIRNAME / "manifest.json"
+    browser_steps = [
+        "所有直连请求、API、认证工具、普通 PDF/Excel 下载及复算留在工作区沙箱内。"
+        "先保存候选，再逐项处理 browser_tasks、attempts 和时间缺口，另存补证结果，不能覆盖已有证据。",
+        "macOS 上需要 Chrome/Playwright 时，首次启动前就单独为该浏览器命令申请沙箱外自动审核"
+        "（shell 工具支持时使用 sandbox_permissions=require_escalated，说明来源、所需指标和临时目录）。"
+        "仅在批准后运行，不对整个任务、解释器或认证工具申请通用放行，不关闭 Chrome 自身沙箱。"
+        "不复用用户配置、会话或登录态。若审核拒绝、外层仍受限、状态不明或启动失败，停止同条件重试。"
+        "记录受阻来源及原因，转已允许的网页工具、公开原件或 --offline 回读。不得绕过拒绝。"
+        "保留其他已核验数据，仍缺项按规则登记暂缺。",
+        f'跨资产仅对需动态核实的指定指标单独运行 "{python}" -B "{ROOT / "scripts/xa_sources.py"}" '
+        f'--manifest "{manifest_path}" --no-vendors --metrics <所需 XA 编号>。'
+        '沿用原期数。XA-IRON 必须优先核查大商所日表，即使已有同花顺候选也要复核。'
+        '如需普通浏览器日表，保存逐日可见行，用 --offline 和每个日期一个 --iron-text 回读。'
+    ]
     vendor = ""
     if manifest["scope"].get("purpose") == "personal-education":
         vendor = (f'\n先读 "{ROOT / "references/vendor-research.md"}" 并按其优先级执行。'
-                  f'运行 "{sys.executable}" -B "{ROOT / "scripts/vendor_sources.py"}" '
-                  f'--manifest "{work_dir / HANDOFF_DIRNAME / "manifest.json"}"，按窗口选 --days、--periods。'
+                  f'运行 "{python}" -B "{ROOT / "scripts/vendor_sources.py"}" '
+                  f'--manifest "{manifest_path}"，按窗口选 --days、--periods。'
                   '保留输出到本次 evidence。routes.futu=primary 的同口径合格值优先用富途，'
                   'supplement 仅补缺或核对，lead 只找原件。原采集器补统计期、版本、分项和缺口。'
                   '已核实的认证数据可直接入账，照录 source、series、attrs，标 secondary、personal-authorized。'
@@ -247,32 +265,43 @@ def _build_cli_prompt(manifest: dict, work_dir: Path) -> str:
                   '22 项调查可用已保存的事前快照，缺样本与方法按各区规则处理。'
                   '中国社融信贷、资金市场、国债、汇率不变。严禁读取凭据或在报告中泄露认证信息。'
                   '跨资产用 xa_sources.py 内置富途/同花顺优先线路，核实交易日、收盘、realized_volatility 和时刻。'
-                  'XA-IRON 自动补同花顺，若落后则用正常 Chrome 的公开日行情回读。')
+                  'XA-IRON 的同花顺候选仅备选，优先核对大商所公开日表。')
         if "US-FEDWATCH" in manifest["expected_metrics"]:
-            vendor += (f'运行 "{sys.executable}" -B "{ROOT / "scripts/fedwatch.py"}" --personal-education '
-                       f'--live --as-of "{validate_report.timestamp(manifest["scope"]["asOf"]).isoformat()}"。'
-                       '优先富途下次会议完整分布，CME 补证或整组回退。')
+            browser_steps.append(
+                '先核 vendor_sources.py 返回的富途下次会议完整分布。'
+                f'CME 单独运行 "{python}" -B "{ROOT / "scripts/fedwatch.py"}" --personal-education '
+                f'--cme-only --live --as-of "{validate_report.timestamp(manifest["scope"]["asOf"]).isoformat()}"。'
+                '按快照规则逐档、逐时点核对，CME 补证或整组回退，不能混用。'
+                '自动读取失败时滚动到官方 Current。另用 --current-file 文件 --as-of 原截止时刻，'
+                '纯文本另传 --expected-ranges，逐档核实零概率端点。')
+        if {"CN-PRIVMFG", "CN-PRIVSVC"} & set(manifest["expected_metrics"]):
+            browser_steps.append("中国民间 PMI 按实际调查月传 --month 和 --as-of。原稿用 --source pmi --offline，"
+                                 "分别传 --manufacturing-url/--manufacturing-file 和 --services-url/--services-file。")
+        if "CN-USDCNH" in manifest["expected_metrics"]:
+            browser_steps.append("TMA 定盘用 cn_tma.py --as-of 原截止时刻。历史表按 --periods 读取，"
+                                 "用 --compare-text 和 --compare-retrieved 核对重合日期，三项时刻用 --fixing-times 核定。")
     europe = ""
     if "references/eu-research.md" in manifest["relevant_refs"]:
-        europe = (f'\n欧洲原始来源运行 "{sys.executable}" -B "{ROOT / "scripts" / "eu_sources.py"}" '
-                  f'--manifest "{work_dir / HANDOFF_DIRNAME / "manifest.json"}"。只将候选输出保存在 evidence。'
-                  '读取 browser_tasks 和 survey_search，按欧洲手册逐项执行回退和补采，重跑 eu_calculate.py。'
-                  'TTF 核实 ICE Endex 月合约日终 Settlement 和两个 LTD。'
+        europe = (f'\n欧洲原始来源运行 "{python}" -B "{ROOT / "scripts" / "eu_sources.py"}" '
+                  f'--manifest "{manifest_path}"。只将候选输出保存在 evidence。'
+                  '读取 browser_tasks 和 survey_search，按欧洲手册逐项执行回退和补采，德意法债检查 coverage，必要时用 --bond-file、--market-times 和 --market-calendar 回读，重跑 eu_calculate.py。'
                   '仅本人 personal-education 可自动采集 Boursorama 意法备选，标 secondary 和 personal-authorized。'
                   + handoff_desktop.EU_FALLBACK)
-    manifest_path = work_dir / HANDOFF_DIRNAME / "manifest.json"
-    markets = (f'\n所有任务都运行 "{sys.executable}" -B "{ROOT / "scripts" / "xa_sources.py"}" '
-               f'--manifest "{manifest_path}"。按窗口设置 --periods，处理候选的时点、缺口和回退任务。'
-               '按 coverage 和 browser_tasks 逐项查原件。核准时刻后可用 --market-times 回读。'
+    markets = (f'\n所有任务都运行 "{python}" -B "{ROOT / "scripts" / "xa_sources.py"}" '
+               f'--manifest "{manifest_path}" --no-browser。按窗口设置 --periods，处理候选的时点、缺口和回退任务。'
+               '按 coverage.expected_last、time_review 和 browser_tasks 逐项查原件。核准时刻和日历后可用 --market-times 与 --market-calendar 回读。'
                + handoff_desktop.XA_RULES)
     if any(m.startswith("GL-") for m in manifest["expected_metrics"]):
         keep_pmi = ("GL-PMI" in manifest["expected_metrics"]
                     and manifest["scope"].get("purpose") == "personal-education")
         pdf_arg = f' --pmi-dir "{work_dir / "evidence"}"' if keep_pmi else ""
-        markets += (f'\n全球先行运行 "{sys.executable}" -B "{ROOT / "scripts" / "gl_sources.py"}" '
-                    f'--manifest "{manifest_path}" --browser{pdf_arg}。检查原件、发布时间和全球合计的全套 input。'
-                    '检查 tariff_review、scfi_history 和 liquidity_coverage。已核准的分量版次可用 --liquidity-times 回读。'
+        markets += (f'\n全球先行运行 "{python}" -B "{ROOT / "scripts" / "gl_sources.py"}" '
+                    f'--manifest "{manifest_path}"{pdf_arg}。检查原件、发布时间和全球合计的全套 input。'
+                    '韩印台目录失败时按 search 定位原件，以 --release-list 或 --offline --file 回读。检查 tariff_review、scfi_history、time_review 和 liquidity_coverage。已核准的分量版次可用 --liquidity-times 回读。'
                     + handoff_desktop.GL_RULES)
+        browser_steps.append(f'全球动态目录或原稿单独运行 "{python}" -B "{ROOT / "scripts/gl_sources.py"}" '
+                             f'--manifest "{manifest_path}" --browser --metrics <所需 GL 编号>。沿用原期数。'
+                             + (f'仅补 GL-PMI 时附加{pdf_arg}。' if keep_pmi else ""))
         if keep_pmi:
             markets += ('阅读保留的官方原稿。已下载的原名 PDF 沿用 --manifest，'
                         '单独传 --offline --metrics GL-PMI --periods 1 --pmi-pdf FILE 回读。')
@@ -283,7 +312,7 @@ def _build_cli_prompt(manifest: dict, work_dir: Path) -> str:
     jp_metrics = sorted(set(manifest["expected_metrics"]) & jp_rules.SPEC.keys())
     if jp_metrics or jp_rules.SUPPLEMENTS.keys() & set(manifest["scope"].get("supplements", [])):
         metric_args = " --metrics " + " ".join(jp_metrics) if jp_metrics else ""
-        japan = (f'\n日本及日本相关跨资产原始来源运行 "{sys.executable}" -B "{ROOT / "scripts" / "jp_sources.py"}" '
+        japan = (f'\n日本及日本相关跨资产原始来源运行 "{python}" -B "{ROOT / "scripts" / "jp_sources.py"}" '
                  f'--manifest "{manifest_path}"{metric_args}。输出留在 evidence。重复来源核实一次、分别入账。'
                  '日本采集器按冻结用途读取本机 e-Stat 和公开 Dashboard。严禁读取、复制或输出密钥及带凭据请求。'
                  '检查 api.rows、api.supplements、api.trade_details 与 api.checks，按原件确认截止时点、基期、修订与冲突。'
@@ -295,6 +324,7 @@ def _build_cli_prompt(manifest: dict, work_dir: Path) -> str:
                  'XA-USDJPY 首选日银 17 时买价，缺口用 ECB 同日同快照 EURJPY ÷ EURUSD。'
                  '按 research 提炼工资、服务价格、两种计价的进口物价及资本开支，避免重复解释日债。'
                  + handoff_desktop.JAPAN_RULES)
+    browser_policy = "\n- ".join(browser_steps)
     return f"""# Macroeconomic Report STEP 2 Data Collection & Quantitative Preprocessing
 
 你正在作为 `macroeconomic-report` 的 **STEP 2 数据采集与定量预处理执行器**（`{TARGET_MODEL}` / `{TARGET_EFFORT}`）。
@@ -318,9 +348,15 @@ def _build_cli_prompt(manifest: dict, work_dir: Path) -> str:
 
 ## 2. 必读规范与可用脚本
 先读取以下参考文档（位于技能目录 `{ROOT}`）：
-{refs_list}{vendor}{markets}{europe}{japan}
+{refs_list}
 
-宿主 Python 为 `{sys.executable}`。优先使用已有依赖环境，运行 Python 脚本时加 `-B`。可运行的官方采集与复算脚本位于 `{ROOT / "scripts"}`（如 `us_sources.py`, `us_calculate.py`, `fedwatch.py`, `cn_sources.py`, `cn_markets.py`, `cn_tma.py`, `cn_calculate.py`, `cn_housing.py`, `policy_data.py`, `policy_math.py`）。
+### 先直连，再按缺口申请浏览器权限（初采、补采、恢复均适用）
+- {browser_policy}
+
+### 按冻结范围执行
+{vendor}{markets}{europe}{japan}
+
+采集和复算统一使用 `"{python}" -B`，包括参考文档中的 python3 示例。{unavailable}可运行的官方采集与复算脚本位于 `{ROOT / "scripts"}`（如 `us_sources.py`, `us_calculate.py`, `fedwatch.py`, `cn_sources.py`, `cn_markets.py`, `cn_tma.py`, `cn_calculate.py`, `cn_housing.py`, `policy_data.py`, `policy_math.py`）。
 
 ## 3. 执行与安全硬约束
 1. **目录隔离**：所有原始下载文件、网页快照、脚本输出 JSON 一律保存在 `{work_dir / "evidence"}`，**严禁修改 `{ROOT}` 下的任何文件**。跨资产行情必须按来源市场当地交易日填 YYYY-MM-DD，核对报价、可得时刻和截止时间。
@@ -981,6 +1017,9 @@ def strip_json_fences(raw_text: str) -> str:
 
 def cmd_detect(args: argparse.Namespace) -> int:
     info = detect_codex(args.codex_bin)
+    python, missing = collection_runtime.collector_python()
+    info.update(collector_python=python, missing_modules=missing,
+                host_macos_sandbox=collection_runtime.macos_sandbox())
     print(json.dumps(info, ensure_ascii=False, indent=2))
     return 0
 

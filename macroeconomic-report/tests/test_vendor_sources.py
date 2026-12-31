@@ -213,6 +213,26 @@ class VendorTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 fedwatch.futu_snapshot(client,NOW)
 
+    def test_vendor_missing_zero_tail_selects_entire_cme_grid(self):
+        client = Mock()
+        snapshot = [dict(meeting_date="2027-01-27", target_range="4.00-4.25%", probability="100")]
+        client.futu.return_value = snapshot,HASH,STAMP
+        text = """Meeting Date Contract Expires
+27 Jan 2027 ZQF7 29 Jan 2027
+Target Rate (bps) Probability(%)
+Now * 1 Day 1 Week 1 Month
+400-425 (Current) 100.0% 100.0% 100.0% 99.0%
+425-450 0.0% 0.0% 0.0% 1.0%
+* Data as of 22 Dec 2026 13:16:04 CT"""
+        with patch.object(fedwatch, "read_page", return_value=(text,["400-425bp","425-450bp"])):
+            result = fedwatch.live(client,cutoff=NOW)
+        self.assertEqual(result["source"],fedwatch.PAGE)
+        self.assertEqual(result["missing_vendor_ranges"],["425-450bp"])
+        self.assertEqual(result["probabilities_pct"]["425-450bp"],"0.0")
+        with patch.object(fedwatch,"read_page",side_effect=ValueError("offline")):
+            with self.assertRaisesRegex(ValueError,"after cutoff"):
+                fedwatch.live(client,cutoff=NOW-timedelta(days=1))
+
     def test_fedwatch_formal_and_clock(self):
         rows = []
         for key,series,value,role in [("W1","400-425bp",20,"input"),("W2","425-450bp",80,"current")]:

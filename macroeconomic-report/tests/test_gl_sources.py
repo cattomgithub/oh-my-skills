@@ -183,6 +183,20 @@ class GlobalTables(unittest.TestCase):
         get.assert_called_once_with(india)
         self.assertEqual(r["rows"][0]["period"], "2026Q1")
 
+    def test_reviewed_release_list_uses_existing_allowlist_and_scope(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root)/"links"
+            motir = MOTIR + "?bbsCdN=2&pageIndex=1"
+            path.write_text(motir+"\n"+INDIA+"#page=1\n")
+            args = ["--metrics", "GL-KRCHIP","GL-INDIA","--release-list",str(path),"--periods","1"]
+            with patch.object(gl, "fetch", side_effect={motir:TRADE.encode(), INDIA:IND.encode()}.__getitem__):
+                data = run(*args)
+            self.assertEqual(data["missing"],[])
+            for bad in (INDIA+"?token=bad", PMI, "https://example.com/file", MOTIR+"?pageIndex=2&private=x"):
+                path.write_text(bad)
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    gl.arguments(args)
+
     def test_directory_failure_does_not_discard_other_metrics(self):
         def fetch(url):
             if url == gl.SCFI:

@@ -427,12 +427,6 @@ def public_source(metric, role, source_type, urls):
             return False
     if any(map(eu_rules.bourse_host, urls)) and metric not in eu_rules.SYMBOLS:
         return False
-    if metric == "EU-TTF":
-        # The calendar documents roll dates. It cannot establish a settlement on its own.
-        calendars = {eu_rules.TFM + "/expiry", eu_rules.EXPIRIES}
-        urls = [u for u in urls if u.split("#", 1)[0].rstrip("/") not in calendars]
-        if not urls:
-            return False
     if metric in eu_rules.LICENSED_ORIGINALS or metric in eu_calculate.BONDS:
         return all(eu_rules.raw_source(metric, source_type, url) for url in urls)
     if metric == "US-EXISTING" and source_type != "secondary":

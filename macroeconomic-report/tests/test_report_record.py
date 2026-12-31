@@ -63,7 +63,7 @@ class RecordTests(unittest.TestCase):
     def test_catalog_and_bare_html_are_still_available(self):
         path = self.directory / "bare.html"
         path.write_bytes(self.base)
-        self.assertEqual(len(self.cli("--catalog", script="validate_report.py").splitlines()), 243)
+        self.assertEqual(len(self.cli("--catalog", script="validate_report.py").splitlines()), 242)
         self.assertIn("0 FAIL", self.cli(path, script="validate_report.py"))
         self.assertEqual(path.read_bytes(), self.base)
         with self.assertRaises(ValueError):

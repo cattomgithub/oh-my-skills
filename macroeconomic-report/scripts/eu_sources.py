@@ -16,9 +16,11 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 if __package__:
+    from . import xa_review
     from . import cn_markets, eu_calculate, eu_markets, eu_rules, eu_surveys, eu_tables, policy_data, policy_rules
     from .policy_tables import csv_rows, day
 else:
+    import xa_review
     import cn_markets
     import eu_calculate
     import eu_markets
@@ -59,8 +61,6 @@ def catalog():
     for code in eu_rules.PMI:
         result[code] = dict(source=cn_markets.PMI_HOME, access="personal-authorized",
                             options=["--pmi-url", "--pmi-file"])
-    result["EU-TTF"] = dict(source=eu_rules.ICE, expiry=eu_rules.TFM + "/expiry",
-                            access="personal-authorized", options=["--ttf-csv", "--ttf-strip", "--ttf-expiries"])
     for code, pair in eu_calculate.PAIRS.items():
         result[code] = dict(inputs=pair, unit="bp", scale=100)
     for code, query in eu_surveys.SOURCES.items():
@@ -131,6 +131,7 @@ class Reader:
         self.issues = {}
         self.evidence = {}
         self.browser_tasks = []
+        self.coverage = {}
 
     def browser(self, codes, url, action, **details):
         active = sorted(set(codes) & self.codes)
@@ -180,8 +181,6 @@ class Reader:
             code = row["metric"]
             if row.get("publication_day") == self.end.isoformat() and not row.get("released"):
                 self.issues[code] = "same-day publication, confirm exact release time against cutoff"
-            if code in eu_calculate.BONDS:
-                self.issues[code] = "verify the quote time or disclose day precision and check availability"
             if row.get("level_only"):
                 row["role"] = "input"
             licensed = code in eu_rules.LICENSED_ORIGINALS or eu_rules.bourse_host(self.evidence[key]["source"])
@@ -328,11 +327,82 @@ class Reader:
                 self.add("bis", self.read("bis", eu_tables.BIS, eu_tables.bis_rate), secondary=True)
                 self.issues["UK-BANK"] = "confirm latest MPC decision, D:GB is a daily level only"
 
+    def review_bonds(self):
+        """Match the exact evidence before joining markets. Never derive across a closed date."""
+        matched, kept = set(), []
+        for row in self.rows:
+            m = row["metric"]
+            if m not in eu_calculate.BONDS:
+                kept.append(row)
+                continue
+            p = row["period"]
+            if self.args.calendar.get(m, {}).get(p, {}).get("state") == "closed":
+                self.issues[m+"/"+p] = "报价与已核休市日冲突，已排除"
+                continue
+            r = xa_review.annotate(row, self.args.times, matched, xa_review.edition(row, self.evidence))
+            if r.get("released") and datetime.fromisoformat(r["released"]) > self.cutoff:
+                self.issues[m+"/"+p] = "该版本在截止后公布，已排除"
+                continue
+            if not r.get("quoted"):
+                r["quote_precision"] = "day"
+            kept.append(r)
+        self.rows = kept
+        for m, _, p, _ in self.args.times.keys()-matched:
+            self.issues[m+"/time/"+p] = "时间补证与原件、数值或版次不匹配"
+
+    def bond_coverage(self):
+        stale = set()
+        for m in sorted(self.codes & eu_calculate.BONDS.keys()):
+            rows = [r for r in self.rows if r["metric"] == m]
+            days = sorted({r["period"] for r in rows})
+            marks = self.args.calendar.get(m, {})
+            due = xa_review.due(marks)
+            last = days[-1] if days else None
+            gaps = [pair for pair in xa_review.gaps(days) if xa_review.unexplained(m, pair, marks)]
+            pending = sorted(r["period"] for r in rows if not r.get("released"))
+            if pending:
+                self.issues[m+"/time"] = "日频报价仍须核实际可得时刻，可用 --market-times 回读"
+            if gaps:
+                self.issues[m+"/gaps"] = "核对缺期、换券和休市日，不能跨日配对"
+            if due and (not last or last < due):
+                stale.add(m)
+                self.issues[m+"/lag"] = f"早于已核应有日期 {due}，只作历史"
+                for row in rows:
+                    row["role"] = "history"
+            elif last and xa_review.unexplained(m, (last, str(self.end)), marks):
+                self.issues[m+"/lag"] = f"候选止于 {last}，核对中间工作日、交易日历和更新滞后"
+            if len(days) < self.args.periods:
+                self.issues[m+"/history"] = f"仅取得 {len(days)}/{self.args.periods} 个交易日"
+            self.coverage[m] = dict(count=len(days), last=last, expected_last=due, gaps=gaps,
+                                    missing_releases=pending, calendar=marks, stale=m in stale)
+            if any(k.startswith(m+"/") for k in self.issues):
+                if not any(m in t["metrics"] for t in self.browser_tasks):
+                    self.browser([m], self.routes[m]["source"], "核对基准券日表、交易日历和实际可得时间。")
+                for t in self.browser_tasks:
+                    if m in t["metrics"]:
+                        t["options"] = ["--market-times FILE", "--market-calendar FILE", "--bond-file METRIC URL FILE"]
+        for m in self.wanted & eu_calculate.PAIRS.keys():
+            pair = eu_calculate.PAIRS[m]
+            if not set(pair) <= eu_calculate.BONDS.keys():
+                continue
+            spreads = [r for r in self.rows if r["metric"] == m]
+            self.coverage[m] = dict(last=max((r["period"] for r in spreads), default=None),
+                                    input_last={a:self.coverage[a]["last"] for a in pair})
+            if stale.intersection(pair):
+                for r in spreads:
+                    r["role"] = "history"
+                self.issues[m+"/lag"] = "基准券分量已确认滞后，共同日仅作历史"
+
     def bonds(self):
-        if "EU-DE10" in self.codes:
+        for code, url, path in self.args.bond_file:
+            key = code + "-reviewed"
+            checked = self.read(key, url, lambda raw: eu_markets.bond_extract(raw, code), path)
+            self.add(key, checked, secondary=eu_rules.bourse_host(url))
+        supplied = {r["metric"] for r in self.rows if r["metric"] in eu_calculate.BONDS}
+        if "EU-DE10" in self.codes - supplied:
             url = eu_markets.BUND_API + f"?format=csv&lang=en&startPeriod={self.start}&endPeriod={self.end}"
             self.add("bund", self.read("bund", url, eu_markets.bund))
-        for code in sorted(self.codes & eu_rules.SYMBOLS.keys()):
+        for code in sorted((self.codes - supplied) & eu_rules.SYMBOLS.keys()):
             primary = {}
             conflicts = set()
             if code == "EU-IT10" and self.args.btp_csv:
@@ -374,27 +444,6 @@ class Reader:
                              "优先核实当期十年基准券日表和换券，缺口再按用途核对具名同口径转引。",
                              fallback=eu_rules.benchmark_url(code) if fallback else None)
 
-    def gas(self):
-        file = self.args.ttf_csv or self.args.ttf_strip
-        if file:
-            expiry_url = eu_rules.TFM + "/expiry" if self.args.ttf_expiries else eu_rules.EXPIRIES
-            pairs = self.read("TFM-LTD", expiry_url, eu_markets.ice_expiries, self.args.ttf_expiries)
-            if not pairs and not self.args.ttf_expiries:
-                pairs = self.read("TFM-LTD-page", eu_rules.TFM + "/expiry", eu_markets.ice_expiries)
-            calendar = dict(pairs) or None
-            if calendar or (self.args.ttf_csv and not self.args.ttf_expiries):
-                rows = self.read("TFM", eu_rules.ICE,
-                                 lambda raw: eu_markets.ttf(raw, calendar, strip=bool(self.args.ttf_strip)), file)
-                self.add("TFM", rows)
-                if calendar and any(r["metric"] == "EU-TTF" for r in self.rows):
-                    return
-        self.issues["EU-TTF"] = "verify ICE Endex EOD settlements and both adjacent LTDs against originals"
-        self.browser(["EU-TTF"], eu_rules.ICE,
-                     "核对 ICE Endex TFM 月合约 Settlement、欧元/MWh、报价和可得时刻，查相邻月份 LTD 和换月。"
-                     "缺到期日查历史原表，缺结算原件查同口径具名转引，不以最后成交代替。",
-                     product=eu_rules.TFM, expiry=eu_rules.TFM + "/expiry",
-                     options=["--ttf-csv", "--ttf-strip", "--ttf-expiries"])
-
     def licensed(self):
         wanted = self.codes & eu_rules.LICENSED_ORIGINALS
         if not wanted:
@@ -402,10 +451,6 @@ class Reader:
         if self.args.purpose != "personal-education":
             for code in wanted:
                 self.issues[code] = "personal authorization not enabled for this scope"
-            return
-        if "EU-TTF" in wanted:
-            self.gas()
-        if not wanted & eu_rules.PMI.keys():
             return
 
         def parse(raw):
@@ -504,9 +549,11 @@ class Reader:
                 method()
             except ERRORS as exc:
                 self.issues[method.__name__] = str(exc)[:180]
+        self.review_bonds()
         self.derive()
+        self.bond_coverage()
         surveys = self.consensus()
-        covered = {r["metric"] for r in self.rows if not r.get("component") and not r.get("level_only")}
+        covered = {r["metric"] for r in self.rows if not r.get("component") and not r.get("level_only") and r.get("role") != "history"}
         missing = sorted(self.codes - covered)
         for metric in self.wanted & (eu_rules.PMI.keys() | set(eu_tables.HICP.values())):
             versions = defaultdict(set)
@@ -524,6 +571,8 @@ class Reader:
                                        searches=eu_surveys.SEARCH[metric])
         return dict(candidate_only=True, purpose=self.args.purpose, as_of=self.cutoff.isoformat(),
                     requested=sorted(self.wanted), rows=self.rows, evidence=self.evidence,
+                    coverage=self.coverage, time_review=xa_review.time_review(
+                        [r for r in self.rows if r["metric"] in eu_calculate.BONDS], self.evidence),
                     missing=missing, issues=self.issues, attempts=self.attempts,
                     surveys=surveys, survey_search=lookups, browser_tasks=self.browser_tasks,
                     needs_web_check=bool(missing or self.issues or self.attempts or lookups or self.browser_tasks))
@@ -554,11 +603,11 @@ def arguments(argv=None):
     cli.add_argument("--ons-csv", nargs=2, metavar=("METRIC", "FILE"), action="append", default=[])
     cli.add_argument("--pmi-url", action="append", default=[], help="official S&P Global release PDF")
     cli.add_argument("--pmi-file", nargs=2, metavar=("URL", "FILE"), action="append", default=[])
+    cli.add_argument("--bond-file", nargs=3, action="append", default=[], metavar=("METRIC","URL","FILE"),
+                     help="reviewed benchmark daily table: series,date,yield_pct")
+    cli.add_argument("--market-times", type=Path, help="checked bond observations: "+xa_review.TIME_FIELDS)
+    cli.add_argument("--market-calendar", type=Path, help="reviewed metric,period,state,source (closed or due)")
     cli.add_argument("--btp-csv", type=Path, help="normalized BMK0200 extract")
-    ttf = cli.add_mutually_exclusive_group()
-    ttf.add_argument("--ttf-csv", type=Path, help="normalized ICE Endex settlement extract including adjacent LTDs")
-    ttf.add_argument("--ttf-strip", type=Path, help="normalized ICE Endex monthly settlements, before roll selection")
-    cli.add_argument("--ttf-expiries", type=Path, help="ICE TFM expiry CSV for --ttf-strip, otherwise fetch official CSV")
     args = cli.parse_args(argv)
     if args.catalog:
         return args
@@ -585,6 +634,23 @@ def arguments(argv=None):
                   else datetime.now(timezone.utc).replace(microsecond=0))
     if not args.as_of or not 1 <= args.periods <= 365:
         cli.error("need a zoned cutoff and 1–365 periods")
+    allowed_bonds = set(args.metrics)
+    for m in set(args.metrics) & eu_calculate.PAIRS.keys():
+        allowed_bonds.update(eu_calculate.PAIRS[m])
+    allowed_bonds.intersection_update(eu_calculate.BONDS)
+    supplied = set()
+    for metric, url, _ in args.bond_file:
+        if (metric not in allowed_bonds or metric in supplied or (metric == "EU-IT10" and args.btp_csv)
+                or not validate_report.is_valid_public_url(url)[0] or not policy_rules.public_route(metric,url)
+                or not (eu_rules.raw_source(metric,"public",url) or (args.purpose=="personal-education"
+                        and eu_rules.bourse_host(url) and eu_rules.raw_source(metric,"secondary",url)))):
+            cli.error("expected unique in-scope official benchmark or authorized Boursorama table")
+        supplied.add(metric)
+    try:
+        args.times = xa_review.read_times(args.market_times, allowed_bonds, args.as_of) if args.market_times else {}
+        args.calendar = xa_review.calendar(args.market_calendar, allowed_bonds, args.as_of)
+    except (OSError, ValueError, ArithmeticError, csv.Error):
+        cli.error("invalid --market-times or --market-calendar bond evidence")
     cutoff_day = args.as_of.astimezone(ZoneInfo("Europe/Brussels")).date()
     args.area = args.area or ("EA21" if cutoff_day.year >= 2026 else "EA20" if cutoff_day.year >= 2023 else "EA19")
     if args.mpc_month and not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", args.mpc_month):
@@ -592,9 +658,7 @@ def arguments(argv=None):
     args.ons_csv = dict(args.ons_csv)
     if not args.ons_csv.keys() <= eu_tables.UK.keys():
         cli.error("use UK-SERVICE or UK-WAGE with --ons-csv")
-    if args.ttf_expiries and not (args.ttf_csv or args.ttf_strip):
-        cli.error("--ttf-expiries requires --ttf-strip or --ttf-csv")
-    if args.purpose != "personal-education" and (args.pmi_file or args.pmi_url or args.ttf_csv or args.ttf_strip):
+    if args.purpose != "personal-education" and (args.pmi_file or args.pmi_url):
         cli.error("licensed sources require personal-education")
     for url in args.pmi_url + [u for u, _ in args.pmi_file]:
         if not cn_markets.PRESS.fullmatch(url):

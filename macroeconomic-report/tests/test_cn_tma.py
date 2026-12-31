@@ -124,6 +124,53 @@ class TmaTests(unittest.TestCase):
         self.assertEqual(result["supplements"][0]["value"], "7.1230")
         self.fetch.assert_not_called()
 
+    def test_history_batch_overlap_and_times_are_bound_to_the_saved_table(self):
+        from hashlib import sha256
+        path = self.directory/"history.txt"
+        page = self.directory/"market.txt"
+        times = self.directory/"times.csv"
+        raw = "USD/CNY(HK) Spot Rate\nDate\n06/01/2026\n05/01/2026\nRate\n7.1200\n7.1240"
+        path.write_text(raw)
+        page.write_text("USD/CNY(HK) Spot Rate\n06/01/2026 7.1200")
+        kwargs = dict(url=tma.HISTORY, text=path, retrieved=WHEN, compare_text=page,
+                      compare_retrieved=WHEN, periods=2)
+        digest = sha256(raw.encode()).hexdigest()
+        def run(receipt=None, cutoff=None):
+            with tempfile.TemporaryDirectory() as d:
+                if receipt is not None:
+                    times.write_text(tma.FIXING_FIELDS+"\n"+receipt+"\n")
+                return tma.collect(Path(d), PURPOSE, **kwargs,
+                                   fixing_times=times if receipt else None, as_of=cutoff)
+        rows = run()
+        self.assertEqual([r["value"] for r in rows["rows"]],["7.1200","7.1240"])
+        self.assertEqual(rows["overlap"]["period"],"2026-01-06")
+        self.assertEqual(rows["time_review"][0]["sha256"],digest)
+        receipt = (f"{tma.HISTORY},{digest},2026-01-06,7.1200,2026-01-06T11:00+08:00,"
+                   "2026-01-06T11:30+08:00,2026-01-07T11:31+08:00")
+        checked = run(receipt)
+        self.assertFalse(checked["rows"][0]["missing"])
+        self.assertTrue(checked["rows"][1]["missing"])
+        self.assertEqual(run(receipt,datetime.fromisoformat("2026-01-07T11:30+08:00"))["rows"][0]["period"],
+                         "2026-01-05")
+        for bad in [receipt.replace(digest,"a"*64), receipt.replace("7.1200","7.1100"),
+                    receipt.replace("01-07T","01-06T"),receipt.replace("01-07T","01-09T")]:
+            self.assertFalse(run(bad)["rows"])
+        page.write_text("USD/CNY(HK) Spot Rate\n06/01/2026 7.2200")
+        self.assertFalse(run()["rows"])
+        self.fetch.assert_not_called()
+
+    def test_dedicated_history_vertical_and_duplicate_dates(self):
+        rows = ["USD/CNY(HK) Spot Rate", "Date | Rate", "05/01/2026 | 7.1200","06/01/2026 | 7.1300"]
+        self.assertEqual(tma.parse(tma.history_lines(rows))["value"],"7.1300")
+        with self.assertRaises(ValueError):
+            list(tma.history_lines([rows[0],"Date 05/01/2026 5/1/2026","Rate 7.1200 7.1200"]))
+
+    def test_history_does_not_fill_an_unpublished_day(self):
+        rows = ["USD/CNY(HK) Spot Rate", "Date 06/01/2026 05/01/2026 02/01/2026", "Rate 7.2100 N/A 7.2200"]
+        self.assertEqual([r["period"] for r in tma.history_rows(rows,None,3)],["2026-01-06","2026-01-02"])
+        with self.assertRaises(ValueError):
+            tma.history_rows(rows,"2026-01-05",2)
+
     def test_wrong_day_and_ambiguous_or_unrelated_rates(self):
         self.fetch.side_effect = [OFFICIAL, OFFICIAL, SPOT]
         result = tma.collect(self.directory, PURPOSE, "2026-01-09")

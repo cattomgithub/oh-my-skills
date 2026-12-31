@@ -220,6 +220,20 @@ class ChinaMarketsTests(unittest.TestCase):
         self.assertEqual(r["access"], "free-anonymous")
         self.assertEqual(r["attempts"]["chinabond"], "offline")
 
+    @patch("scripts.cn_markets.fetch", side_effect=AssertionError("no network for local release"))
+    def test_offline_pmi_time_and_id(self, fetch):
+        path = self.directory / "release.txt"
+        path.write_text(SERVICES)
+        def read(at):
+            return markets.collect("pmi", self.directory, "personal-education", month="2026-01",
+                                   releases={"services":(PDF_URL,path)}, offline=True,
+                                   as_of=markets.datetime.fromisoformat(at))
+        self.assertFalse(read("2026-02-04T01:44Z")["rows"])
+        r, = read("2026-02-04T01:45Z")["rows"]
+        self.assertEqual(r["released"], "2026-02-04T01:45:00+00:00")
+        self.assertEqual(r["period"], "2026-01")
+        fetch.assert_not_called()
+
     def test_monthly_release_not_previous_or_composite(self):
         self.assertEqual(markets.parse_pmi("manufacturing", MFG, "2026-01")["value"], "51.2")
         self.assertEqual(markets.parse_pmi("services", SERVICES)["value"], "52.1")
@@ -228,6 +242,22 @@ class ChinaMarketsTests(unittest.TestCase):
                             "Composite Output", "China General Services PMI registered 57.8. Composite Output")):
             with self.assertRaises(ValueError):
                 markets.parse_pmi("services", invalid, "2026-01")
+
+    def test_china_pdf_order_and_embargo_cross_month(self):
+        for sector in ("services", "manufacturing"):
+            name = f"RatingDog China General {sector.title()} PMI"
+            notice = "News Release Embargoed until 0945 CST 3 January 2027 / 0145 UTC 3 January 2027"
+            title = "December 2026"
+            body = f"© S&P Global {name} {notice} {title} {name} registered 51.2 in December."
+            for s in [body, body.replace(name+" "+notice, notice+" "+name)]:
+                data = markets.parse_pmi(sector, s)
+                self.assertEqual((data["period"], data["released"]), ("2026-12","2027-01-03T01:45:00+00:00"))
+            for bad in [body.replace(title, ""), body.replace(title, "January 2027"),
+                        body.replace("UTC 3 January", "UTC 2 January")]:
+                with self.assertRaises(ValueError):
+                    markets.parse_pmi(sector, bad)
+            with self.assertRaises(ValueError):
+                markets.parse_pmi(sector, body, "2027-01")
 
     def test_services_neutral_mark_before_current_and_prior(self):
         body = ("News Release RatingDog China General Services PMI® April 2026 "

@@ -36,7 +36,7 @@ class MetricTests(unittest.TestCase):
     def test_catalogue_and_source_mapping(self):
         catalog = read_catalogue()
         self.assertEqual(Counter(k.split("-")[0] for k in catalog),
-                         dict(US=66, CN=80, EU=30, UK=3, JP=30, GL=12, XA=22))
+                         dict(US=66, CN=80, EU=29, UK=3, JP=30, GL=12, XA=22))
         self.assertFalse({"US-SPMFG", "US-SPSVC", "CN-SHIBOR", "CN-TSFYTD"} & catalog.keys())
         self.assertLessEqual(SURVEY_METRICS, catalog.keys())
         sources = (ROOT / "references/data-sources-guide.md").read_text().split("### 7.")[1].split("#### 公布前一致预期")[0]
@@ -49,11 +49,11 @@ class MetricTests(unittest.TestCase):
                 codes.extend(line.split("|")[1].split())
         self.assertTrue(set(codes) <= catalog.keys(), set(codes) - catalog.keys())
         self.assertEqual(len(codes), len(set(codes)))
-        self.assertEqual(len(set(codes) - {"CN-TARGET"}), 92)
+        self.assertEqual(len(set(codes) - {"CN-TARGET"}), 91)
 
     def test_global_and_regional_coverage(self):
         # The sample predates the change to the overnight policy instrument.
-        for mode, regions, size in [("global", [], 242), ("region", ["CN", "US"], 167)]:
+        for mode, regions, size in [("global", [], 241), ("region", ["CN", "US"], 167)]:
             with self.subTest(mode=mode):
                 plan = dict(scope(), mode=mode)
                 del plan["metrics"]

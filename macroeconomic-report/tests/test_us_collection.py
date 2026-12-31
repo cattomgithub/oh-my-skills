@@ -34,6 +34,32 @@ Now * 1 Day 1 Week 1 Month
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 parse_current(text.replace(bad, "—"))
 
+    def test_current_file_checks_independent_tail(self):
+        import tempfile
+        from pathlib import Path
+        from scripts.fedwatch import read_current_file
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp)/"current.txt"
+            file.write_text('  - row "400-425 (Current) 100%":\n    - cell "400-425 (Current)"\n'
+                            '  - row "425-450 0%":\n    - cell "425-450"\n')
+            self.assertEqual(read_current_file(file)[1],["400-425bp","425-450bp"])
+            with self.assertRaises(ValueError):
+                read_current_file(file,["400-425bp"])
+            file.write_text("400-425 (Current) 100%")
+            with self.assertRaises(ValueError):
+                read_current_file(file)
+
+    def test_cme_missing_now_cannot_fall_through_to_yesterday(self):
+        from unittest.mock import Mock
+        from scripts.fedwatch import current_grid
+        frame = Mock()
+        visible = frame.locator.return_value
+        visible.inner_text.return_value = "Target Rate (bps) Probability(%) Now Data as of"
+        visible.all_inner_texts.return_value = ["400-425 (Current)"]
+        visible.evaluate_all.return_value = [["400-425 (Current)","","100%"]]
+        with self.assertRaisesRegex(ValueError, "Now cell"):
+            current_grid(frame)
+
     def test_press_releases_and_public_only(self):
         self.assertFalse(public_source("US-EXISTING", "current", "", ["https://fred.stlouisfed.org/"]))
         for m in ("US-EXISTING", "US-MORTGAGE", "XA-SILVER", "XA-GOLD", "XA-COPPER",

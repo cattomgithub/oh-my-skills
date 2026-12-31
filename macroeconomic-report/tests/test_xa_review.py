@@ -125,6 +125,40 @@ class MarketTimingTests(unittest.TestCase):
         self.assertFalse(read(["XA-SILVER"], {metals.WGC:silver}, end=end)["rows"])
         self.assertTrue(read(["XA-SILVER"], {metals.LBMA:silver}, end=end)["rows"])
 
+    def test_same_edition_time_import_and_bounded_fred_window_reuse(self):
+        from hashlib import sha256
+        url, _ = xa.fred_url("XA-IGOAS",date(2025,5,19),2)
+        raw = b"DATE,BAMLC0A0CM\n2025-05-16,0.99\n2025-05-19,1.01\n"
+        with tempfile.TemporaryDirectory() as root:
+            sheet, receipt = Path(root)/"sheet", Path(root)/"time"
+            sheet.write_bytes(raw)
+            records = xa_review.TIME_FIELDS+",sha256\n"+f"XA-IGOAS,BAMLC0A0CM,2025-05-19,101,bp,{url},,2025-05-19T17:00-04:00,"
+            def check(digest):
+                receipt.write_text(records+digest)
+                argv = ["--purpose","personal-education","--offline","--as-of",CUTOFF,"--file",url,str(sheet),
+                        "--periods","1","--metrics","XA-IGOAS","--market-times",str(receipt)]
+                return xa.Reader(xa.arguments(argv)).collect()
+            data = check(sha256(raw).hexdigest())
+            self.assertEqual(data["rows"][0]["source"],url)
+            self.assertFalse(data["time_review"])
+            self.assertTrue(check("f"*64)["time_review"])
+            self.assertNotIn("released",check("f"*64)["rows"][0])
+
+    def test_closure_and_later_due_date_apply_before_current_selection(self):
+        with tempfile.TemporaryDirectory() as root:
+            rate, cal = Path(root)/"file",Path(root)/"calendar"
+            rate.write_bytes(BONDS)
+            argv = ["--offline","--metrics","XA-US10","--file",T,str(rate),"--market-calendar",str(cal),
+                    "--as-of",CUTOFF]
+            cal.write_text(f"metric,period,state,source\nXA-US10,2025-05-19,closed,{T}\n")
+            result = xa.Reader(xa.arguments(argv)).collect()
+            self.assertNotIn("2025-05-19",[r["period"] for r in result["rows"]])
+            cal.write_text(f"metric,period,state,source\nXA-US10,2025-05-19,due,{T}\n")
+            rate.write_bytes(BONDS.replace(b"2025-05-19",b"2025-05-14"))
+            result = xa.Reader(xa.arguments(argv)).collect()
+            self.assertEqual(result["missing"],["XA-US10"])
+            self.assertTrue(all(r["role"]=="history" for r in result["rows"]))
+
     def test_gold_time_cannot_precede_the_pm_auction(self):
         note = f"XA-GOLD,LBMA-GOLD-PM-USD,2026-12-29,1023.50,美元/金衡盎司,{browser.METALS},,2026-12-29T14:59Z"
         files = {browser.METALS:GOLD}

@@ -71,6 +71,57 @@ class IronBrowserTests(TestCase):
             with self.assertRaises(ValueError):
                 browser._collect(None,date(2026,11,30),1)
 
+    def test_compact_dce_columns_preserve_settlement_and_totals(self):
+        from scripts import xa_iron
+        import json
+        prices = "开盘价 最高价 最低价 收盘价 前结算价 结算价 涨跌 涨跌1 成交量 持仓量 持仓量变化 成交额".split()
+        values = "701 702 698 701 700 699 1 -1 12 120 -20 838.8".split()
+        tables = [[prices+[""]],[values,values[-4:]],[["品种名称","合约"]],[["铁矿石","i2701"],["总计",""]]]
+        status = "查询日期：20261230 本年第241个交易日"
+        _, record = browser._parse(status,tables)
+        data = xa_iron.snapshots(json.dumps([record]).encode())[date(2026,12,30)]
+        self.assertEqual(data["contracts"]["i2701"]["settle"], 699)
+        self.assertEqual(data["total"],120)
+        tables[0][0][5] = "收盘价"
+        with self.assertRaises(ValueError):
+            browser._parse(status,tables)
+
+    def test_sidebar_route_and_challenge_stop(self):
+        page = MagicMock()
+        page.url = browser.URL
+        page.goto.return_value.status = 400
+        page.get_by_text.return_value.count.return_value = 0
+        locator = page.locator.return_value
+        locator.wait_for.side_effect = [TimeoutError(), None]
+        frame = locator.element_handle.return_value.content_frame.return_value
+        frame.url = "https://www.dce.com.cn/frontend/dcereport/#/zh/dayFuturesQuotation"
+        self.assertIs(browser.daily_frame(page, TimeoutError), frame)
+        self.assertEqual([c.args[0] for c in page.goto.call_args_list], [browser.URL, browser.DELAYED])
+        self.assertEqual([c.kwargs["name"] for c in page.get_by_role.call_args_list], ["行情统计","日行情"])
+        page.goto.reset_mock()
+        page.goto.return_value.status = 403
+        with self.assertRaisesRegex(ValueError, "restricted"):
+            browser.daily_frame(page, TimeoutError)
+        self.assertEqual(page.goto.call_count, 1)
+
+    def test_visible_iron_table_to_original_book(self):
+        from scripts import xa_iron
+        import tempfile
+        from pathlib import Path
+        rows = ["开盘价 最高价 最低价 收盘价 前结算价 结算价 涨跌 涨跌1 成交量 持仓量 持仓量变化 成交额",
+                "701 702 698 701 700 699 1 -1 12 120 -20 838.8", "12 120 -20 838.8",
+                "品种名称 合约", "铁矿石 i2701", "总计"]
+        text = "查询日期：20261230 本年第241个交易日\n" + "\n".join(f'- row "{line}":' for line in rows)
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root)/"day"
+            path.write_text(text)
+            book = xa_iron.snapshots(xa_iron.visible_csv([path]))
+            self.assertEqual(book[date(2026,12,30)]["contracts"]["i2701"]["settle"],699)
+            for bad in ("前结算价", "持仓量变化", "铁矿石", "总计"):
+                path.write_text(text.replace(bad,"???"))
+                with self.assertRaises(ValueError):
+                    xa_iron.visible_csv([path])
+
     def test_dce_frame_host(self):
         self.assertTrue(browser._dce_frame(browser.URL))
         for bad in ["https://dce.com.cn.example.org/", "http://user@www.dce.com.cn/", "file:///dce.com.cn"]:

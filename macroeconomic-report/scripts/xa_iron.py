@@ -20,7 +20,7 @@ HEADER = ["date", "ordinal", "contract", "open_interest", "settlement", "previou
 REVIEW = ("查大商所行情统计 → 日行情 → 期货 → 铁矿石。逐日核对查询日期、本年第几个交易日、"
           "全部 i 合约及总计。前一交易日持仓最大者优先，并列选近月。"
           "用当日同约结算价。隔离页失败时正常 Chrome 从 162 进入侧栏日行情，查查询日期和全年序号，"
-          "只回读日表。可用 --file 导入连续日表，单日完整表另加 --iron-previous 已核前一交易日。")
+          "只回读日表。可用 --offline 逐日传 --iron-text 导入可见行，或用 --file 导入连续日表，单日完整表另加 --iron-previous 已核前一交易日。")
 
 
 def contract_month(code, day):
@@ -74,6 +74,50 @@ def displayed(day):
         elif name != "铁矿石":
             raise ValueError("select iron ore futures only")
         yield [day["date"], str(day["ordinal"]), code, oi, settle, previous, change]
+
+
+def visible_sheet(text):
+    """Normalize the two visible row groups from one ordinary-browser daily snapshot."""
+    dates = re.findall(r"查询日期\s*[:：]\s*(\d{8})\b", text)
+    numbers = re.findall(r"本年第\s*(\d+)\s*个交易日", text)
+    if len(dates) != 1 or len(numbers) != 1:
+        raise ValueError("expected one DCE trading date and annual ordinal per visible sheet")
+    rows = re.findall(r'^\s*- row "([^"\n]+)"', text, re.M)
+    rows = [line.strip().split() for line in (rows or text.splitlines()) if line.strip()]
+    headers = "开盘价 最高价 最低价 收盘价 前结算价 结算价 涨跌 涨跌1 成交量 持仓量 持仓量变化 成交额".split()
+    if rows.count(headers) != 1 or rows.count(["品种名称","合约"]) != 1 or rows.count(["总计"]) != 1:
+        raise ValueError("expected one DCE price block and one contract block")
+    i, j, k = rows.index(headers), rows.index(["品种名称","合约"]), rows.index(["总计"])
+    prices, contracts = rows[i+1:j-1], rows[j+1:k]
+    if not i < j < k or len(prices) != len(contracts) or not prices or len(rows[j-1]) != 4:
+        raise ValueError("DCE price and contract blocks disagree")
+    day = date.fromisoformat(f"{dates[0][:4]}-{dates[0][4:6]}-{dates[0][6:]}").isoformat()
+    ordinal, = numbers
+    for label, quote in zip(contracts, prices, strict=True):
+        if len(label) != 2 or label[0] != "铁矿石" or len(quote) != len(headers):
+            raise ValueError("wrong DCE product or incomplete price columns")
+        yield [day, ordinal, label[1], quote[9], quote[5], quote[4], quote[10]]
+    total = rows[j-1]
+    yield [day, ordinal, "TOTAL", total[1], "", "", total[2]]
+
+
+def visible_csv(paths):
+    """Keep the original numeric strings and require the usual daily-book checks afterwards."""
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(HEADER)
+    seen = set()
+    for path in paths:
+        with path.open("rb") as stream:
+            raw = stream.read(2_000_001)
+        if len(raw) > 2_000_000 or b"\0" in raw:
+            raise ValueError("invalid DCE sheet size or format")
+        rows = list(visible_sheet(raw.decode("utf-8-sig")))
+        if rows[0][0] in seen:
+            raise ValueError("duplicate DCE date")
+        seen.add(rows[0][0])
+        writer.writerows(rows)
+    return out.getvalue().encode()
 
 
 def snapshots(raw):
@@ -218,7 +262,9 @@ def collect(reader):
     url = next((u for u in SOURCES if u in args.files), URL)
     books = {}
     try:
-        if url in args.files:
+        if args.iron_text:
+            raw = reader.record(url, visible_csv(args.iron_text), method="visible-sheets")
+        elif url in args.files:
             raw = reader.get(url)
         elif args.offline or args.no_browser:
             raise ValueError("need DCE daily sheets or an anonymous browser")

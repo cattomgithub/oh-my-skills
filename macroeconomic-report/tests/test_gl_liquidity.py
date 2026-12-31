@@ -99,6 +99,16 @@ class TestLiquidity(unittest.TestCase):
         self.assertEqual(result["evidence"][g.CBTA]["method"], "file")
         self.assertEqual(len(result["evidence"][g.CBTA]["sha256"]), 64)
 
+    def test_pending_editions_and_stale_common_period_are_explicit(self):
+        result = request({g.CBTA:packet(assets("2025-09")+assets("2025-10", {"CN"}))})
+        info = result["coverage"][g.ASSETS]
+        self.assertEqual((info["latest_component_period"],info["latest_common"]), ("2025-10","2025-09"))
+        self.assertTrue(info["newer_incomplete"])
+        self.assertIsNone(info["latest_fully_timed"])
+        review, = result["time_review"]
+        self.assertEqual(review["sha256"],result["evidence"][g.CBTA]["sha256"])
+        self.assertEqual(review["released"],"")
+
     def test_quarterly_requires_explicit_permission_and_no_common_month(self):
         rows = assets("2025-Q2") + assets("2025-Q3") + assets("2025-09", {"US"})
         self.assertFalse(current(request({g.CBTA: packet(rows)})))

@@ -5,6 +5,7 @@ from html import escape
 from html.parser import HTMLParser
 from pathlib import Path
 import re
+import time
 from urllib.parse import urljoin
 
 if __package__:
@@ -119,13 +120,59 @@ def directory(page):
     return "\n".join(output).encode()
 
 
+def clicked(page, url, link):
+    """Subscribe before View More. A PDF in a new tab has no download event."""
+    from playwright.sync_api import Error
+    if (page.url != DIRECTORY or not PRESS.fullmatch(url)
+            or urljoin(DIRECTORY, link.get_attribute("href") or "") != url):
+        raise ValueError("wrong PMI release link")
+    responses, downloads, children = [], [], []
+
+    def document(response):
+        if response.url == url and response.request.resource_type == "document":
+            responses.append(response)
+
+    def opened(tab):
+        children.append(tab)
+        tab.on("download", downloads.append)
+
+    ctx = page.context
+    ctx.on("response", document)
+    ctx.on("page", opened)
+    page.on("download", downloads.append)
+    try:
+        link.click(timeout=10000)
+        end = time.monotonic() + 20
+        while time.monotonic() < end:
+            if downloads:
+                return download_bytes(downloads[0], url)
+            if responses:
+                response = responses[0]
+                if not response.ok or not response.headers.get("content-disposition", "").lower().startswith("attachment"):
+                    return response_bytes(page, response, url)
+            page.wait_for_timeout(100)
+        raise ValueError("PMI View More produced no verifiable PDF, export the official tab and use --pmi-pdf")
+    except Error as exc:
+        raise ValueError("PMI View More navigation failed, verify and export the original PDF") from exc
+    finally:
+        ctx.remove_listener("response", document)
+        ctx.remove_listener("page", opened)
+        page.remove_listener("download", downloads.append)
+        for child in children:
+            if not child.is_closed():
+                child.close()
+
+
 def press(page, url):
-    """Handle inline PDFs and attachment responses from one anonymous navigation."""
+    """Handle a release from the directory or a single checked permalink."""
     from playwright.sync_api import Error
 
     if not PRESS.fullmatch(url):
         raise ValueError("not an official S&P PMI release")
-    # Chrome can emit the download just before or just after aborting navigation.
+    if page.url == DIRECTORY:
+        link = page.locator(f'a[href$="/{url.rsplit("/", 1)[1]}"]:visible')
+        if link.count() == 1:
+            return clicked(page, url, link)
     downloads = []
     page.on("download", downloads.append)
     try:
@@ -135,20 +182,35 @@ def press(page, url):
             raise
         response = None
     if response is not None:
-        if not response.ok or response.url != url:
-            raise ValueError("PMI release unavailable or redirected")
-        if not response.headers.get("content-disposition", "").lower().startswith("attachment"):
-            data = response.body()
-            # Some Chrome builds return the viewer shell for a successful inline PDF.
-            # Only in that case request the same public resource as a file.
-            if (response.headers.get("content-type", "").lower().split(";")[0] == "application/pdf"
-                    and data.lstrip().lower().startswith(b"<!doctype html>") and b"application/pdf" in data):
-                file = page.request.get(url, max_redirects=0, timeout=25000)
-                if not file.ok or file.url != url:
-                    raise ValueError("PMI PDF unavailable or redirected")
-                data = file.body()
-            return check_pdf(data, url)
+        if not response.ok or response.url != url or not response.headers.get(
+                "content-disposition", "").lower().startswith("attachment"):
+            return response_bytes(page, response, url)
     download = downloads[0] if downloads else page.wait_for_event("download", timeout=10000)
+    return download_bytes(download, url)
+
+
+def response_bytes(page, response, url):
+    from playwright.sync_api import Error
+    if not response.ok or response.url != url:
+        raise ValueError(f"PMI release unavailable or redirected (HTTP {response.status})")
+    mime = response.headers.get("content-type", "").lower().split(";")[0]
+    try:
+        data = response.body()
+    except Error:
+        if mime != "application/pdf":
+            raise
+        data = b""
+    # Only a successful PDF navigation may be re-read from its own public permalink.
+    if mime == "application/pdf" and (not data or (
+            data.lstrip().lower().startswith(b"<!doctype html>") and b"application/pdf" in data)):
+        file = page.request.get(url, max_redirects=0, timeout=25000)
+        if not file.ok or file.url != url:
+            raise ValueError("PMI PDF unavailable or redirected")
+        data = file.body()
+    return check_pdf(data, url)
+
+
+def download_bytes(download, url):
     if download.url != url:
         raise ValueError("unexpected PMI download source")
     # Playwright deletes this temporary download when the isolated context closes.

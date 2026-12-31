@@ -1,12 +1,12 @@
 # 欧洲取数流程
 
-适用于全球、欧元区、英国和涉及其分量的专题。正式目录含 EU 30 项、UK 3 项。四项公布前调查附在原编号下，`EU-SMA-ESTR` 仅为预先冻结的可选专题。
+适用于全球、欧元区、英国和涉及其分量的专题。正式目录含 EU 29 项、UK 3 项。四项公布前调查附在原编号下，`EU-SMA-ESTR` 仅为预先冻结的可选专题。
 
 ## 范围和执行
 
 本人已确认私人、非商业学习研究用途，冻结 `purpose="personal-education"`。授权按来源和角色使用，其他用户、一般用途、其他产品或对外分发不继承。按[富途映射](./vendor-research.md)复用已有认证，优先已指定的高价值项目。其余渠道按下文取数。不得另行登录、传凭据、购买、注册、接受其他服务条款或绕过访问限制。
 
-- 个人获准使用的 S&P Global 欧元区两项 PMI 原稿和 ICE Endex TTF 原件标 `personal-authorized`。
+- 个人获准使用的 S&P Global 欧元区两项 PMI 原稿标 `personal-authorized`。
 - 本人另已取得 Boursorama 网站信息研究用途自动获取许可。仅以此作为 EU-IT10、EU-FR10 的备选，标 `secondary` 和 `personal-authorized`。意法官方数据及其他免费公开转引按各自来源标记。
 - 本人确认获准采集下列四项事前调查。免费公开材料标 `free-anonymous`，依赖个人授权的公开调查仅在对应 `consensus` 行标 `personal-authorized`。这不改变官方实值的访问类型。
 
@@ -61,14 +61,6 @@ HICP 优先查[发布目录](https://ec.europa.eu/eurostat/en/news/euro-indicato
 ## 授权数据和市场报价
 
 - **EU-PMIMFG、EU-PMISVC**　先按调查月查 [S&P Global 新闻稿](https://www.spglobal.com/market-intelligence/en/solutions/products/pmi)。初值同稿，终值分别在制造业和综合报告。逐个传 `--pmi-url "$pdf_url"`，有可选 pypdf 时读取 PDF。找不到链接、直取失败、缺版本或解析异常，采集模型操作浏览器打开标普对应新闻稿，用 `--pmi-file "$pdf_url" "$file"` 读取该稿的 PDF 或 UTF-8 可见原文，保留 UTC 解禁时刻、冠名、调查月份与标题。取制造业总指数 MFG-PMI、服务业商务活动 SVC-ACTIVITY，单位点，vintage=flash 或 final。制造业产出指数、综合产出和前值均不可代用。只按用户授权采集和在私人研究中使用这两项，不默认扩展到全部分项、行业库或其他经济体。
-- **EU-TTF**　按用户授权查 [ICE Endex 日终报告](https://www.ice.com/report/159)、[产品 27996665](https://www.ice.com/products/27996665/Dutch-TTF-Natural-Gas-Futures)及[到期表](https://www.ice.com/products/27996665/Dutch-TTF-Natural-Gas-Futures/expiry)。取荷兰天然气月合约 TFM 的官方日结算价，限本人采集、历史保存、复算和私人报告制图。允许具名公开同口径转引，须经自身许可核验，标 secondary、free-anonymous。现货、普通收盘、最后成交、日合约及其他交易所价格均不能代填。
-- 从获准的 ICE 原件按下列列名整理 CSV 后传 `--ttf-csv "$file"`。这是规范化输入，并非假定交易所原始下载列名。只填真实结算日记录，每日一条。使用 ICE Endex、TFM、EUR/MWh，contract 为 YYYY-MM，日期为 YYYY-MM-DD，quoted 与 released 须有明确时区。prev_expiry 和 expiry 抄取相邻合约的 LTD，不能用最终结算日 FSD。要求前一合约 LTD < 交易日 ≤ 本合约 LTD，节假日查实际到期表。脚本只检查输入是否自洽，仍要回查原表。台账使用 series=TFM、contract、prev-expiry、expiry，单位欧元/MWh。换月单列说明，不把跨合约价差当作同合约涨跌。
-
-```csv
-exchange,symbol,unit,date,contract,settlement,prev_expiry,expiry,quoted,released
-```
-
-有多个月合约时也可以将结算记录按上表去掉 prev_expiry、expiry 两列，传 `--ttf-strip "$file"`。脚本尝试下载 [ICE TFM 到期 CSV](https://www.ice.com/api/productguide/spec/27996665/expiry/csv)，也可用 `--ttf-expiries "$calendar"` 读取同一产品的原表。按 Contract Symbol（例如 Jan27）和 LTD（美国月/日/年）匹配，逐交易日自动选出唯一近月。两种输入都可以提供 `--ttf-expiries`，接受交易所 CSV、网页 HTML 或保留完整表头的竖线、制表符分列文本。逐日表内已有的两个 LTD 必须与提供的表完全相符。仅自洽的日期会标 `expiry_checked=false`，须另核原件，不可视为已核验。可同时附结算原件与到期表链接，到期表不能单独证明价格。`expiry_checked=true` 也只说明完成到期表对照，仍要对照日终报告的 Settlement 栏、合约月、币种、单位和时刻。网页无日终值时继续查允许的同口径转引，保留证据不足的缺口。当前表可能已移除过期合约。相邻月份未覆盖时查历史原件，不能推算或用后月代替。
 
 ## 十年期主权债券
 
@@ -81,6 +73,11 @@ exchange,symbol,unit,date,contract,settlement,prev_expiry,expiry,quoted,released
 | EU-FR10 OAT10 | 先查[法国央行 OAT 档案](https://www.banque-france.fr/fr/publications-et-statistiques/statistiques/taux-et-cours/taux-indicatifs-des-bons-du-tresor-et-oat)。本次最新找到 2024 年 6 月 28 日的单券公告，须核实当期十年基准券。未更新时查 [FRABM10A](https://www.boursorama.com/bourse/taux/cours/2xFRABM10A/)。[TEC 10](https://www.banque-france.fr/fr/statistiques/taux-et-cours/indices-obligataires-2026-12-01)是插值恒定期限，不能代填。 |
 
 [ECB 协调长期利率](https://www.ecb.europa.eu/stats/financial_markets_and_interest_rates/long_term_interest_rates/html/index.en.html)仅提供月均。意法二手行情标 secondary。Boursorama 用 personal-authorized，其他免费匿名同口径转引用 free-anonymous。记录原始市场、数据商和实际页面。Boursorama 的 J−1 页面按 tradeDate 与逐日表核对，provider_clock 不含时区，不直接作为已核报价时刻。快照精度通常高于历史表。另可采用符合使用许可且同口径的公开二手行情，披露时点差异。
+
+### 债券补证
+
+- 官网未覆盖最新日期时，可用 `--bond-file METRIC URL FILE` 回读已核实的日频基准券表，表头 `series,date,yield_pct`。序列严格对应 BUND10、BTP10、OAT10，日期为 YYYY-MM-DD，收益率为百分数。每个编号一份，提供时替代该编号在线表。只用对应官方来源或本人已授权的意法 Boursorama，不能使用 TEC 10。原 BMK0200 导入仍支持，同一编号两条导入路径不可并用。
+- 核查 `coverage` 的末日、间隔、待核时刻及利差两端的末日。按[时间补证与日历](./global-research.md#股指收盘与日历)用 `--market-times` 及 `--market-calendar`，只传原始债券。无时区页面时钟不能移作报价或可得时刻。先剔除截止后及与休市日冲突的原值，再匹配共同日。已证实滞后的行和对应利差保留作历史。
 
 ## 四项复算
 
@@ -110,7 +107,7 @@ EU-GDP 季环比首发、EU-HICP 与 EU-COREHICP 初值同比、UK-BANK 议息�
 
 ## 研究取舍
 
-保持 33 项全量采集、四项复算、事前调查和原置信度规则。以下仅影响日常正文、图表和篇幅，用户指定专题优先。
+保持 32 项全量采集、四项复算、事前调查和原置信度规则。以下仅影响日常正文、图表和篇幅，用户指定专题优先。
 
 - **利率。** DFR 判断政策立场，€STR−DFR 判断短端传导。MRO 和 MRO−DFR 常规只作核验与变动监测，差值调整、框架变化或再融资压力上升时才展开。该利差不能代表整个政策走廊宽度。
 - **预期。** 优先 SMA 的 DFR 中位数、分位区间和会议概率。MRO、MLF 同步平移时合并叙述，保留各期限完整原表。€STR 预期仍为可选专题。

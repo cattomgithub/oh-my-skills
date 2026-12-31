@@ -75,6 +75,8 @@ def allowed(url):
 def edition_times(path, metrics):
     """Bind a checked publication instant to a whole edition, never a month or a rolling URL alone."""
     result = {}
+    if path.stat().st_size > 2_000_000:
+        raise ValueError("oversized liquidity edition list")
     with path.open(encoding="utf-8-sig", newline="") as stream:
         data = csv.reader(stream, strict=True)
         if next(data, None) != ["source", "sha256", "released"]:
@@ -565,7 +567,15 @@ class Reader:
                 self.rows.append(dict(result, id=f"L{len(self.rows)+1}",
                                       role="current" if p == anchor else "history",
                                       retrieved=max(r["retrieved"] for r in inputs)))
-        self.coverage[metric] = dict(latest_common=max(complete, default=None),
+        latest = max(complete, default=None)
+        fully_timed = [p for p in complete if all(self.parts[s][p].get("released")
+                       and self.parts[s][p].get("precision") != "day" for s in names)]
+        frontier = max(all_periods, default=None)
+        if latest and not quarterly and latest < self.end:
+            reasons.append(f"最近完整月 {latest}，与截止前完整自然月 {self.end} 不同，核实发布滞后")
+        self.coverage[metric] = dict(latest_common=latest, latest_fully_timed=max(fully_timed, default=None),
+                                     latest_component_period=frontier, last_completed_month=self.end,
+                                     newer_incomplete=bool(frontier and (not latest or latest < frontier)),
                                      latest_by_series={s: max((p for p in self.parts[s] if p in all_periods),
                                                               default=None) for s in names},
                                      missing_inputs=missing_inputs, undated_series=sorted(undated),
@@ -588,6 +598,17 @@ class Reader:
                                    "--liquidity-times 回读。保留最新完整共同期，缺期不拼接。"))
 
 
+def edition_review(rows, evidence):
+    """Expose one release check per raw edition, even if used by several components."""
+    pending = {}
+    for row in rows:
+        if row["role"] != "input" or (row.get("released") and row.get("precision") != "day"):
+            continue
+        url = row["source"]
+        pending[url] = dict(source=url, sha256=evidence[url]["sha256"], released="")
+    return list(pending.values())
+
+
 def collect(args):
     reader = Reader(args)
     for metric in sorted(BASKETS.keys() & set(args.metrics)):
@@ -599,5 +620,6 @@ def collect(args):
     for url in reader.times.keys() - reader.evidence.keys():
         reader.attempts.setdefault(url, dict(source=url, error="reviewed edition was not loaded"))
     return dict(rows=reader.rows, evidence=reader.evidence, attempts=reader.attempts,
+                time_review=edition_review(reader.rows, reader.evidence),
                 coverage=reader.coverage, comparisons=reader.comparisons,
                 browser_tasks=reader.tasks, issues=reader.issues)

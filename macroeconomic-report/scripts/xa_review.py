@@ -1,15 +1,17 @@
 """Reconcile dated market evidence with already collected quotes and expose coverage."""
 from __future__ import annotations
 
+import re
 from datetime import date, timedelta
 from hashlib import sha256
 from zoneinfo import ZoneInfo
 
 if __package__:
-    from . import global_rules, jp_sources as jp, policy_rules, validate_report as audit
+    from . import global_rules, index_sessions, jp_sources as jp, policy_rules, validate_report as audit
     from .policy_tables import csv_rows
 else:
     import global_rules
+    import index_sessions
     import jp_sources as jp
     import policy_rules
     import validate_report as audit
@@ -34,10 +36,12 @@ def read_times(path, allowed, cutoff):
     end = cutoff.astimezone(NY).date()
     times = {}
     for row in csv_rows(data):
-        if list(row) != TIME_FIELDS.split(","):
+        if list(row) not in [TIME_FIELDS.split(","), (TIME_FIELDS + ",sha256").split(",")]:
             raise ValueError("expected " + TIME_FIELDS)
         metric, series, period, url = key(row)
         day = date.fromisoformat(period)
+        if "sha256" in row and not re.fullmatch("[0-9a-f]{64}", row["sha256"]):
+            raise ValueError("invalid market edition digest")
         if (metric not in allowed or not series or not row["unit"] or period != day.isoformat()
                 or key(row) in times or not audit.is_valid_public_url(url)[0]
                 or not policy_rules.public_route(metric, url)):
@@ -52,13 +56,13 @@ def read_times(path, allowed, cutoff):
                 or metric == "XA-JP10" and release < jp.earliest_jgb(day)):
             raise ValueError("invalid publication or quote time")
         times[key(row)] = dict(value=jp.t.numeric(row["value"]), unit=row["unit"], quote=quote,
-                               release=release, digest=digest)
+                               release=release, digest=digest, edition=row.get("sha256"))
     if not times:
         raise ValueError("empty market timing file")
     return times
 
 
-def annotate(row, times, matched):
+def annotate(row, times, matched, edition=None):
     """Require matching raw values, any existing quote clock and any dated edition."""
     if not times or row.get("source_type") == "derived" or key(row) not in times:
         return row
@@ -66,7 +70,8 @@ def annotate(row, times, matched):
     quote = audit.timestamp(row.get("quoted"))
     release = checked["release"]
     zone = audit.market_zone(row["metric"], [row["source"]], release)
-    if (checked["value"] != jp.t.numeric(row["value"]) or checked["unit"] != row["unit"]
+    if (checked["edition"] and checked["edition"] != edition
+            or checked["value"] != jp.t.numeric(row["value"]) or checked["unit"] != row["unit"]
             or quote and (quote > release or checked["quote"] and quote != checked["quote"])
             or row.get("publication_day") and row["publication_day"] != str(release.astimezone(zone).date())
             or row.get("edition_day") and row["edition_day"] != str(release.astimezone(NY).date())
@@ -85,6 +90,73 @@ def annotate(row, times, matched):
     return out
 
 
+def edition(row, evidence):
+    """Use the provider evidence digest for CLI data and the raw receipt for public data."""
+    return (row.get("attrs", {}).get("evidence-sha256")
+            or evidence.get(row.get("evidence", row.get("source")), {}).get("sha256"))
+
+
+def time_review(rows, evidence):
+    pending = {}
+    for r in rows:
+        if not r.get("source") or r.get("source_type") == "derived":
+            continue
+        if r.get("released") and r.get("precision") != "day":
+            continue
+        record = {k: r.get(k, "") for k in TIME_FIELDS.split(",")}
+        record["released"] = ""  # day upper bounds must not round-trip as observed timestamps
+        if digest := edition(r, evidence):
+            record["sha256"] = digest
+        pending[key(r)] = record
+    return list(pending.values())
+
+
+def calendar(path, allowed, cutoff):
+    """Explicitly reviewed closures or dates due as of the cutoff. No network reads."""
+    if not path:
+        return {}
+    with path.open("rb") as f:
+        raw = f.read(2_000_001)
+    if len(raw) > 2_000_000:
+        raise ValueError("oversized calendar")
+    out = {}
+    for row in csv_rows(raw):
+        if list(row) != ["metric","period","state","source"]:
+            raise ValueError("wrong market calendar columns")
+        m, p, state, url = row.values()
+        day = date.fromisoformat(p)
+        zone = audit.market_zone(m, [url], cutoff)
+        if (m not in allowed or str(day) != p or day > cutoff.astimezone(zone).date()
+                or state not in {"closed","due"} or p in out.get(m, {})
+                or not audit.is_valid_public_url(url)[0] or not policy_rules.public_route(m,url)):
+            raise ValueError("invalid or duplicate market calendar entry")
+        out.setdefault(m,{})[p] = {"state":state, "source":url}
+    if not out:
+        raise ValueError("empty calendar")
+    return out
+
+
+def due(calendar):
+    return max((p for p,x in calendar.items() if x["state"] == "due"), default=None)
+
+
+def unexplained(metric, pair, calendar, sessions=None):
+    start, last = map(date.fromisoformat, pair)
+    start += timedelta(days=1)
+    while start < last:
+        mark = calendar.get(str(start), {}).get("state")
+        if mark == "due":
+            return True
+        if mark != "closed" and start.weekday() < 5:
+            if sessions and min(sessions) <= start <= max(sessions):
+                if start in sessions:
+                    return True
+            elif metric not in index_sessions.CLOSED or index_sessions.session(metric, start) != "CLOSED":
+                return True
+        start += timedelta(days=1)
+    return False
+
+
 class JapanReader(jp.Reader):
     """Check a documented BOJ release before the day-only cutoff in the regional reader."""
     def read(self, url, parser, published=None, **defaults):
@@ -93,7 +165,8 @@ class JapanReader(jp.Reader):
 
         def fx(raw):
             for r in parser(raw):
-                row = annotate(dict(r, source=url, publication_day=str(published)), self.args.times, set())
+                row = annotate(dict(r, source=url, publication_day=str(published)), self.args.times, set(),
+                               sha256(raw).hexdigest())
                 if not row.get("released"):
                     row["published"] = published
                 elif audit.timestamp(row["released"]) > self.args.as_of:
@@ -145,15 +218,28 @@ def coverage(reader, rows):
             info.update({field: series[-1][field] for field in ("edition_day", "next_edition") if field in series[-1]})
             if info.get("next_edition") and info["next_edition"] <= str(reader.end):
                 reader.issues[m+"/next"] = "预告更新日已到，请核实 EIA 有无新版日表，勿以前一版代填"
+        if m in reader.expected_closes:
+            info["expected_last"] = reader.expected_closes[m]
         if m in reader.input_last:
             info["input_last"] = reader.input_last[m]
-        if m in reader.sessions and reader.sessions[m] and info["gaps"]:
-            confirmed = {str(day) for day in reader.sessions[m]}
-            info["gaps"] = [(a, b) for a,b in info["gaps"] if any(a < d < b for d in confirmed)]
+        calendar_rows = reader.args.calendar.get(m, {})
+        if calendar_rows:
+            info["calendar"] = calendar_rows
+        info["gaps"] = [pair for pair in info["gaps"]
+                        if unexplained(m, pair, calendar_rows, reader.sessions.get(m))]
         if info["gaps"]:
             reader.issues[m+"/gaps"] = f"有 {len(info['gaps'])} 段跨工作日间隔，核对休市和缺期，不跨断档连线"
         if info["day_bounds"]:
             reader.issues[m+"/precision"] = "仅核到日期，日末上界不能用于日内判断"
+        info["time_pending"] = bool(info["missing_releases"] or info["day_bounds"])
+        if series:
+            last = max(series, key=lambda r:r["period"])
+            zone = audit.market_zone(m, [last.get("source", jp.ECB)], reader.args.as_of)
+            local_end = reader.args.as_of.astimezone(zone).date()
+            info["age_days"] = (local_end - date.fromisoformat(days[-1])).days
+            if (not info.get("expected_last") and m not in {"XA-OIL", "XA-SPREAD", "XA-SLOPE"}
+                    and unexplained(m, (days[-1], str(local_end)), calendar_rows, reader.sessions.get(m))):
+                reader.issues.setdefault(m+"/lag", f"末期 {days[-1]} 后仍有未核工作日，核休市及版次滞后")
         if info["current"] and not any(k == m or k.startswith(m+"/") for k in reader.issues):
             continue
         route = reader.routes[m]

@@ -9,10 +9,11 @@ from http.client import HTTPException
 from zoneinfo import ZoneInfo
 
 if __package__:
-    from . import global_rules, xa_browser as browser, xa_review
+    from . import global_rules, index_sessions, xa_browser as browser, xa_review
     from .policy_tables import Tables, csv_rows
 else:
     import global_rules
+    import index_sessions
     import xa_browser as browser
     import xa_review
     from policy_tables import Tables, csv_rows
@@ -58,16 +59,29 @@ def observation(metric, day, value, **details):
     return dict(metric=metric, period=day.isoformat(), series=series, value=price(value), unit=unit, **details)
 
 
-def panel(metric, text):
-    """Require the exact price-index panel and a post-close local clock."""
+def csi_values(ticker, previous):
+    """DOM fields are separate. Old visible extracts sometimes join positive change to the level."""
+    pairs = []
+    for i in range(1, len(ticker)):
+        close, change = ticker[:i].strip(), ticker[i:].strip()
+        if (re.fullmatch(AMOUNT, close) and re.fullmatch(rf"[+-]?(?!0\d){AMOUNT}", change)
+                and Decimal(price(close)) - Decimal(price(previous)) == Decimal(change.replace(",", ""))):
+            pairs.append((close, change))
+    if len(set(pairs)) != 1:
+        raise ValueError("index level and daily change disagree or ambiguous CSI fields")
+    return pairs[0]
+
+
+def panel(metric, text, calendar=None):
+    """Require the exact price-index panel and an exchange-specific closing window."""
     text = " ".join(text.split())
     if metric == "XA-CSI300":
-        # On the live page, the two-decimal level and absolute change can be adjacent.
-        if "沪深300指数 (000300)" not in text:
+        if not re.search(r"沪深300指数\s*\(000300\)", text):
             raise ValueError("wrong CSI index")
-        stamp, close, change, previous = single(
-            rf"更新日期[:：]\s*(\d{{4}}-\d\d-\d\d \d\d:\d\d)\s+({CLOSE})\s*"
-            rf"([+-]?{CLOSE})\s*\([+-]?\d+\.\d+%\)\s+昨收[:：]\s*({CLOSE})", text)
+        stamp, ticker, previous = single(
+            rf"更新日期\s*[:：]\s*(\d{{4}}-\d\d-\d\d \d\d:\d\d)\s+([\d., +\-]{{3,50}}?)"
+            rf"\s*\(\s*[+-]?\d+(?:\.\d+)?%\s*\)\s+昨收[:：]\s*({AMOUNT})(?![.,\d])", text)
+        close, change = csi_values(ticker, previous)
         at = datetime.strptime(stamp, "%Y-%m-%d %H:%M").replace(tzinfo=CHI)
         settled = at.strftime("%H:%M") == "15:00"
     else:
@@ -76,10 +90,13 @@ def panel(metric, text):
             rf"Previous Close\s+({CLOSE})\s+Today High\s+({CLOSE})\s+Today Low\s+({CLOSE})\s+"
             r"Updated:\s*(\d{1,2} \w+ \d{4} \d\d:\d\d) HKT", text)
         at = datetime.strptime(stamp, "%d %b %Y %H:%M").replace(tzinfo=HKT)
-        settled = "16:08" <= at.strftime("%H:%M") <= "16:10"
+        start = index_sessions.floor(metric, at.date(), calendar)
+        settled = start <= at.strftime("%H:%M") <= start[:2] + ":10"
         check_range(close, low, high)
     if Decimal(price(close)) - Decimal(price(previous)) != Decimal(change.replace(",", "")):
         raise ValueError("index level and daily change disagree")
+    if index_sessions.session(metric, at.date(), calendar) == "CLOSED":
+        raise ValueError("index quote on a closed day")
     return at, close if settled else None
 
 
@@ -95,7 +112,7 @@ def check_range(close, low, high):
         raise ValueError("close outside daily range")
 
 
-def index_rows(raw, metric):
+def index_rows(raw, metric, calendar=None, as_of=None):
     """Read official visible text plus dated tooltips or checked closing-value exports."""
     if metric not in INDEXES:
         raise ValueError("expected a price index")
@@ -109,9 +126,10 @@ def index_rows(raw, metric):
             yield observation(metric, day, row["close"], basis="官网价格指数收盘，核对日表时间")
         return
     snapshot, *points = text.split(browser.TOOLTIP)
-    at, close = panel(metric, snapshot)
+    at, close = panel(metric, snapshot, calendar)
     if close:
         yield observation(metric, at.date(), close, quoted=at.isoformat(), basis="官网价格指数收盘候选，保留页面更新时点")
+    observed = {}
     for point in points:
         label = " ".join(point.split())
         if metric == "XA-CSI300":
@@ -124,10 +142,24 @@ def index_rows(raw, metric):
             day, value = single(rf"^(\d{{1,2}}-\d{{1,2}}-\d{{4}}) Hang Seng Index ({CLOSE})$", label)
             day = datetime.strptime(day, "%d-%m-%Y").date()
         # The last plotted point may still be intraday. Require the dated panel for it.
-        if day == at.date() and close and price(value) != price(close):
+        if day == at.date() and close and Decimal(price(value)) != Decimal(price(close)):
             raise ValueError("latest chart point disagrees with closing panel")
         if day < at.date():
+            observed[day] = Decimal(price(value))
             yield observation(metric, day, value, basis="官网一年期图表逐日提示框，核对收盘及发布时间")
+    # Some 1Y charts stop one session early. Use only the explicit Previous Close
+    # field from a completed, in-scope panel and a confirmed adjacent session.
+    if metric == "XA-HSI" and close and as_of and at <= as_of:
+        previous = index_sessions.expected(metric, at.replace(hour=0, minute=0), calendar)
+        if (index_sessions.session(metric, previous, calendar) != "UNKNOWN"
+                and index_sessions.session(metric, at.date(), calendar) != "UNKNOWN"):
+            level = single(rf"Previous Close\s+({CLOSE})\s+Today High", " ".join(snapshot.split()))
+            if previous in observed:
+                if observed[previous] != Decimal(price(level)):
+                    raise ValueError("HSI tooltip and Previous Close disagree")
+                return
+            yield observation(metric, previous, level, panel_at=at.isoformat(),
+                              basis="恒指公司收市面板 Previous Close，按核实的前一交易日归属，另核发布时间")
 
 
 def matching_tables(page, header):
@@ -208,13 +240,18 @@ def move(raw, eod=False):
             yield observation("XA-MOVE", day, row[col], basis=f"{source} 转引 ICE MOVE 收盘点位")
 
 
-def by_cutoff(rows, as_of):
+def by_cutoff(rows, as_of, calendar=None):
     # A later download may include the cutoff day's final close even when the
     # task was frozen before settlement. These bounds never establish release.
-    schedule = {"XA-CSI300": (CHI, "15:00"), "XA-HSI": (HKT, "12:08"),
-                "XA-COPPER": (LON, "12:35")}
+    schedule = {"XA-COPPER": (LON, "12:35")}
     for row in rows:
         zone, clock = schedule.get(row["metric"], (LON, row.get("auction_local")))
+        if row["metric"] in INDEXES:
+            day = date.fromisoformat(row["period"])
+            if index_sessions.session(row["metric"], day, calendar) == "CLOSED":
+                raise ValueError("index quote on a closed day")
+            zone = HKT if row["metric"] == "XA-HSI" else CHI
+            clock = index_sessions.floor(row["metric"], day, calendar)
         cutoff = as_of.astimezone(zone)
         if (clock and cutoff.date().isoformat() == row["period"] and cutoff.strftime("%H:%M") < clock
                 and not row.get("quoted")):
@@ -222,7 +259,7 @@ def by_cutoff(rows, as_of):
         yield row
 
 
-def read(reader, url, parser, *, render=False, secondary=True):
+def read(reader, url, parser, *, render=False, secondary=True, calendar=None):
     try:
         args = reader.args
         if render and url not in args.files and not args.offline and not args.no_browser:
@@ -237,7 +274,7 @@ def read(reader, url, parser, *, render=False, secondary=True):
             if url in (browser.CSI, browser.HSI) and url not in args.files:
                 raise ValueError("dynamic index page requires browser or saved evidence")
             raw = reader.get(url)
-        n = reader.add(url, by_cutoff(parser(raw), args.as_of), secondary=secondary)
+        n = reader.add(url, by_cutoff(parser(raw), args.as_of, calendar), secondary=secondary)
         if not n:
             raise ValueError("no eligible quotes")
         return n
@@ -252,7 +289,9 @@ def collect(reader):
         return
     for metric in sorted(codes & INDEXES):
         url = SOURCES[metric]
-        count = read(reader, url, lambda raw: index_rows(raw, metric), render=True, secondary=False)
+        calendar = reader.sessions.get(metric)
+        count = read(reader, url, lambda raw: index_rows(raw, metric, calendar, args.as_of), render=True,
+                     secondary=False, calendar=calendar)
         if count < args.periods:
             reader.browser_tasks.append(dict(metrics=[metric], source=url,
                 action=f"核对官网收盘与休市日。可用 --file 导入核准的 series,date,close CSV，代码 {SPECS[metric][0]}。"))

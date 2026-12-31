@@ -41,6 +41,8 @@ class Readers(unittest.TestCase):
     def test_full_routes(self):
         codes = {c for c in validate_report.read_catalogue() if c.startswith(("EU-", "UK-"))}
         self.assertEqual(set(eu.catalog()), codes)
+        self.assertEqual(len(codes), 32)
+        self.assertEqual(eu_rules.LICENSED_ORIGINALS, set(eu_rules.PMI))
         self.assertEqual({k for k, v in eu.catalog().items() if "survey" in v}, codes & validate_report.SURVEY_METRICS)
         self.assertEqual({k for k, v in eu.catalog().items() if "access" in v}, eu_rules.LICENSED_ORIGINALS)
         self.assertEqual({k for k, v in eu.catalog().items() if v.get("secondary_access")=="personal-authorized"},
@@ -108,17 +110,6 @@ class Readers(unittest.TestCase):
             with self.assertRaises(ValueError):
                 list(mk.pmi(bad))
 
-    def test_ttf_with_adjacent_contract_dates(self):
-        csv = ("exchange,symbol,unit,date,contract,settlement,prev_expiry,expiry,quoted,released\n"
-               "ICE Endex,TFM,EUR/MWh,2026-12-30,2027-01,31.570,2026-11-27,2026-12-30,"
-               "2026-12-30T16:00+01:00,2026-12-30T17:00+01:00\n")
-        self.assertEqual(list(mk.ttf(csv.encode()))[0]["value"], "31.570")
-        for old, new in [("TFM","TTF"), ("EUR/MWh","USD/MWh"), ("2027-01","2027-02"),
-                         ("2026-12-30,2027", "2026-12-31,2027"), ("17:00", "15:00")]:
-            with self.assertRaises(ValueError):
-                list(mk.ttf(csv.replace(old,new).encode()))
-        self.assertTrue(eu_rules.ttf_window("2026-12-31","2027-02","2026-12-30","2027-01-28"))
-
     def test_benchmark_strict_country_and_frequency(self):
         self.assertEqual(list(mk.benchmark(snapshot(), "EU-IT10", False))[0]["period"], "2026-12-28")
         for bad in [snapshot("FRA"), snapshot().replace(b'RTE', b'FUT')]:
@@ -128,20 +119,6 @@ class Readers(unittest.TestCase):
         self.assertEqual(list(mk.official_btp(raw))[0]["series"], "BTP10")
         with self.assertRaises(ValueError):
             list(mk.official_btp(raw.replace(b"BMK0200", b"BMK0100")))
-
-    def test_contract_strip_selects_exact_month_after_ltd(self):
-        dates = (b"Contract Symbol,FTD,LTD (Last Trade Date),FSD\n"
-                 b"Dec26,,11/27/2026,11/30/2026\nJan27,,12/30/2026,12/31/2026\nFeb27,,01/28/2027,01/29/2027\n")
-        strip = "exchange,symbol,unit,date,contract,settlement,quoted,released\n"
-        for when in ["2026-12-30", "2026-12-31"]:
-            for month, price in [("2027-01", 25), ("2027-02", 27)]:
-                strip += f"ICE Endex,TFM,EUR/MWh,{when},{month},{price},{when}T17:00+01:00,{when}T18:00+01:00\n"
-        calendar = dict(mk.ice_expiries(dates))
-        rows = list(mk.ttf(strip.encode(), calendar))
-        self.assertEqual([(r["contract"], r["value"]) for r in rows], [("2027-01","25"),("2027-02","27")])
-        del calendar["2027-01"]
-        with self.assertRaises(ValueError):
-            list(mk.ttf(strip.encode(), calendar))
 
     def test_italian_conflict_and_latest_common_date(self):
         def fetch(url):
@@ -192,9 +169,9 @@ Bank of England – Bank Rate 4.00 January 5, 2024 4.25 4.50"""
 
     @patch.object(eu, "fetch", side_effect=OSError("offline"))
     def test_subscope_failures_and_cutoff(self, get):
-        r = run("--metrics", "EU-ESTR-DFR", "EU-TTF", "EU-PMIMFG")
+        r = run("--metrics", "EU-ESTR-DFR", "EU-PMIMFG")
         self.assertEqual(get.call_count, 2)
-        self.assertEqual(set(r["missing"]), {"EU-ESTR-DFR","EU-ESTR","EU-DFR","EU-TTF","EU-PMIMFG"})
+        self.assertEqual(set(r["missing"]), {"EU-ESTR-DFR","EU-ESTR","EU-DFR","EU-PMIMFG"})
         self.assertTrue(r["needs_web_check"])
         self.assertNotIn("EU-SMA-ESTR", r["requested"])
 

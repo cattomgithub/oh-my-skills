@@ -8,7 +8,7 @@
 
 ```sh
 python3 -B "$skill_dir/scripts/vendor_sources.py" --manifest "$manifest" --days 90 --periods 6 --upcoming 14 > vendor.json
-python3 -B "$skill_dir/scripts/xa_sources.py" --manifest "$manifest" --periods 23 > markets.json
+python3 -B "$skill_dir/scripts/xa_sources.py" --manifest "$manifest" --periods 23 --no-browser > markets.json
 ```
 
 - `vendor_sources.py --catalog` 无网络，列出优先级及可用 ID。根据观察窗口选择 1–366 个回查日和 1–100 条历史观测。年度长窗口按证据需要另查原始数据。日历一次最多 31 天、每页至多 100 条，沿 page_flag 翻至 completed。失败、限流重试后仍超额、缺列、口径变化时查 `issues`、`fallback` 和待核行。needs_period 列出仍需绑定统计期的编号。退出码 2 保留成功候选。退出码 0 也须核验。
@@ -30,7 +30,7 @@ python3 -B "$skill_dir/scripts/xa_sources.py" --manifest "$manifest" --periods 2
 
 ## 政策、预期及历史时点
 
-1. US-FEDWATCH 优先富途 `macro-fed-watch-target-rate`。执行 `fedwatch.py --personal-education --live --as-of "$iso_cutoff"` 核下一次 FOMC 会议及原始全部档位。保留零概率与精度，逐档 %，不补零或归一化。CME Current 负责补证和整组回退，单独诊断用 `--cme-only`。原报价时间能核实才写 quoted。只有在截止前已经观测到同口径完整富途分布时，允许用平台观测快照，省略 quoted，写 observed 和同一时刻的 released，basis 明示“富途观测，原报价时刻未披露”。不得将观测伪称 CME 报价、回填较早的截止时点或用于分钟级事件归因。若两路时间不同，数值相同也不能移植时间。没有来源报价、又在任务冻结后才发起的查询仅作检索线索，优先寻找此前留存的快照或截止前 CME 记录。用 vendor_sources.py 的 --snapshot 回读旧任务中截止前已存的完整观测，核实为待议会议才可用。核过完整档位才写 complete=true。所有档使用同一响应摘要、纽约日期和 meeting，series 为本档、ranges 为完整列表，最大档作 current，并列取低档。
+1. US-FEDWATCH 优先富途 `macro-fed-watch-target-rate`。从 `vendor_sources.py` 的 `policy.US-FEDWATCH` 核下一次 FOMC 会议及全部档位。按[浏览器补证](./codex-data-pipeline.md#浏览器补证)单独执行 `fedwatch.py --personal-education --cme-only --live --as-of "$iso_cutoff"`，不对认证 CLI 一起提权。保留零概率与精度，逐档 %，不补零或归一化。CME Current 负责补证和整组回退，单独诊断用 `--cme-only`。原报价时间能核实才写 quoted。只有在截止前已经观测到同口径完整富途分布时，允许用平台观测快照，省略 quoted，写 observed 和同一时刻的 released，basis 明示“富途观测，原报价时刻未披露”。不得将观测伪称 CME 报价、回填较早的截止时点或用于分钟级事件归因。若两路时间不同，数值相同也不能移植时间。没有来源报价、又在任务冻结后才发起的查询仅作检索线索，优先寻找此前留存的快照或截止前 CME 记录。用 vendor_sources.py 的 --snapshot 回读旧任务中截止前已存的完整观测，核实为待议会议才可用。核过完整档位才写 complete=true。所有档使用同一响应摘要、纽约日期和 meeting，series 为本档、ranges 为完整列表，最大档作 current，并列取低档。
 2. 美联储与纽约联储原件用于政策、有效日、历史 SEP、资金分位及更正。富途补上下限、IORB、EFFR 和 WALCL。1003000013 仅核日度上限，决议用 77。IORB 写 effective。WALCL 只用周三美元金额，换算百万美元。富途点阵图只按核过 SEP 版次的完整年份计 COUNT 和 bin，逐年保留人数及 bins。联储原表补长期档、版次和缺年。统计量按原规则复算。
 3. 目录 22 项预期使用映射表中 survey=yes 的 25 个事件类型。查 `consensus_snapshots`，只存实际值为空且预测已在公布前出现的事件。observed 是观测上界，scheduled 是该事件计划时间。用 `--snapshot 之前的vendor.json` 再读事前证据，必须同一 ID、事件时刻、统计期和序列。pending=true 仅表示晚于本次截止，留供以后复核。事后的 consensus、predict_value 和 previous 不足以证明事前预期。继续查具名原调查，保留分歧。中国仍要求样本、方法与冻结时刻，日本 B 级仅作预期，A 级方可算预期差。不可用本机保存时间冒充调查冻结时刻。
 

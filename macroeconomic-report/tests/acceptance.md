@@ -9,7 +9,17 @@ PYTHONDONTWRITEBYTECODE=1 MACRO_BROWSER_SKILL="$HOME/.codex/skills/design-taste-
   .venv/bin/python3 -B -m unittest discover -s macroeconomic-report/tests -p 'test_*.py' -v
 ```
 
-不设置 `MACRO_BROWSER_SKILL` 时会跳过七项浏览器检查。完整验收要求这些检查实际运行。测试使用[合成研究材料](fixtures/source.txt)及[报告样本](report_samples.py)，所有数字、机构和观测时间均为虚构。样本中的网址用于检查格式。
+macOS 上按[浏览器补证](../references/codex-data-pipeline.md#浏览器补证)在获准的沙箱外运行完整测试。未设置 `MACRO_BROWSER_SKILL` 时会跳过七项报告浏览器检查和三项隔离 Chrome 采集检查。采集检查使用 Playwright、pypdf 和本地合成样本，覆盖下载清理、附件与新标签页预览及惰性加载的嵌入表格。完整验收要求这些检查实际运行。测试使用[合成研究材料](fixtures/source.txt)及[报告样本](report_samples.py)，所有数字、机构和观测时间均为虚构。样本中的网址用于检查格式。
+
+## 2026-12-31 浏览器采集与证据回读
+
+在 `66cab8c` 及本机工作树基础上，完整回归 476 项通过，0 失败、0 跳过。当前目录共 242 个编号，欧元区 29 项、英国 3 项。逐行核对仅移除原欧洲天然气近月价格，其他编号和顺序不变。下列记录以当次实测为准，更早章节的数量属于对应版本。
+
+- 独立诊断以北京时间 15:38 为截止样本。沪深 300 和恒指各取得 23 期，半日收盘与末日正确，扣除已核休市后无缺口。中国民间两份原始 PDF 不调整文本层顺序即可得到正确调查月及 UTC 解禁时刻。
+- 印度官方目录能自动定位实际 GDP。韩国目录、台湾和标普的部分入口仍可能关闭连接、超时或拒绝访问。已核实标普全球及欧元区原稿、韩国发布、台湾美元产品表可分别按原件回读。
+- CME 和大商所隔离页未完成实网自动取数。普通浏览器已保存的 Current 表保留零档，大商所三张完整日表成功选约并复算两期。使用合成数据另测空 Now 列、紧凑报价列和侧栏回退。
+- 香港定盘历史五日与行情页重合日一致，缺少三项精确时间，仍需补证。两项 FRED 利差在缩短回读期数后保持原查询与来源时间匹配。欧洲主权债、全球流动性已检查共同期、缺失分量、日级精度和版次待核清单。
+- 只验证采集、回读、复算和现有测试中的报告验收。未生成真实宏观研报，未将个人研究原件或报价作为仓库测试夹具。
 
 ## 全球先行与跨资产补证和正文取舍
 
@@ -91,7 +101,6 @@ jp=macroeconomic-report/scripts/jp_sources.py
 
 - [ECB 官方目录](https://www.ecb.europa.eu/stats/ecb_surveys/sma/html/all-releases.en.html)从 2021 年 6 月至 2026 年 12 月共 45 轮。全部读到政策利率及 €STR 路径。核对 2022 年 2 月问卷标签、2025 年 4 月实际发布日与 2026 年 7 月文件名差异。[2023 年 9 月](https://www.ecb.europa.eu/stats/ecb_surveys/sma/shared/pdf/ecb.smar230918_september.en.pdf#page=6)的两次变动不可充当未来两次会议。[10 月起](https://www.ecb.europa.eu/stats/ecb_surveys/sma/shared/pdf/ecb.smar231030_october.en.pdf#page=6)共 26 轮会议分布，52 组各 11 档，概率合计均在原表舍入容差内。
 - 经浏览器导出的 S&P Global 2026 年 4 月三份新闻稿，解析出制造业和服务业各自初终值。英国三项官方网页可打开，按 MPC 和 ONS 公开文本片段验证补录。脚本的官方直连仍有 403。四项事前调查在 Scotiabank 有匹配样本，另用 MNI 历史预览验证总体与核心通胀调查。Boursorama 意法备选行情按个人授权复测，核对访问类型和同日配对。
-- 按 [ICE 月合约规则](https://www.ice.com/products/27996665/Dutch-TTF-Natural-Gas-Futures)及[到期页](https://www.ice.com/products/27996665/Dutch-TTF-Natural-Gas-Futures/expiry)核对 TFM、单位和相邻月份 LTD 字段。日终报告直连和浏览器访问受限，未核实真实结算价。结算、错列、到期日冲突及换月仅用合成价格测试。以上为分来源验证，未执行完整模型采集、Desktop 会话或当期研报交付。
 
 ## 欧洲采集与复算
 
@@ -99,7 +108,7 @@ jp=macroeconomic-report/scripts/jp_sources.py
 
 另行联网检查来源可用性，不将真实报价或授权原件写入测试夹具。首轮 28 个正式编号得到候选数据。按 EU 与 UK 冻结清单复测，使用公开原文补充两项 ONS 时间序列、英格兰银行决议以及 2026 年 4 月 PMI 初终值后，33 项中有 32 项取得样例。四项预期从三份有日期的周报中解析。2026 年 12 月 SMA 三条政策路径及可选 €STR 路径均有样例，前两次会议各 11 档。意法用具名二手行情，报价时刻与时区仍须逐日复核。不同月份样例不代表当期完整覆盖。
 
-本次未能直接下载 ICE 日终报告和到期 CSV，TTF 仅用合成数据测试结算、合约选择与换月。意大利央行 BMK0200 只核实官方口径，导入用合成数据。未启动真实 STEP 2 模型或 Desktop 人工交接。
+意大利央行 BMK0200 只核实官方口径，导入用合成数据。未启动真实 STEP 2 模型或 Desktop 人工交接。
 
 ## 公开研报、正文脚注与置信度回归
 

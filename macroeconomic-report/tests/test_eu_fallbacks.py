@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from test_eu_sources import eu, eu_rules, eu_surveys, mk, release, run, snapshot, table, tables
+from test_eu_sources import eu, eu_rules, eu_surveys, mk, release, run, snapshot, table
 from scripts import policy_data
 
 
@@ -87,14 +87,13 @@ class Fallbacks(unittest.TestCase):
                 get.assert_not_called()
 
     @patch.object(eu, "fetch", side_effect=OSError("offline"))
-    def test_pmi_and_ttf_browser_tasks_do_not_leak_to_general(self, get):
-        codes = ("--metrics","EU-PMIMFG","EU-PMISVC","EU-TTF")
+    def test_pmi_browser_tasks_do_not_leak_to_general(self, get):
+        codes = ("--metrics","EU-PMIMFG","EU-PMISVC")
         self.assertEqual(run(*codes)["browser_tasks"], [])
         link = "https://www.pmi.spglobal.com/Public/Home/PressRelease/" + "7"*32
         result = run(*codes,"--purpose","personal-education","--pmi-url",link)
         jobs = {j["metrics"][0]: j for j in result["browser_tasks"]}
         self.assertEqual(jobs["EU-PMISVC"]["retry"],[link])
-        self.assertIn("LTD",jobs["EU-TTF"]["action"])
         text = release()
         split = text.index("March 2026 Flash")
         reordered = (text[split:] + " " + "detail "*500 + text[:split]).replace(
@@ -103,20 +102,36 @@ class Fallbacks(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(mk.pmi(reordered.replace("Eurozone Manufacturing PMI(3)", "Eurozone Manufacturing Output Index")))
 
-    def test_ttf_cross_checks_both_dates_from_exchange_table(self):
-        data = [["Contract Symbol", "LTD (Last Trade Date)", "FSD"],
-                ["Jan27","12/30/2026","12/31/2026"],["Feb27","1/28/2027","1/29/2027"]]
-        cal = dict(mk.ice_expiries(table(data)))
-        self.assertEqual(cal,dict(mk.ice_expiries("\n".join(" | ".join(r) for r in data).encode())))
-        raw = (b"exchange,symbol,unit,date,contract,settlement,prev_expiry,expiry,quoted,released\n"
-               b"ICE Endex,TFM,EUR/MWh,2026-12-31,2027-02,42,2026-12-30,2027-01-28,"
-               b"2026-12-31T17:00+01:00,2026-12-31T18:00+01:00\n")
-        self.assertTrue(list(mk.ttf(raw,cal))[0]["expiry_checked"])
-        for old, new in ((b"2026-12-30",b"2026-12-29"),(b"2027-01-28",b"2027-01-29")):
-            with self.assertRaisesRegex(ValueError,"disagrees"):
-                list(mk.ttf(raw.replace(old,new),cal))
-        with self.assertRaises(ValueError):
-            list(mk.ice_expiries(table(data+[data[-1]])))
+    @patch.object(eu, "fetch", side_effect=AssertionError("reviewed samples need no HTTP"))
+    def test_bond_edition_calendar_and_spread_reconciliation(self, get):
+        from hashlib import sha256
+        with tempfile.TemporaryDirectory() as root:
+            opts = ["--purpose","personal-education","--metrics","EU-FRSPREAD","--periods","1"]
+            timing = Path(root)/"times"
+            dates = Path(root)/"calendar"
+            rows = ["metric,series,period,value,unit,source,quoted,released,sha256"]
+            for code, key, value, url in [
+                ("EU-FR10","OAT10","3.55",eu_rules.benchmark_url("EU-FR10")),
+                ("EU-DE10","BUND10","2.25","https://www.bundesbank.de/en/statistics/")]:
+                p = Path(root)/code
+                p.write_text(f"series,date,yield_pct\n{key},2026-12-29,{value}\n")
+                opts += ["--bond-file",code,url,str(p)]
+                rows.append(f"{code},{key},2026-12-29,{value},%,{url},,2026-12-29T18:30+01:00,"
+                            +sha256(p.read_bytes()).hexdigest())
+            first = run(*opts)
+            self.assertEqual(len(first["time_review"]),2)
+            timing.write_text("\n".join(rows))
+            opts += ["--market-times",str(timing)]
+            second = run(*opts)
+            self.assertFalse(second["missing"] or second["time_review"])
+            spread, = [r for r in second["rows"] if r["metric"]=="EU-FRSPREAD"]
+            self.assertEqual(spread["released"],"2026-12-29T18:30:00+01:00")
+            timing.write_text("\n".join(rows).replace("3.55","3.56"))
+            self.assertTrue(run(*opts)["time_review"])
+            dates.write_text("metric,period,state,source\nEU-FR10,2026-12-30,due,https://www.banque-france.fr/fr/\n")
+            result = run(*opts,"--market-calendar",str(dates))
+            self.assertIn("EU-FRSPREAD",result["missing"])
+            self.assertTrue(result["coverage"]["EU-FR10"]["stale"])
 
     def test_ons_csv_to_html_and_browser(self):
         raw = b"<div>Series ID: <strong>D7NN</strong></div>" + table([["2026 NOV","3.2"],["2026 Q3","3.9"]])
@@ -128,26 +143,6 @@ class Fallbacks(unittest.TestCase):
             d = run("--metrics","UK-WAGE")
         self.assertEqual(d["browser_tasks"][0]["series"], "KAI9")
         self.assertEqual(d["missing"], ["UK-WAGE"])
-
-    @patch.object(eu, "fetch", side_effect=OSError("offline"))
-    def test_ttf_and_calendar_import_does_not_accept_last_trade_as_settlement(self, get):
-        with tempfile.TemporaryDirectory() as folder:
-            eod, calendar = Path(folder)/"settlements", Path(folder)/"expiry"
-            eod.write_text("exchange,symbol,unit,date,contract,settlement,prev_expiry,expiry,quoted,released\n"
-                           "ICE Endex,TFM,EUR/MWh,2026-12-29,2027-01,33.1,2026-11-27,2026-12-30,"
-                           "2026-12-29T17:15+01:00,2026-12-29T18:00+01:00\n")
-            calendar.write_text("Contract Symbol,LTD,FSD\nDec26,11/27/2026,11/30/2026\nJan27,12/30/2026,12/31/2026\n")
-            args = ["--purpose","personal-education","--metrics","EU-TTF","--ttf-csv",str(eod)]
-            checked = run(*args,"--ttf-expiries",str(calendar))
-            self.assertTrue(checked["rows"][0]["expiry_checked"])
-            self.assertEqual(checked["browser_tasks"], [])
-            get.assert_not_called()
-            pending = run(*args)
-            self.assertFalse(pending["rows"][0]["expiry_checked"])
-            self.assertTrue(pending["browser_tasks"])
-            eod.write_text(eod.read_text().replace("settlement","last"))
-            rejected = run(*args,"--ttf-expiries",str(calendar))
-            self.assertEqual(rejected["missing"], ["EU-TTF"])
 
     @patch.object(eu, "fetch", side_effect=OSError("offline"))
     def test_mpc_decision_matches_report_week_and_skips_late_issue(self, get):

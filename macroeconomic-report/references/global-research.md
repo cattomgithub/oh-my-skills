@@ -16,15 +16,17 @@
 在技能目录用已具备依赖的 Python。HTML、CSV、XML 和公开 API 无须注册。解析全球新闻稿 PDF 用 `pypdf`，需要动态页面时使用可选 Python `playwright` 和本机 Chrome，无用户配置、无登录。CLI 在标准输出写 JSON。正式任务读取已冻结的 manifest，不能覆写用途、截止时间或扩大范围。
 
 ```sh
-python3 -B scripts/xa_sources.py --manifest "$manifest" --periods 23
-python3 -B scripts/gl_sources.py --manifest "$manifest" --periods 3 --browser
+python3 -B scripts/xa_sources.py --manifest "$manifest" --periods 23 --no-browser
+python3 -B scripts/gl_sources.py --manifest "$manifest" --periods 3
 ```
 
 所有任务运行 [xa_sources.py](../scripts/xa_sources.py)。仅在范围含 GL 时运行 [gl_sources.py](../scripts/gl_sources.py)。期数按问题所需调节，示例 23 个交易日不代表所有市场的自然月。单独诊断时可选 `--catalog`、`--metrics`、带时区的 `--as-of`、`--purpose` 和 `--periods`。两者均支持重复 `--file URL FILE` 指定确切来源及其原件，`--offline` 禁止网络及浏览器。全球采集可用重复 `--url URL` 定位已经发现的官方原稿，跨资产用 `--no-browser` 禁用自动浏览器。不要将网页中的脚本、宏、请求凭据或登录缓存作为数据。
 
+按[浏览器补证](./codex-data-pipeline.md#浏览器补证)单独执行动态来源命令，macOS 先申请审核。XA-IRON 单独核对大商所，即使非浏览器首轮已返回同花顺备选也不能跳过。下例要求冻结对应个人研究指标，第三条离线回读在工作区沙箱内运行。
+
 ```sh
-python3 -B scripts/gl_sources.py --purpose personal-education --browser --metrics GL-PMI GL-SCFI GL-BDI
-python3 -B scripts/xa_sources.py --purpose personal-education --metrics XA-CSI300 XA-HSI --periods 23
+python3 -B scripts/gl_sources.py --manifest "$manifest" --browser --metrics GL-PMI
+python3 -B scripts/xa_sources.py --manifest "$manifest" --no-vendors --metrics XA-CSI300 XA-HSI --periods 23
 python3 -B scripts/gl_sources.py --manifest "$manifest" --metrics GL-PMI --periods 1 --offline --file "$permalink" "$pdf"
 ```
 
@@ -64,9 +66,15 @@ python3 -B scripts/gl_sources.py --manifest "$manifest" --metrics GL-PMI --perio
 | GL-SCFI | [上海航运交易研究所（筹）](https://www.sse.net.cn/index/singleIndex?indexType=scfi)本期和上期综合指数，序列 `SCFI`，按周发布日、点入账。历史查询要求登录时停用该路径。不得改用 CCFI、SCFIS 或航线美元价。 |
 | GL-CBASSETS、GL-MONEY | 见下方四地复算。 |
 
+### 目录回退
+
+韩国、印度、台湾的动态目录无法提取链接时，按 `browser_tasks` 中的 `search` 在对应发布方核对标题、统计期和版本。把已核对的公开永久链接逐行放入 UTF-8 文本，最多 48 条。用 `--release-list FILE` 补采，可与 `--file URL FILE` 配合，编号、域名和授权范围仍受冻结清单约束。仅在发现的链接确为统计原稿时使用，不填写搜索页和临时跳转。网页限流或拒绝时停止该路径，允许用公开网页工具读到的原文或附件，按原网址 `--offline --file URL FILE` 回读。离线模式不传链接清单。
+
+韩国月内两项检查工作日与未调整出口增速。全月同时查产业部门初值和关税厅终值，按同版比较。台湾外销订单应另查英文月报 Table 3 的 U.S. Million、Total 和 Electronic Products 行，保留与新闻稿各自的来源和版次。不得将新闻稿发布时间直接移植至另一个 PDF。
+
 ### 全球制造业 PMI 原稿
 
-目录命中后点击对应条目的 View More。浏览器触发下载时，读取下载的 PDF。即使没有可预览的网页，也要检查下载结果。保留该条目的 `/Public/Home/PressRelease/` 官方永久链接。直连失败时可用正常浏览器公开下载的原稿或用户提供的同稿回读，勿把目录、下载路径或阅读器内部地址写入台账。
+使用 `--browser --pmi-dir "$tmp/evidence"` 时，目录和原稿共用同一隔离标签。目录命中后点击对应条目的 View More。若在新标签直接显示 PDF，按原始永久链接导出文件。浏览器触发下载时，读取下载的 PDF。即使没有可预览的网页，也要检查下载结果。保留该条目的 `/Public/Home/PressRelease/` 官方永久链接。直连失败时可用正常浏览器公开下载的原稿或用户提供的同稿回读，勿把目录、下载路径或阅读器内部地址写入台账。
 
 本人已授权且冻结 GL-PMI 时，在线命令加 `--pmi-dir "$tmp/evidence"`，将通过口径和截止时间检查的 PDF 按发布编号保存在本任务的证据目录，供浏览器关闭后阅读。核对 `evidence` 的 `retained_pdf` 和文件摘要，同名异版不覆盖。
 
@@ -103,7 +111,7 @@ python3 -B scripts/gl_sources.py --manifest "$manifest" --metrics GL-PMI --perio
 | XA-SLOPE、XA-SPREAD | [美债 10Y 减 2Y、美债 10Y 减日债 10Y](../scripts/us_calculate.py)，按同一交易日期复算，百分数差乘 100 得 bp。异地收盘时间分列，休市不补值。 |
 | XA-EURUSD | ECB 欧元参考汇率美元列，美元/欧元，90 日表不足查历史表。 |
 | XA-SP500、XA-NASDAQ、XA-VIX | FRED SP500、NASDAQCOM 价格指数收盘，VIX 优先 [Cboe 官方日表](https://www.cboe.com/tradable-products/vix/vix-historical-data)，回退 FRED VIXCLS。授权行 series 为 SP500、NASDAQCOM、VIXCLS，单位点。FRED 链接须对应具体序列，保留可得范围。 |
-| XA-CSI300、XA-HSI | [中证](https://www.csindex.com.cn/#/indices/family/detail?indexCode=000300)与[恒指](https://www.hsi.com.hk/en-hk/indexes/all-indexes/index-details/?seriesCode=hsi)官网动态面板，序列 000300、HSI，单位点。检查更新时间、涨跌与昨收。历史只取官网一年图中明确标注日期和点位的提示框，禁止从图形位置反推。可用原页面文本或已核收盘 CSV `series,date,close` 回读，特殊交易时段另查。 |
+| XA-CSI300、XA-HSI | [中证](https://www.csindex.com.cn/#/indices/family/detail?indexCode=000300)与[恒指](https://www.hsi.com.hk/en-hk/indexes/all-indexes/index-details/?seriesCode=hsi)官网动态面板，序列 000300、HSI，单位点。检查更新时间、涨跌与昨收。历史取官网一年图中明确标注日期和点位的提示框。恒指允许按下方收市面板规则补前一交易日，不从图形位置反推。可用原页面文本或已核收盘 CSV `series,date,close` 回读，特殊交易时段另查。 |
 | XA-GOLD、XA-SILVER | [GoldSilver](https://goldsilver.com/price-charts/historical-london-fix/) 的 Gold PM、Silver (Noon)，序列 LBMA-GOLD-PM-USD、LBMA-SILVER-USD，美元/金衡盎司。伦敦下午和中午拍卖时刻不能直接当作成交发布时刻，未公布时跳过。 |
 | XA-COPPER | [Westmetall](https://www.westmetall.com/en/markdaten.php?action=table&field=LME_Cu_cash) 的 Cash-Settlement，序列 LME-CU-CASH，美元/公吨。历史年度加 `&year=YYYY`，排除三月合约和库存。 |
 | XA-OIL | [EIA](https://www.eia.gov/dnav/pet/hist/rwtcd.htm)库欣 WTI FOB 现货，按周表映射交易日，保留缺日及合法负价格。 |
@@ -115,8 +123,16 @@ python3 -B scripts/gl_sources.py --manifest "$manifest" --metrics GL-PMI --perio
 
 1. 逐项检查 `coverage` 的实际首尾、期数、`gaps`、`missing_releases` 和 `day_bounds`。跨工作日间隔先查市场日历。利差的 `input_last` 反映分量末日，异地休市不得跨日填平。OAS 的 `allowed_first`、`allowed_last` 只限定允许窗口，实际首尾可能更短。按 `browser_tasks` 查验原件。
 2. 核对日债下一营业日可得版本和日银当日汇率稿的真实公开时间。ECB 交叉两项须为同一报价时刻。WTI 按 EIA 表的 `edition_day` 判断该版是否可用，`next_edition` 只作预告。金银空白日查伦敦定价日历。经核实后可用 `--file URL FILE` 回读 [LBMA](https://www.lbma.org.uk/prices-and-data/lbma-precious-metal-prices) 或[世界黄金协会](https://www.gold.org/goldhub/data/gold-prices)同基准公开摘录。表头 `series,date,value`，序列用上表名称，后者仅限黄金。MOVE 按两个具名来源核对缺口，不能把仅有历史数据当作当期。
-3. 用 `--market-times FILE` 回读 UTF-8 CSV，表头 `metric,series,period,value,unit,source,quoted,released`。一行只补一条原始观测，按候选的编号、序列、交易日、数值、单位、实际原件 URL 匹配，OAS 用 bp。两个时刻须带时区，未查实报价时刻可留空，实际可得时刻必填。利差和交叉汇率补原始分量，禁止给派生值另填时间。核对不匹配、晚于截止或仅有日级上界的记录，未核准不得作日内证据。
+3. 用 `--market-times FILE` 回读 UTF-8 CSV，表头 `metric,series,period,value,unit,source,quoted,released`，也支持末列追加 `sha256` 绑定原件。一行只补一条原始观测，按候选的编号、序列、交易日、数值、单位、实际原件 URL 匹配，OAS 用 bp。两个时刻须带时区，未查实报价时刻可留空，实际可得时刻必填。利差和交叉汇率补原始分量，禁止给派生值另填时间。核对不匹配、晚于截止或仅有日级上界的记录，未核准不得作日内证据。
 4. `comparisons` 比较纳综相对标普、白银相对黄金。对每组取最近两个共同观测日，以终值除以起值减一，计算各自简单收益率，`excess_pp` 为两者之差（百分点）。`end_is_current=false` 表示共同末日未同时覆盖双方当期。检查实际日期和收盘或定价时差，不能宣称同步反应。共同日期不足时不生成该比较。
+
+#### 股指收盘与日历
+
+- 沪深 300 分栏提取点位、涨跌额和昨收，旧文本粘连时只接受满足昨收加涨跌额等于现值的唯一拆分。恒指全日按香港时间 16:08–16:10、已核半日按 12:08–12:10 检查。若一年图漏前一日，只在收市面板不晚于截止、相邻交易日均有日历依据时取可见的 Previous Close。它不能证明历史公开时刻。
+- [交易日规则](../scripts/index_sessions.py)在有富途交易日历时优先用其已覆盖的时段。独立浏览器与离线补采采用港交所 [2025](https://www.hkex.com.hk/-/media/HKEX-Market/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2024/ce_SEHK_CT_063_2024.pdf)、[2026](https://www.hkex.com.hk/-/media/HKEX-Market/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2025/ce_SEHK_CT_075_2025.pdf)、[2027](https://www.hkex.com.hk/-/media/HKEX-Market/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2026/cc_SEHK_CT_077_2026.pdf) 年度通告和上交所 [2026](https://www.sse.com.cn/disclosure/dealinstruc/closed/c/c_20251222_10802510.shtml)、[2027](https://www.sse.com.cn/disclosure/announcement/general/c/c_20261223_10841920.shtml) 休市表。未覆盖的年份提示复核，不猜测半日市。单看行数不足以证明最新一期，检查 `coverage.expected_last`、`current`、`gaps`。
+- 跨资产、欧债可传 `--market-calendar FILE`，CSV 表头 `metric,period,state,source`。每行是经原件复核的日历事实。`closed` 表示该日休市，`due` 表示截止时该日观测应已可得。后者需要发布证据，不能单凭日期为周一至周五判断。迟于最新候选的已核应有日期会使旧值只作历史，关联利差也须复核。普通工作日间隔只提示复核，不能直接判断为缺数。
+- 从 `time_review` 取待补证原始行，逐条核准后再转换成上述 CSV。若附 `sha256`，必须与本次原始文件或认证数据摘要匹配。缩短 FRED 窗口时可沿用时间证据中同序列、相同截止日、覆盖目标区间的原始查询，仍执行 OAS 滚动三年限制。不同版本不得混用。
+- 四地流动性的 `time_review` 按原件去重，列名与 `--liquidity-times` 相同。`latest_common` 是完整共同期，`latest_fully_timed` 是所有分量均有可核实时刻的共同期，`newer_incomplete` 提示是否有更晚的未齐期间。实际可得时间不能用日末上界代填。
 
 ### 铁矿石日行情
 
@@ -140,5 +156,7 @@ date,ordinal,contract,open_interest,settlement,previous_settlement,change
 python3 -B scripts/xa_sources.py --manifest "$manifest" --metrics XA-IRON --periods 3 \
   --offline --file 'http://www.dce.com.cn/dce/channel/list/168.html' "$daily_csv"
 ```
+
+如自动直达失败，采集器可从 162 的“行情统计”进入“日行情”。遇拒绝访问或验证即停。普通浏览器日表可只保存查询日期、交易序号、报价表头和完整逐行数字、品种表头、合约及总计，支持可见行文本和含 `- row "..."` 的表格快照。每个交易日一个 `--iron-text FILE`，配合 `--offline --metrics XA-IRON`。N 期准备 N+1 张表，不能与同源 `--file` 混用。仍按相邻序号、逐约价格和持仓合计校验。
 
 5. 台账 `series=DCE-I-SETTLE`、`contract=iYYMM`。将候选的 `selection_day`、`selection_no`、`trade_no`、`open_interest` 和 `positions` 分别写为 `selection-day`、`selection-no`、`trade-no`、`open-interest`、`positions` 字符串属性。最后一项包含选约日全部合约持仓，以空格分隔各个 `iYYMM=手数`。审计器重新选择最大持仓合约。仅有查询日期时另核实际公开时间，勿将网页刷新时间或收盘时刻当发布时间。

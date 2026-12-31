@@ -253,7 +253,9 @@ def taiwan(raw):
         value = ("-" if m[3].lower() == "decreased" else "")+m[4]
         extra["usd_billions"] = m[1]
     stamp = re.search(r"(20\d\d-\d\d-\d\d \d\d:\d\d)", text)
-    if stamp and re.search(r"(?:發布時間|Publish(?:ed)?(?: Date)?|Release Date|Date)\s*[:：]?\s*$", text[:stamp.start()], re.I):
+    if stamp and (re.search(r"(?:發布時間|Publish(?:ed)?(?: Date)?|Release Date|Date)\s*[:：]?\s*$", text[:stamp.start()], re.I)
+                  or re.match(r"\s*(?:Department of Statistics\s*)?Export Orders in "+datetime.strptime(period, "%Y-%m").strftime("%B %Y")+r"\b",
+                              text[stamp.end():], re.I)):
         extra["released"] = datetime.strptime(stamp[1], "%Y-%m-%d %H:%M").replace(tzinfo=ZoneInfo("Asia/Taipei")).isoformat()
     yield obs("GL-TWORDERS", period, "TW-EXPORT-ORDERS-USD-YOY", value, **extra)
 

@@ -150,7 +150,6 @@ OIS 保留来源时区和纽约日期，单位 `%`。按[美国取数流程](./u
 | --- | --- | --- |
 | EU-PMIMFG EU-PMISVC | [S&P Global PMI](https://www.spglobal.com/market-intelligence/en/solutions/products/pmi) | 本人个人研究授权下查公开新闻稿的制造业总指数与服务业商务活动，保留冠名、调查月及初终版 |
 | EU-IP | [Eurostat 产业生产月表 sts_inpr_m](https://ec.europa.eu/eurostat/databrowser/view/sts_inpr_m/default/table?lang=en) | 欧元区工业（不含建筑），经季节及日历调整的月环比 |
-| EU-TTF | [ICE Endex Dutch TTF Natural Gas Futures](https://www.ice.com/products/27996665/Dutch-TTF-Natural-Gas-Futures) | 按本人 ICE 授权取 TFM 近月结算价和历史。最后交易日后换月，允许来源和使用条件可核的同口径转引 |
 | JP-UR | [日本总务省劳动力调查](https://www.stat.go.jp/english/data/roudou/results/month/index.html) | Unemployment rate，季调月值 |
 | JP-HHSPEND JP-REALCONS | [日本总务省家计调查](https://www.stat.go.jp/english/data/kakei/156.htm) | Two-or-more-person households，同版消费支出金额与实际同比 |
 | JP-IP | [日本经济产业省 IIP](https://www.meti.go.jp/statistics/tyo/iip/result-1.html)、[e-Stat 月报](https://www.e-stat.go.jp/stat-search/files?page=1&layout=dataset&toukei=00550300&tstat=000001022877&cycle=1&tclass1=000001078035&tclass2val=0) | Production 季调指数月变动，核查基年及速报、确报 |

@@ -1,6 +1,7 @@
 """GL/XA grant checks against real ledger and handoff code, using synthetic observations."""
+import contextlib
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from report_samples import row
 from scripts import gl_pmi, gl_sources as gl, gl_tables, global_rules, policy_rules, xa_sources as xa
@@ -80,8 +81,13 @@ class GlobalAudit(unittest.TestCase):
         self.assertEqual(list(gl_pmi.releases(raw)),[(PMI,"JPMorgan Global Manufacturing PMI")])
         args = gl.arguments(["--purpose","personal-education","--metrics","GL-PMI","--browser",
                              "--as-of","2026-12-01T16:00Z","--periods","1"])
-        with patch.object(gl, "rendered", side_effect={gl_pmi.DIRECTORY:raw,PMI:RAW.encode()}.__getitem__):
+        browser = Mock()
+        with patch.object(gl, "isolated_chrome", return_value=contextlib.nullcontext((browser, RuntimeError))), \
+                patch.object(gl, "rendered_directory", return_value=raw) as directory, \
+                patch.object(gl_pmi, "press", return_value=RAW.encode()) as press:
             result = gl.Reader(args).collect()
+        directory.assert_called_once_with(browser.new_page.return_value, gl_pmi.DIRECTORY, "pmi")
+        press.assert_called_once_with(browser.new_page.return_value, PMI)
         r, = result["rows"]
         self.assertEqual((r["value"],r["period"],r["access"]),("51.2","2026-11","personal-authorized"))
         with self.assertRaises(ValueError):

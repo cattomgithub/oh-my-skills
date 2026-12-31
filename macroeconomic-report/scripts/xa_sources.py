@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import re
 import sys
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -15,9 +16,10 @@ from zoneinfo import ZoneInfo
 
 if __package__:
     from . import global_rules as rules, jp_sources as jp, policy_data, policy_rules, us_calculate
-    from . import vendor_cli, vendor_rules, vendor_markets
+    from . import index_sessions, vendor_cli, vendor_rules, vendor_markets
     from . import validate_report as audit, xa_iron, xa_markets, xa_review, xa_tables as tables
 else:
+    import index_sessions
     import vendor_cli
     import vendor_rules
     import vendor_markets
@@ -92,6 +94,8 @@ class Reader:
         self.end = args.as_of.astimezone(NY).date()
         self.n = args.periods
         self.routes = catalog(self.end, self.n)
+        for m,(url,_) in args.fred_windows.items():
+            self.routes[m]["fallback" if m == "XA-VIX" else "source"] = url
         self.blocked = (self.wanted & GRANTS if args.purpose != "personal-education" else set())
         self.codes = self.wanted - self.blocked
         for m in self.wanted & PAIRS.keys():
@@ -101,7 +105,7 @@ class Reader:
         self.vendor = (vendor_cli.Client() if args.purpose == "personal-education"
                        and not args.offline and not args.no_vendors else None)
         self.sessions, self.covered = {}, set()
-        self.input_last = {}
+        self.input_last, self.expected_closes = {}, {}
         self.browser_tasks, self.rows = [], []
 
     def target(self, metric):
@@ -195,7 +199,7 @@ class Reader:
     def fred(self, m):
         if m == "XA-VIX" and self.read(CBOE, tables.vix):
             return
-        url, first = fred_url(m, self.end, self.n)
+        url, first = self.args.fred_windows.get(m, fred_url(m, self.end, self.n))
         self.read(url, lambda raw: tables.fred(raw, m, first, self.end), secondary=True)
 
     def japan(self):
@@ -247,6 +251,38 @@ class Reader:
         if "XA-EURUSD" in self.codes:
             self.euro()
 
+    def check_calendar(self, levels, latest):
+        """Demote stale observations and dependent spreads without discarding history."""
+        for m in self.codes & xa_markets.INDEXES:
+            calendar = self.sessions.get(m)
+            expected = index_sessions.expected(m, self.args.as_of, calendar)
+            marks = self.args.calendar.get(m,{})
+            while marks.get(str(expected),{}).get("state") == "closed":
+                before = datetime.combine(expected, datetime.min.time(), audit.market_zone(m, [], self.args.as_of))
+                expected = index_sessions.expected(m, before, calendar)
+            self.expected_closes[m] = str(expected)
+            if index_sessions.session(m, expected, calendar) == "UNKNOWN":
+                self.issues[m+"/sessions"] = "缺交易日历，按工作日检查可能的缺期，须核实休市和特殊收盘"
+            if m in latest and latest[m] < str(expected):
+                self.issues[m+"/lag"] = f"应核收盘 {expected}，候选仅至 {latest[m]}，只作历史"
+                latest[m] = None
+        for m in self.codes:
+            required = xa_review.due(self.args.calendar.get(m, {}))
+            if m in self.sessions and self.sessions[m] and m not in xa_markets.INDEXES:
+                local = self.args.as_of.astimezone(vendor_rules.MARKETS[m][3])
+                traded = [str(d) for d, state in self.sessions[m].items() if d < local.date() or
+                          d == local.date() and local.strftime("%H:%M") >= vendor_rules.close_floor(m, d, state)]
+                required = max([required or "", *traded])
+            if required:
+                self.expected_closes[m] = max(required, self.expected_closes.get(m, ""))
+                if levels[m] and max(levels[m]) < required:
+                    self.issues[m+"/lag"] = f"末期早于应有观测 {required}，仅作历史"
+                    latest[m] = None
+        for m in self.wanted & PAIRS.keys():
+            if any(code in latest and latest[code] is None for code in PAIRS[m]):
+                latest[m] = None
+                self.issues[m+"/lag"] = "原始分量存在已确认的滞后，利差只作历史"
+
     def select(self):
         """Keep N observations plus the exact input closure of every derived row."""
         levels = defaultdict(dict)
@@ -254,6 +290,10 @@ class Reader:
         components = {}
         for r in self.rows:
             m, p = r["metric"], r["period"]
+            if self.args.calendar.get(m, {}).get(p, {}).get("state") == "closed":
+                self.issues[m+"/calendar/"+p] = "观测与已核休市记录冲突，排除该日"
+                conflicts.add((m,p))
+                continue
             if r.get("role") == "input":
                 components[r["id"]] = r
                 continue
@@ -308,6 +348,7 @@ class Reader:
                 components[ident(a[p])] = a[p]
                 components[ident(b[p])] = b[p]
 
+        self.check_calendar(levels, latest)
         keep = {}
         for m in sorted(self.codes & self.wanted):
             periods = sorted(levels[m])[-self.target(m):]
@@ -331,14 +372,14 @@ class Reader:
             last = levels[m][periods[-1]]
             zone = audit.market_zone(m, [last.get("source", jp.ECB)], self.args.as_of)
             if (self.args.as_of.astimezone(zone).date() - date.fromisoformat(periods[-1])).days > 4:
-                self.issues[m+"/lag"] = f"候选止于 {periods[-1]}，核查假期、发布滞后及该时点是否已有更新"
+                self.issues.setdefault(m+"/lag", f"候选止于 {periods[-1]}，核查假期、发布滞后及该时点是否已有更新")
         return list(keep.values())
 
     def reconcile_times(self):
         """Supplement only existing raw records, before matching dates and computing spreads."""
         matched, kept = set(), []
         for row in self.rows:
-            r = xa_review.annotate(row, self.args.times, matched)
+            r = xa_review.annotate(row, self.args.times, matched, xa_review.edition(row, self.evidence))
             if "edition_day" in r and not r.get("released"):
                 # Latest EIA table vintage only, never infer the first publication of an old quote.
                 upper = datetime.fromisoformat(r["edition_day"]+"T23:59:59").replace(tzinfo=NY)
@@ -365,14 +406,14 @@ class Reader:
         rows = self.select()
         missing = sorted(self.wanted - {r["metric"] for r in rows if r["role"] == "current"})
         for m in set(missing) & PAIRS.keys():
-            self.issues[m] = "缺少可核实的同日观测，检查 " + "、".join(PAIRS[m])
+            self.issues.setdefault(m, "缺少可核实的同日当期观测，检查 " + "、".join(PAIRS[m]))
         for r in rows:
             if not r.get("released"):
                 self.issues.setdefault(r["metric"]+"/time", "查证报价日、报价时刻与实际可得时刻，检索时间不可代填")
         volatility = vendor_markets.volatility(rows, self.sessions, self.args.rvol, self.issues)
         coverage = xa_review.coverage(self, rows)
         return dict(candidate_only=True, requested=sorted(self.wanted), as_of=self.args.as_of.isoformat(),
-                    coverage=coverage, realized_volatility=volatility,
+                    coverage=coverage, realized_volatility=volatility, time_review=xa_review.time_review(rows, self.evidence),
                     vendor_evidence=self.vendor.evidence if self.vendor else {},
                     research=rules.research(self.wanted), comparisons=rules.market_comparisons(rows),
                     purpose=self.args.purpose, rows=rows, missing=missing, deferred={},
@@ -394,8 +435,11 @@ def arguments(argv=None):
     cli.add_argument("--no-vendors", action="store_true", help="original routes only")
     cli.add_argument("--rvol", nargs="+", type=int, choices=[20, 60, 120, 252])
     cli.add_argument("--file", nargs=2, action="append", default=[], metavar=("URL", "FILE"))
+    cli.add_argument("--iron-text", type=Path, action="append", default=[],
+                     help="one visible DCE daily table or accessibility snapshot per date, repeat in offline mode")
     cli.add_argument("--iron-previous", type=date.fromisoformat,
                      help="independently confirmed previous session for a single complete DCE daily sheet")
+    cli.add_argument("--market-calendar", type=Path, help="reviewed metric,period,state,source (closed or due)")
     cli.add_argument("--market-times", type=Path, metavar="FILE",
                      help="reviewed UTF-8 CSV linked to raw observations: "+xa_review.TIME_FIELDS)
     args = cli.parse_args(argv)
@@ -424,22 +468,49 @@ def arguments(argv=None):
     args.as_of = audit.timestamp(args.as_of) if args.as_of is not None else datetime.now(timezone.utc).replace(microsecond=0)
     if not args.as_of or not 1 <= args.periods <= 1200 or args.as_of.year < 1900:
         cli.error("expected zoned cutoff since 1900 and 1–1200 periods")
+    try:
+        selected = set(args.metrics)
+        for metric in selected & PAIRS.keys():
+            selected.update(PAIRS[metric])
+        if args.purpose != "personal-education":
+            selected -= GRANTS
+        args.calendar = xa_review.calendar(args.market_calendar, selected - PAIRS.keys(), args.as_of)
+    except (ValueError, OSError, csv.Error):
+        cli.error("invalid --market-calendar, expected metric,period,state,source")
     args.times = {}
     if args.market_times:
-        raw = set(args.metrics) - PAIRS.keys()
-        for m in set(args.metrics) & PAIRS.keys():
-            raw.update(PAIRS[m])
-        if args.purpose != "personal-education":
-            raw -= GRANTS
+        raw = selected - PAIRS.keys()
         try:
             args.times = xa_review.read_times(args.market_times, raw, args.as_of)
         except jp.ERRORS:
             cli.error("invalid or out-of-scope --market-times CSV, expected "+xa_review.TIME_FIELDS)
+    # Shrinking --periods must not silently change the URL bound to a verified
+    # edition. Reuse only a canonical, same-end, sufficiently wide original query.
+    args.fred_windows = {}
+    end = args.as_of.astimezone(NY).date()
+    for m, series, p, url in args.times:
+        if m not in rules.FRED or series != rules.FRED[m] or not url.startswith(FRED):
+            continue
+        match = re.fullmatch(re.escape(FRED + series) + r"&cosd=(\d{4}-\d\d-\d\d)&coed=" + str(end), url)
+        if not match:
+            continue
+        try:
+            start = date.fromisoformat(match[1])
+        except ValueError:
+            continue
+        if (fred_url(m, end, 1200)[1] <= start <= fred_url(m, end, args.periods)[1]
+                and str(start) <= p <= str(end) and (end-start).days % 2 == 0):
+            if m in args.fred_windows and args.fred_windows[m][0] != url:
+                cli.error("conflicting market-time windows for one FRED series")
+            args.fred_windows[m] = url, start
     args.files = {url: Path(path) for url, path in args.file}
     if len(args.files) != len(args.file):
         cli.error("duplicate source URL")
     iron = set(args.files) & set(xa_iron.SOURCES)
-    if args.iron_previous and not iron:
+    if args.iron_text and (not args.offline or iron or xa_iron.METRIC not in args.metrics
+                           or len(args.iron_text) > args.periods + 1):
+        cli.error("use --offline --metrics XA-IRON with up to N+1 --iron-text files instead of a DCE --file")
+    if args.iron_previous and not (iron or args.iron_text):
         cli.error("--iron-previous requires an official daily sheet via --file")
     if len(iron) > 1 or iron and xa_iron.METRIC not in args.metrics:
         cli.error("use one combined daily extract with XA-IRON")
@@ -449,7 +520,7 @@ def arguments(argv=None):
         if args.metrics == [xa_iron.METRIC] and url not in iron:
             cli.error("XA-IRON needs the official DCE daily futures page")
         if url.startswith(FRED):
-            permitted = {fred_url(m, args.as_of.astimezone(NY).date(), args.periods)[0]
+            permitted = {args.fred_windows.get(m, fred_url(m, end, args.periods))[0]
                          for m in set(args.metrics) & rules.FRED.keys()}
             if url not in permitted or args.purpose != "personal-education":
                 cli.error("FRED input must use the exact requested series and bounded dates")

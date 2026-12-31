@@ -108,13 +108,13 @@ def collect(reader):
             except ERRORS:
                 calendars[cache_key] = {}
         calendar = calendars[cache_key]
+        reader.sessions[m] = calendar
         if not calendar:
             reader.issues[m+"/sessions"] = "待核交易日历，不能据日线条数认定完整"
         try:
             rows = close_rows(reader.vendor, m, start, cutoff, calendar)
             if not rows:
                 raise ValueError("no eligible close")
-            reader.sessions[m] = calendar
             # Always consult the existing source on stale dates, truncated data or actual session gaps.
             closed = end in calendar and cutoff.strftime("%H:%M") >= rules.close_floor(m, end, calendar[end])
             expected = sorted(d for d in calendar if d < end or d == end and closed)[-target:]

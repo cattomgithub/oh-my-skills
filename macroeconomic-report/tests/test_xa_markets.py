@@ -70,6 +70,48 @@ class MarketTests(TestCase):
         old, = market.index_rows(intraday.encode(), "XA-CSI300")
         self.assertEqual(old, history)
 
+    def test_csi_variable_precision_and_joined_fields(self):
+        for quote in ("4050.525.50", "4,050.5 +25.5", "4050.5025.50", "4050.5 25.50"):
+            data = CSI.replace("4050.0025.00", quote)
+            close, = market.index_rows(data.encode(), "XA-CSI300")
+            self.assertEqual(float(close["value"]), 4050.5)
+        for bad in ("4050.5 25.20", "4050.5 -25.5", "4050.5 25.5 12"):
+            with self.assertRaises(ValueError):
+                market.panel("XA-CSI300", CSI.replace("4050.0025.00", bad))
+
+    def test_short_session_is_date_bound_and_does_not_promote_stale_close(self):
+        early = HANG.replace("16:09", "12:08")
+        self.assertFalse(list(market.index_rows(early.encode(), "XA-HSI")))
+        raw = early.replace("30 Dec", "31 Dec").encode()
+        r, = market.index_rows(raw, "XA-HSI")
+        self.assertEqual(r["quoted"], "2026-12-31T12:08:00+08:00")
+        old = b"series,date,close\nHSI,2026-12-29,21100\nHSI,2026-12-30,21200\n"
+        def report(blob, cutoff):
+            return run("XA-HSI", files={browser.HSI:blob}, flags=["--offline"], asof=cutoff)
+        stale = report(old, "2026-12-31T12:15+08:00")
+        self.assertEqual(stale["missing"], ["XA-HSI"])
+        self.assertTrue(all(row["role"] == "history" for row in stale["rows"]))
+        self.assertEqual(stale["coverage"]["XA-HSI"]["expected_last"], "2026-12-31")
+        self.assertEqual(report(raw, "2027-01-01T16:31+08:00")["missing"], [])
+        self.assertFalse(report(raw, "2026-12-31T12:07+08:00")["rows"])
+        self.assertEqual(report(old, "2026-12-30T13:45+08:00")["rows"][-1]["period"], "2026-12-29")
+
+    def test_hsi_panel_previous_close_requires_completed_session(self):
+        raw = HANG.replace("30 Dec 2026 16:09", "31 Dec 2026 12:09").encode()
+        result = run("XA-HSI", files={browser.HSI:raw}, flags=["--offline"], asof="2026-12-31T12:10+08:00")
+        history, close = result["rows"]
+        self.assertEqual((history["period"], history["value"]), ("2026-12-30","21000.00"))
+        self.assertNotIn("released", history)
+        self.assertEqual(close["role"], "current")
+        earlier = run("XA-HSI", files={browser.HSI:raw}, flags=["--offline"], asof="2026-12-31T10:00+08:00")
+        self.assertFalse(earlier["rows"])
+
+    def test_confirmed_previous_close_must_agree_with_tooltip(self):
+        cutoff = datetime.fromisoformat("2026-12-30T17:00:00+08:00")
+        raw = (HANG + browser.TOOLTIP + "29-12-2026\nHang Seng Index\n20,999.00").encode()
+        with self.assertRaisesRegex(ValueError, "Previous Close"):
+            list(market.index_rows(raw, "XA-HSI", as_of=cutoff))
+
     def test_hsi_excludes_total_return_and_rejects_intraday(self):
         close, history = market.index_rows(HSI.encode(), "XA-HSI")
         self.assertEqual((close["value"], close["series"]), ("21234.00", "HSI"))

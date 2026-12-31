@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import re
-from datetime import date, timedelta
 from urllib.parse import urlsplit
 
 if __package__:
@@ -14,13 +13,10 @@ else:
 
 
 PMI = {"EU-PMIMFG": "MFG-PMI", "EU-PMISVC": "SVC-ACTIVITY"}
-LICENSED_ORIGINALS = set(PMI) | {"EU-TTF"}
+LICENSED_ORIGINALS = set(PMI)
 SURVEYS = {"EU-GDP", "EU-HICP", "EU-COREHICP", "UK-BANK"}
-MARKET_ZONES = {"EU-TTF": "Europe/Amsterdam", "EU-IT10": "Europe/Rome",
+MARKET_ZONES = {"EU-IT10": "Europe/Rome",
                 "EU-DE10": "Europe/Berlin", "EU-FR10": "Europe/Paris"}
-ICE = "https://www.ice.com/report/159"
-TFM = "https://www.ice.com/products/27996665/Dutch-TTF-Natural-Gas-Futures"
-EXPIRIES = "https://www.ice.com/api/productguide/spec/27996665/expiry/csv"
 BUND = "BBSSY.D.REN.EUR.A630.000000WT1010.A"
 BDS = "https://www.bancaditalia.it/statistiche/basi-dati/bds/index.html"
 FR = "https://www.banque-france.fr/fr/publications-et-statistiques/statistiques/taux-et-cours/taux-indicatifs-des-bons-du-tresor-et-oat"
@@ -52,7 +48,7 @@ def access_ok(metric, role, source, urls, access):
 
 
 def raw_source(metric, source, url):
-    """Permit other public quotes only as named secondary sources, never as ICE grants."""
+    """Restrict licensed PMI and benchmark quotes to their specified sources."""
     u = urlsplit(url)
     if u.scheme != "https" or u.port not in (None, 443) or u.username is not None:
         return False
@@ -60,10 +56,6 @@ def raw_source(metric, source, url):
     address = url.split("#", 1)[0]
     if metric in PMI:
         return source != "secondary" and bool(PRESS.fullmatch(address))
-    if metric == "EU-TTF":
-        if source == "secondary":
-            return host != "ice.com" and not host.endswith(".ice.com")
-        return address.rstrip("/") in (ICE, TFM, TFM + "/data")
     if bourse_host(url):
         return metric in SYMBOLS and source == "secondary" and any(
             address.rstrip("/") == benchmark_url(metric, history).rstrip("/") for history in (True, False))
@@ -78,23 +70,6 @@ def raw_source(metric, source, url):
     return source == "secondary" and metric in SYMBOLS
 
 
-def ttf_window(period, contract, previous, expiry):
-    """Require published last trading days on BOTH sides of the roll, holidays included."""
-    try:
-        delivery = date.fromisoformat(contract + "-01")
-        current = date.fromisoformat(period)
-        before, last = date.fromisoformat(previous), date.fromisoformat(expiry)
-    except (TypeError, ValueError):
-        return False
-    if delivery.year < 2:
-        return False
-    prior_month = (delivery - timedelta(days=1)).replace(day=1)
-    return (delivery.isoformat()[:7] == contract and before < current <= last
-            and all(d.weekday() < 5 and d.isoformat() == raw for d, raw in
-                    ((before, previous), (current, period), (last, expiry)))
-            and 2 <= (delivery - last).days <= 10 and 2 <= (prior_month - before).days <= 10)
-
-
 def check_row(row, quote, check):
     m, n = row.metric, row.node
     series = n.get("data-series")
@@ -103,10 +78,6 @@ def check_row(row, quote, check):
               and series == PMI[m] and re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", row.period)
               and n.get("data-vintage") == ("flash" if row.status == "preliminary" else "final"),
               "expected eurozone headline PMI, reference month and matching flash/final version")
-    elif m == "EU-TTF":
-        check(series == "TFM" and row.unit == "欧元/MWh" and row.number is not None and quote
-              and ttf_window(row.period, n.get("data-contract"), n.get("data-prev-expiry"), n.get("data-expiry")),
-              "expected ICE Endex TFM settlement, quote and dated front-month roll")
     elif m in BONDS:
         daily = n.get("data-quote-precision") == "day"
         timing = (not n.get("data-quoted") and re.search(r"日频|日表|日终|日度|daily", row.basis, re.I)

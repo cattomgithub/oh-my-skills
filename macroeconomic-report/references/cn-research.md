@@ -52,6 +52,8 @@ python3 scripts/cn_sources.py "$metric" --period "$month" --url "$public_repost_
 - 中债脚本对 CN-CGB1、CN-CGB3、CN-CGB5、CN-CGB10、CN-CGB30、CN-MTN3 可自动回查同日[中债公开表](https://yield.chinabond.com.cn/cbweb-cbrc-web/cbrc/showCbrc)。CN-CGB2 可以采用[财政部国债曲线](https://yield.chinabond.com.cn/cbweb-czb-web/czb/czbIndex)的 2 年点，按实际披露的曲线定义和小数位记录，不要求精度与中债页面相同，不补小数、不混用地方债。CN-NCD 保留商业银行同业存单 AAA 到期曲线 1 年点。**公开表的 AAA 商业银行普通债曲线同时包含同业存单和其他银行债券，不能直接代替纯同业存单收益率曲线。**
 - 在[标普全球 PMI](https://www.spglobal.com/market-intelligence/en/solutions/products/pmi)定位两份中国公开稿，传入各自 `/Public/Home/PressRelease/` 完整地址并去掉阅读器页码。脚本先直连 PDF。哪份失败就打开该份公开网页核验，可将同一稿可见原文保存为 UTF-8 纯文本，保留原 URL，加 `--manufacturing-text` 或 `--services-text` 并另记实际检索时刻。核对当月、前值和 50 荣枯线，服务业取经营活动指数。如原网页无法打开，人工核对可公开访问、明确引用标普同一调查的具名报道，限核对总指数，按实际报道链接标 `free-anonymous` 和 `secondary`。不要将转引文本当成标普原稿导入。原稿已披露分项用所属编号的 `input` 行，历史总指数用 `history`。
 
+- 中国民间 PMI 应指定 `--month YYYY-MM` 和有时区的 `--as-of`。独立核对调查标题和解禁日期，允许两者在 PDF 文本层顺序互换。主标题中必须有明确调查月份，次月发布时间不能当调查月份。跨年按相邻月份检查。公开原稿可用 `--source pmi --offline`，按部门同时提供 `--manufacturing-url` 与 `--manufacturing-file`、`--services-url` 与 `--services-file`。文件可以是 PDF 或可见原文，`--manufacturing-text` 与 `--services-text`仍支持。带截止时间时，缺明确 UTC 解禁时间或晚于截止的稿件须另核原稿。使用独立输出目录，保留实际检索时刻。
+
 ### 离岸人民币
 
 [cn_tma.py](../scripts/cn_tma.py) 先直连 [TMA 行情页](https://benchmark.tma.org.hk/benchmark/marketdata)，指定日期时再查[美元兑人民币（香港）即期汇率历史表](https://benchmark.tma.org.hk/benchmark/history/usd-cny-spot-rate)。可加 `--url "$repost_url"` 在失败后查具名公开网页或行情页的同日定盘。直连返回 403、条款页或动态空表时，先用浏览器核验官网再决定是否采用转引。
@@ -64,6 +66,9 @@ python3 scripts/cn_sources.py "$metric" --period "$month" --url "$public_repost_
 python3 scripts/cn_tma.py --purpose personal-education --date "$day" --url "$actual_url" \
   --text "$visible_text" --retrieved "$retrieved_with_offset" --output-dir "$tmp"
 ```
+
+- 核历史可按实际期数传 `--periods N`，`--date` 可限定末日，`--as-of` 限制版本。多期从专用历史页提取。支持日月年横表、纵表和逐格换行。导入历史表时可加 `--compare-text 行情页原文 --compare-retrieved 原始检索时刻` 复核重合日期。重合日不一致须回查。保留两份可见原文，不保存整页脚本、会话或验证内容。
+- 从 `time_review` 取原始来源、摘要、日期和原精度值。仅对已取得三个时刻证据的观测传 `--fixing-times FILE`，表头 `source,sha256,period,value,quoted,published,released`。时间使用带时区的 ISO 格式。核对香港报价日、先后顺序、截止时点、检索时点和官网最短公开延迟。保留空缺，禁止从最低延迟、下载时间或计划时间反推。
 
 - 同一基准的定盘用 `data-series="CNHFIX"`、`current` 或 `history`，单位为人民币/美元。TMA 原文用 `personal-authorized`，合规公开转引用 `free-anonymous` 和 `secondary`。按香港定盘日填写统计期，`data-quoted`、`data-published`、`data-released` 依次记录报价、首次发布和所用版本实际可得时刻。须满足报价 ≤ 首次发布 ≤ 实际可得，可得时刻不能晚于报告截止及检索时间。不得用计划发布时间、最低延迟或检索时刻倒推。缺证时先查原文，仍缺则标暂缺。
 - 未取得定盘时，脚本可从[公开 USD/CNH 即期日表](https://china-snapshot.com/indicators/usd-cnh-offshore-yuan)获取候选，单列在 `supplements` 中。普通即期报价用 `data-series="CNH-SPOT" data-role="input"` 另列，标 `free-anonymous` 和 `secondary`，注明原报价商、时间和单位。时间证据不足仍须补核。保留定盘缺口，不拼接两种序列，不把异时点的在岸收盘和离岸定盘相减当作同步价差。

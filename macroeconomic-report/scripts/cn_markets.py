@@ -242,24 +242,48 @@ def mof_cgb2(raw, day=None):
     return observation("CN-CGB2", period, "财政部-中国国债收益率曲线 2Y", value)
 
 
-def survey_month(header, title):
-    # A headline can mention a much earlier month ("fastest since May 2023").
-    # Match an explicit month, checking the next-month publication when given.
-    pattern = (r"(January|February|March|April|May|June|July|August|September|October|"
-               r"November|December) (20\d\d)|(?:20\d\d)\s*年\s*\d{1,2}\s*月")
+MONTH_NAME = r"(?:January|February|March|April|May|June|July|August|September|October|November|December)"
+SURVEY = re.compile(rf"\b({MONTH_NAME}) (20\d\d)\b|(20\d\d)\s*年\s*(\d{{1,2}})\s*月", re.I)
+EMBARGO = re.compile(
+    rf"Embargoed until\s+[^.]{{0,100}}?(\d{{1,2}} {MONTH_NAME} 20\d\d)"
+    rf"(?:\s*/\s*\d{{2}}:?\d{{2}}\s+UTC\s+(\d{{1,2}} {MONTH_NAME} 20\d\d))?"
+    r"|最早发布时间[：:\s]*(20\d\d)\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日", re.I)
 
-    def months(text):
-        for hit in re.finditer(pattern, text, re.I):
-            if hit[1]:
-                yield datetime.strptime(hit[0].title(), "%B %Y").date()
-            else:
-                year, m = map(int, re.findall(r"\d+", hit[0]))
-                yield date(year, m, 1)
 
-    publication = next(months(header), None) if re.search(r"Embargoed until|最早发布时间", header, re.I) else None
-    for candidate in months(title):
-        if not publication or candidate == (publication - timedelta(days=1)).replace(day=1):
-            return candidate
+def pmi_dates(body, heading):
+    """Require a named survey independently of the embargo, in either PDF reading order."""
+    header = body[:1200]
+    notices = list(EMBARGO.finditer(header))
+    if len(notices) != len(re.findall(r"Embargoed until|最早发布时间", header, re.I)):
+        raise ValueError("unrecognized PMI embargo date")
+    releases, stamps = set(), set()
+    for hit in notices:
+        if hit[1]:
+            releases.update(datetime.strptime(v, "%d %B %Y").date() for v in hit.groups()[:2] if v)
+        else:
+            releases.add(date(*map(int, hit.groups()[2:])))
+        for clock, when in re.findall(rf"\b(\d{{2}}:?\d{{2}})\s+UTC\s+(\d{{1,2}} {MONTH_NAME} 20\d\d)",
+                                      hit[0], re.I):
+            stamp = datetime.strptime(when + " " + clock.replace(":", ""), "%d %B %Y %H%M")
+            stamps.add(stamp.replace(tzinfo=timezone.utc).isoformat())
+    if len(stamps) > 1:
+        raise ValueError("conflicting UTC embargo times")
+    if len(releases) > 1:
+        raise ValueError("conflicting PMI embargo dates")
+    expected = None
+    if releases:
+        expected = (releases.pop().replace(day=1) - timedelta(days=1)).replace(day=1)
+    # Do not take a date from the embargo, fieldwork interval or historical comparison.
+    title = EMBARGO.sub(" ", body[heading.end():heading.end()+650])
+    title = re.sub(r"Data were collected [^.]{1,100}\.", " ", title, flags=re.I)
+    for match in SURVEY.finditer(title):
+        if re.search(r"\b(?:since|versus|from|in|compared with)\s+$", title[:match.start()], re.I):
+            continue
+        survey = (datetime.strptime(match[0], "%B %Y").date() if match[1]
+                  else date(int(match[3]), int(match[4]), 1))
+        if expected and survey != expected:
+            raise ValueError("PMI survey month disagrees with embargo")
+        return survey, next(iter(stamps), None)
     raise ValueError("no matching survey month in PMI heading")
 
 
@@ -275,9 +299,8 @@ def parse_pmi(sector, text, month=None):
         raise ValueError("check PMI publisher")
     if not re.search(r"News Release|新闻稿", body[:650], re.I):
         raise ValueError("expected a public news release")
-    # Restrict the period to the heading, after the embargo date.
     article = body[heading.end():]
-    survey = survey_month(body[:heading.start()], article[:320])
+    survey, released = pmi_dates(body, heading)
     period = survey.isoformat()[:7]
     if month and month != period:
         raise ValueError("wrong PMI survey month")
@@ -307,7 +330,10 @@ def parse_pmi(sector, text, month=None):
     hits = {m[1] for p in patterns for m in re.finditer(p, article, re.I)}
     if len(hits) != 1:
         raise ValueError("check headline manually: ambiguous or absent PMI reading")
-    return observation(metric, period, heading[0], hits.pop(), "点")
+    result = observation(metric, period, heading[0], hits.pop(), "点")
+    if released:
+        result["released"] = released
+    return result
 
 
 def pdf_text(raw):
@@ -324,7 +350,9 @@ def pdf_text(raw):
         raise ValueError("cannot read PMI PDF, check original") from exc
 
 
-def collect(source, directory, purpose, day=None, month=None, releases=None):
+def collect(source, directory, purpose, day=None, month=None, releases=None, *, offline=False, as_of=None):
+    if offline and source != "pmi":
+        raise ValueError("offline import is for PMI originals only")
     if (source not in {"all", "chinabond", "cfets", "pmi", "safe"}
             or purpose != "personal-education" and not (source == "safe" and purpose == "public")):
         raise ValueError("public mode only supports --source safe")
@@ -342,7 +370,7 @@ def collect(source, directory, purpose, day=None, month=None, releases=None):
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         report["evidence"][key] = dict(artifact=str(path), sha256=sha256(raw).hexdigest(),
                                        url=url, method=method, access=access, processed=now,
-                                       retrieved=None if method == "manual-text" else now)
+                                       retrieved=None if method in {"manual-text", "local-pdf"} else now)
         report["rows"].extend(dict(row, evidence=key, access=access) for row in rows)
 
     def save_table(key, rows, url, method, cells, access="free-anonymous"):
@@ -418,27 +446,43 @@ def collect(source, directory, purpose, day=None, month=None, releases=None):
                 continue
             report["public_pages"][metric] = url
             try:
-                raw = fetch(url)
-                if not raw.startswith(b"%PDF-") or b"%%EOF" not in raw[-2048:]:
-                    raise ValueError("expected complete public release PDF")
-                row = parse_pmi(sector, pdf_text(raw), month)
-            except ERRORS as exc:
-                report["attempts"][metric] = str(exc)
-                if not path:
-                    report["errors"][metric] = f"{exc}; verify public release and pass --{sector}-text"
-                    continue
-                try:
+                method = "GET"
+                if not offline:
+                    try:
+                        raw = fetch(url)
+                        if not raw.startswith(b"%PDF-") or b"%%EOF" not in raw[-2048:]:
+                            raise ValueError("expected complete public release PDF")
+                        row = parse_pmi(sector, pdf_text(raw), month)
+                    except ERRORS as exc:
+                        report["attempts"][metric] = str(exc)
+                        if not path:
+                            raise ValueError(f"{exc}; verify original and pass --{sector}-file") from exc
+                        method = "local"
+                if offline or method == "local":
+                    if not path:
+                        raise ValueError(f"need --{sector}-file with original URL")
                     with path.open("rb") as stream:
                         raw = stream.read(LIMIT + 1)
-                    if len(raw) > LIMIT or b"\x00" in raw:
-                        raise ValueError("expected plain public release text")
-                    row = parse_pmi(sector, raw.decode("utf-8-sig"), month)
-                except ERRORS as text_exc:
-                    report["errors"][metric] = str(text_exc)
-                    continue
-            manual = metric in report["attempts"]
-            try:
-                save(metric, [row], raw, ".txt" if manual else ".pdf", url, "manual-text" if manual else "GET")
+                    if not 0 < len(raw) <= LIMIT:
+                        raise ValueError("invalid release size")
+                    if raw.startswith(b"%PDF-"):
+                        if __package__:
+                            from .gl_pmi import check_pdf
+                        else:
+                            from gl_pmi import check_pdf
+                        check_pdf(raw, url, path)
+                        if b"%%EOF" not in raw[-2048:]:
+                            raise ValueError("incomplete public release PDF")
+                        row = parse_pmi(sector, pdf_text(raw), month)
+                        method = "local-pdf"
+                    else:
+                        if path.suffix.lower() == ".pdf" or b"\x00" in raw:
+                            raise ValueError("expected original PDF or its visible text")
+                        row = parse_pmi(sector, raw.decode("utf-8-sig"), month)
+                        method = "manual-text"
+                if as_of and (not row.get("released") or datetime.fromisoformat(row["released"]) > as_of):
+                    raise ValueError("verify original embargo at or before cutoff")
+                save(metric, [row], raw, ".txt" if method == "manual-text" else ".pdf", url, method)
             except ERRORS as exc:
                 report["errors"][metric] = str(exc)
     modes = {row["access"] for row in report["rows"]}
@@ -454,10 +498,14 @@ if __name__ == "__main__":
     cli.add_argument("--output-dir", required=True, type=Path)
     cli.add_argument("--date", help="SAFE/ChinaBond date and exact CFETS snapshot date, YYYY-MM-DD")
     cli.add_argument("--month", help="PMI survey month, YYYY-MM")
+    cli.add_argument("--offline", action="store_true", help="read only supplied China PMI PDFs or text")
+    cli.add_argument("--as-of", type=datetime.fromisoformat, help="zoned cutoff for PMI embargo")
     for group in SECTORS:
         cli.add_argument(f"--{group}-url", help="S&P Global public China PMI release PDF permalink")
-        cli.add_argument(f"--{group}-text", type=Path, help="UTF-8 public release text if direct PDF parsing fails")
+        cli.add_argument(f"--{group}-text", f"--{group}-file", type=Path, help="public PDF or UTF-8 release text")
     args = cli.parse_args()
+    if args.as_of and (args.as_of.utcoffset() is None or args.source not in {"all","pmi"}):
+        cli.error("--as-of needs a timezone and a PMI source")
     if not args.output_dir.is_dir():
         cli.error("use an existing temporary directory")
     pairs = {k: (getattr(args, k + "_url"), getattr(args, k + "_text")) for k in SECTORS}
@@ -467,7 +515,7 @@ if __name__ == "__main__":
             and (args.month or any(url for url, _ in pairs.values()))):
         cli.error("use --date for markets and --month or release options for PMI")
     try:
-        result = collect(args.source, args.output_dir, args.purpose, args.date, args.month, pairs)
+        result = collect(args.source, args.output_dir, args.purpose, args.date, args.month, pairs, offline=args.offline, as_of=args.as_of)
     except ValueError as exc:
         cli.error(str(exc))
     print(json.dumps(result, ensure_ascii=False, allow_nan=False))

@@ -6,6 +6,11 @@ from datetime import datetime
 from html import escape
 from zoneinfo import ZoneInfo
 
+if __package__:
+    from .collection_runtime import BrowserUnavailable as Unavailable, isolated_chrome
+else:
+    from collection_runtime import BrowserUnavailable as Unavailable, isolated_chrome
+
 
 CSI = "https://www.csindex.com.cn/#/indices/family/detail?indexCode=000300"
 HSI = "https://www.hsi.com.hk/en-hk/indexes/all-indexes/index-details/?seriesCode=hsi"
@@ -14,10 +19,6 @@ MOVE = "https://www.investing.com/indices/ice-bofaml-move-historical-data"
 EOD = "https://www.eoddata.com/stockquote/INDEX/MOVE.htm"
 COPPER = "https://www.westmetall.com/en/markdaten.php?action=table&field=LME_Cu_cash"
 TOOLTIP = "\n--- daily chart ---\n"
-
-
-class Unavailable(ValueError):
-    """Local rendering failed before navigating to any data publisher."""
 
 
 def chart_points(page, url, count, cutoff):
@@ -70,6 +71,15 @@ def capture(page, url, periods, as_of, error):
         page.get_by_text(re.compile(label)).first.wait_for(state="visible")
         body = page.locator("body").inner_text()
         panel = body.partition("指数比较" if url == CSI else "Performance")[0]
+        if url == CSI:
+            # innerText concatenates adjacent inline spans. Preserve only visible quote cells.
+            cells = page.locator("li:visible").filter(has_text="%").evaluate_all("""nodes =>
+                nodes.map(n => [...n.children].filter(c => c.getClientRects().length)
+                     .map(c => c.innerText.trim()).join(' '))""")
+            matches = [v for v in cells if re.fullmatch(r"[\d,.]+\s+[+-]?[\d,.]+\s*\([+-]?[\d.]+%\)", v)]
+            if len(matches) == 1:
+                joined = matches[0].replace(" ", "")
+                panel = panel.replace(joined, matches[0], 1)
         cutoff = as_of.astimezone(ZoneInfo("Asia/Shanghai" if url == CSI else "Asia/Hong_Kong")).date()
         try:
             page.set_default_timeout(6000)
@@ -93,21 +103,9 @@ def capture(page, url, periods, as_of, error):
 
 
 def render(url, periods, as_of):
-    try:
-        from playwright.sync_api import Error, sync_playwright
-    except ImportError as exc:
-        raise Unavailable("need optional Python Playwright and local Chrome, or supply public text") from exc
-    try:
-        with sync_playwright() as pw:
-            try:
-                browser = pw.chromium.launch(channel="chrome", headless=True)
-            except Error as exc:
-                raise Unavailable("Chrome unavailable, use an offline public extract") from exc
-            try:
-                page = browser.new_page(locale="zh-CN" if url == CSI else "en-US",
-                                        viewport={"width": 1640, "height": 1050})
-                return capture(page, url, periods, as_of, Error)
-            finally:
-                browser.close()
-    except Error as exc:
-        raise ValueError("could not render the designated public quote panel or table") from exc
+    if url not in (CSI, HSI, METALS, MOVE, COPPER, EOD):
+        raise ValueError("unknown browser source")
+    with isolated_chrome() as (browser, Error):
+        page = browser.new_page(accept_downloads=False, locale="zh-CN" if url == CSI else "en-US",
+                                viewport={"width": 1640, "height": 1050})
+        return capture(page, url, periods, as_of, Error)

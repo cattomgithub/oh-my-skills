@@ -9,7 +9,6 @@ from report_samples import row, scope
 from scripts import codex_collect, eu_rules, eu_sources, policy_rules, report_record
 from test_cn_research import attrs, personal
 from test_macro_metrics import extended_sample
-from test_codex_collect import AS_OF, _valid_handoff
 import test_macro_metrics as metrics
 
 
@@ -21,7 +20,7 @@ class EuropeAudit(unittest.TestCase):
     check_html = metrics.MetricTests.check_html
 
     def test_manifest_and_portable_prompt(self):
-        plan = dict(scope(), purpose="personal-education", metrics=["EU-ITSPREAD", "EU-TTF", "UK-BANK"],
+        plan = dict(scope(), purpose="personal-education", metrics=["EU-ITSPREAD", "EU-PMIMFG", "UK-BANK"],
                     critical=[], supplements=["EU-SMA-ESTR"])
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -34,15 +33,14 @@ class EuropeAudit(unittest.TestCase):
             self.assertIn("browser_tasks", cli)
             desktop = (p / "prompt-desktop.md").read_text()
             for prompt in (cli, desktop):
-                for word in ("Boursorama", "操作浏览器或电脑", "Aggregate Results PDF", "MNI", "LTD", "BIS"):
+                for word in ("Boursorama", "操作浏览器或电脑", "Aggregate Results PDF", "MNI", "BIS"):
                     self.assertIn(word, prompt)
-            for term in ("BMK0200", "prev-expiry", "BTP10", "UK-BANK", "EU-TTF", "personal-authorized"):
+            for term in ("BMK0200", "BTP10", "UK-BANK", "EU-PMIMFG", "personal-authorized"):
                 self.assertIn(term, desktop)
             self.assertNotIn(tmp, desktop)
-            self.assertTrue({"contract", "prev-expiry", "expiry"} <= codex_collect.EXTRA_ATTR_ALLOWLIST)
             reader = eu_sources.Reader(eu_sources.arguments(["--manifest", str(p / "manifest.json")]))
             self.assertEqual(reader.args.purpose, "personal-education")
-            self.assertEqual(reader.codes, {"EU-SMA-ESTR","EU-ITSPREAD","EU-IT10","EU-DE10","EU-TTF","UK-BANK"})
+            self.assertEqual(reader.codes, {"EU-SMA-ESTR","EU-ITSPREAD","EU-IT10","EU-DE10","EU-PMIMFG","UK-BANK"})
 
     def test_pmi_authorization_and_vintage(self):
         metric = "EU-PMIMFG"
@@ -52,26 +50,10 @@ class EuropeAudit(unittest.TestCase):
         report = personal([metric],[r])
         self.check_html(report)
         self.check_html(extended_sample([metric],[r]), "personal authorization")
-        self.check_html(report.replace(url, eu_rules.ICE), "specified public source")
+        self.check_html(report.replace(url, eu_rules.BDS), "specified public source")
         self.check_html(report.replace('vintage="final"', 'vintage="flash"'), "headline PMI")
         self.check_html(report.replace('series="MFG-PMI"', 'series="OUTPUT"'), "headline PMI")
         self.check_html(report.replace('access="personal-authorized"', 'access="free-anonymous"'), "authorization")
-
-    def test_contract_has_to_be_live_and_licensed(self):
-        metric = "EU-TTF"
-        r = attrs(licensed(row("Gas", metric, "TTF", "2025-02-06", 51, "欧元/MWh", series="TFM",
-                               public_url=eu_rules.ICE)), contract="2025-03", prev_expiry="2025-01-30",
-                  expiry="2025-02-27", quoted="2025-02-06 17:00 UTC+1")
-        report = personal([metric], [r])
-        self.check_html(report)
-        self.check_html(report.replace(eu_rules.ICE,"https://www.ice.com/report/160"), "specified public source")
-        self.check_html(report.replace(eu_rules.ICE,eu_rules.EXPIRIES), "specified public source")
-        self.check_html(report.replace(eu_rules.ICE,eu_rules.ICE + '">EOD</a><a href="' + eu_rules.EXPIRIES))
-        self.check_html(report.replace('contract="2025-03"', 'contract="2025-04"'), "front-month")
-        self.check_html(report.replace('series="TFM"', 'series="SPOT"'), "TFM")
-        self.check_html(report.replace('prev-expiry="2025-01-30"', 'prev-expiry="2025-02-06"'), "front-month")
-        self.check_html(report.replace("17:00 UTC+1", "23:30 UTC"), "market observation date")
-        self.check_html(report.replace("personal-authorized","free-anonymous"), "authorization")
 
     def test_sovereign_day_series_date_and_release(self):
         metrics = ["EU-FRSPREAD"]
@@ -192,23 +174,3 @@ class EuropeAudit(unittest.TestCase):
         self.assertEqual((spread["value"],spread["period"]),("-12.00","2025-02-06"))
         self.assertIn("EU-ESTR-DFR",result["issues"])
         self.assertEqual(len(set(spread["inputs"]) & {r["id"] for r in result["rows"]}),2)
-
-    def test_handoff_preserves_ttf_dates_and_check_purpose(self):
-        plan = dict(mode="topic", metrics=["EU-TTF"], purpose="personal-education", asOf=AS_OF)
-        r = attrs(licensed(row("Ttf","EU-TTF","近月结算","2026-12-23",25.1,"欧元/MWh",series="TFM",
-                               public_url=eu_rules.ICE, released="2026-12-23 19:00 UTC")),
-                  contract="2027-01", prev_expiry="2026-11-27", expiry="2026-12-30",quoted="2026-12-23 17:00 UTC")
-        r = r.replace("2025-02-08 00:00 UTC", "2026-12-24 00:00 UTC")
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp)
-            manifest = codex_collect.prepare_handoff(task="Ttf",question="欧洲天然气价格",scope=plan,
-                lock=report_record.freeze("Ttf","欧洲天然气价格",plan),work_dir=path)
-            payload = _valid_handoff("Ttf", plan, extra_rows=codex_collect.handoff_desktop.rows_from_html(r))
-            ok, errors, _ = codex_collect.validate_and_render(payload,manifest,path)
-            self.assertTrue(ok, errors)
-            html = (path / "codex-handoff" / "audit-rows.html").read_text()
-            self.assertIn('data-prev-expiry="2026-11-27"', html)
-            payload["rows"][-1]["access"] = "free-anonymous"
-            ok, errors, _ = codex_collect.validate_and_render(payload,manifest,path,write_outputs=False)
-            self.assertFalse(ok)
-            self.assertIn("authorization",str(errors))

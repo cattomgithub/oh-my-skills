@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Operate a trusted, generated report in the same isolated Chrome used by look.mjs.
 import { readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 // The second call verifies the result of a real pointer click sent through CDP.
 function operate(clickedId) {
@@ -209,6 +210,10 @@ const blockCDN = args.includes('--block-cdn');
 const [file, skill, proofDir] = args.filter(arg => arg !== '--block-cdn');
 if (!file || !skill) throw Error("Usage: verify_report.mjs report.html <design-taste-frontend directory> [proof-directory] [--block-cdn]");
 const html = readFileSync(file, "utf8");
+if (process.platform === "darwin") {
+  const guard = fileURLToPath(new URL("./collection_runtime.py", import.meta.url));
+  execFileSync("python3", ["-I", "-B", guard], { stdio: "inherit" });
+}
 const { startChrome, openTab } = await import(pathToFileURL(resolve(skill, "scripts/lib/browser.mjs")));
 const browser = startChrome({ args: ["--disable-extensions", "--disable-background-networking"] });
 try {

@@ -4,10 +4,17 @@ import calendar
 import json
 import re
 import sys
+import time as timer
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
+from pathlib import Path
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
+
+if __package__:
+    from .collection_runtime import isolated_chrome, page_error
+else:
+    from collection_runtime import isolated_chrome, page_error
 
 
 DATE = r"(\d{1,2})\s+([A-Za-z]+|\d{1,2}月)\s+(\d{4})"
@@ -75,44 +82,107 @@ def parse_current(text, expected_ranges=None):
             "probabilities_pct": {k: str(v) for k, v in bins.items()}}
 
 
+def read_current_file(path, expected=None):
+    """Use independent visible target cells from an accessibility export, or supplied labels."""
+    with path.open("rb") as stream:
+        data = stream.read(1_000_001)
+    if len(data) > 1_000_000 or b"\0" in data:
+        raise ValueError("expected bounded UTF-8 Current table")
+    text = data.decode("utf-8-sig")
+    cells = re.findall(r'^\s*- (?:cell|rowheader) "(\d+)\s*[-–]\s*(\d+)(?:\s*\(Current\))?"', text, re.M)
+    ranges = [f"{a}-{b}bp" for a, b in cells]
+    if expected and ranges and ranges != expected:
+        raise ValueError("visible bins differ from expected ranges")
+    if not ranges and not expected:
+        raise ValueError("supply independently checked --expected-ranges for plain text")
+    return text, ranges or expected
+
+
+def current_grid(frame):
+    # Read visible target labels separately. A total of 100% cannot detect a lost zero tail.
+    body = frame.locator("body").inner_text(timeout=1500)
+    if "Data as of" not in body or "Target Rate" not in body:
+        return None
+    cells = frame.locator("tr:visible > td:first-child, tr:visible > th:first-child").all_inner_texts()
+    bins = [f"{m[1]}-{m[2]}bp" for label in cells
+            if (m := re.fullmatch(r"\s*(\d+)\s*[-–]\s*(\d+)(?:\s*\(Current\))?\s*", label))]
+    if not bins:
+        return None
+    # Read the first probability cell by position. A blank Now cell must never shift
+    # a previous day's probability into the live column.
+    rows = frame.locator("tr:visible").evaluate_all(r"""rows => rows.filter(r => !r.querySelector('tr'))
+        .map(r => Array.from(r.cells, c => c.innerText.trim().split(/\s+/).join(' ')))""")
+    visible = {}
+    for row in rows:
+        if not row or not (m := re.fullmatch(r"(\d+)\s*[-–]\s*(\d+)(?:\s*\(Current\))?", row[0])):
+            continue
+        name = f"{m[1]}-{m[2]}bp"
+        if name in visible or len(row) < 2 or not re.fullmatch(r"\d+(?:\.\d+)?%", row[1]):
+            raise ValueError("CME Current: duplicate target or missing Now cell")
+        visible[name] = row[1][:-1]
+    for text in ("\n".join(" ".join(row) for row in rows), body):
+        try:
+            parsed = parse_current(text, bins)
+        except ValueError:
+            continue
+        if parsed["probabilities_pct"] == visible:
+            return text, bins
+    raise ValueError("CME Current: meeting, Now, as-of time or complete range list incomplete")
+
+
 def read_page():
-    """Read only the visible Current table embedded by the official page."""
+    """Use only the official page and its public embedded tool, including lazy-loaded frames."""
     try:
-        from playwright.sync_api import Error, sync_playwright
-    except ImportError as exc:
-        raise ValueError("use rendered browser text on stdin or install optional Playwright with Chrome") from exc
-    try:
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(channel="chrome", headless=True)
-            try:
-                page = browser.new_page(locale="en-US")
-                resp = page.goto(PAGE + ".html", wait_until="domcontentloaded", timeout=35000)
-                if not resp or not resp.ok or page.url.rstrip("/") not in {PAGE, PAGE + ".html"}:
-                    raise ValueError("official FedWatch page unavailable")
-                # The embedded tool is lazy-loaded near the Quick links section.
-                page.keyboard.press("PageDown")
-                for _ in range(24):
-                    for frame in page.frames:
-                        if urlsplit(frame.url).hostname not in {"www.cmegroup.com", "cmegroup-tools.quikstrike.net"}:
-                            continue
-                        if not frame.locator("body").count():
-                            continue
-                        body = frame.locator("body").inner_text(timeout=3000)
-                        if not re.search(r"Data as of", body, re.I) or "Target Rate" not in body:
-                            continue
-                        # Compare separately rendered row labels with parsed Now rows,
-                        # including zero-probability tails that totals cannot detect.
-                        labels = frame.locator("tr:visible > td:first-child, tr:visible > th:first-child").all_inner_texts()
-                        bins = [f"{m[1]}-{m[2]}bp" for label in labels
-                                if (m := re.fullmatch(r"\s*(\d+)\s*[-–]\s*(\d+)(?:\s*\(Current\))?\s*", label))]
-                        if bins:
-                            return body, bins
-                    page.wait_for_timeout(500)
-                raise ValueError("Current table unavailable, check the rendered official page")
-            finally:
-                browser.close()
-    except Error as exc:
-        raise ValueError(str(exc).splitlines()[0]) from exc
+        return _read_page()
+    except ValueError as exc:
+        # Some transports fail before receiving any HTTP response. Keep TLS verification
+        # and Chrome's sandbox. Never retry an HTTP status, denial or challenge.
+        if str(exc) != "CME navigation: ERR_HTTP2_PROTOCOL_ERROR":
+            raise
+        return _read_page(http1=True)
+
+
+def _read_page(*, http1=False):
+    with isolated_chrome(http1=http1) as (browser, error):
+        page = browser.new_page(accept_downloads=False, locale="en-US", viewport={"width": 1440, "height": 1050})
+        try:
+            resp = page.goto(PAGE, wait_until="commit", timeout=35000)
+        except error as exc:
+            raise ValueError(page_error("CME navigation", exc)) from exc
+        if not resp or not resp.ok or page.url.rstrip("/") not in {PAGE, PAGE + ".html"}:
+            raise ValueError(f"official FedWatch page unavailable (HTTP {resp.status if resp else '?'})")
+        page.locator("body").wait_for(timeout=14000)
+        page.keyboard.press("PageDown")
+        deadline = timer.monotonic() + 24
+        scrolled = False
+        failure = "CME Current: embedded table not rendered, check Quick links and use --expected-ranges"
+        while timer.monotonic() < deadline:
+            if not scrolled:
+                target = page.locator('iframe[src*="quikstrike.net"]:visible, iframe[title*="FedWatch" i]:visible')
+                if not target.count():
+                    target = page.get_by_text(re.compile(r"^quick links$", re.I))
+                if target.count():
+                    try:
+                        target.first.scroll_into_view_if_needed(timeout=1000)
+                        scrolled = True
+                    except error:
+                        pass  # In-flight frame replacements are expected during lazy loading.
+            for frame in page.frames:
+                u = urlsplit(frame.url)
+                if u.scheme != "https" or u.hostname not in {"www.cmegroup.com", "cmegroup-tools.quikstrike.net"}:
+                    continue
+                try:
+                    if frame != page.main_frame and not frame.frame_element().is_visible():
+                        continue
+                    grid = current_grid(frame)
+                    if grid:
+                        return grid
+                except error as exc:
+                    failure = page_error("CME Current frame", exc)
+                except ValueError as exc:
+                    failure = str(exc)
+            page.wait_for_timeout(400)
+        raise ValueError(failure)
 
 
 def futu_snapshot(client, cutoff=None):
@@ -178,6 +248,8 @@ def live(client, expected=None, cutoff=None):
     except (ValueError, OSError):
         if not primary:
             raise
+        if primary["after_cutoff"]:
+            raise ValueError("Futu observation after cutoff and no eligible CME Current table")
         if expected and primary["ranges"] != expected:
             raise ValueError("Futu ranges differ from independently verified bins")
         return dict(primary, needs_web_check=True)
@@ -188,7 +260,9 @@ def live(client, expected=None, cutoff=None):
         primary.update(quote_reference=PAGE, reference_quoted=cme["quoted"], policy_range=cme["policy_range"],
                        review="同会议全档与 CME 相符。核实同一报价版本后才可引用原报价时间。")
         return primary
-    return dict(cme, fallback_reason="富途缺失、晚于截止或与 CME 完整快照不符，使用 CME 全组")
+    return dict(cme, fallback_reason="富途缺失、晚于截止或与 CME 完整快照不符，使用 CME 全组",
+                missing_vendor_ranges=[k for k in cme["ranges"] if k not in primary["ranges"]]
+                if primary and primary["meeting"] == cme["meeting"] else [])
 
 
 if __name__ == "__main__":
@@ -196,14 +270,19 @@ if __name__ == "__main__":
     cli.add_argument("--personal-education", action="store_true", required=True)
     cli.add_argument("--live", action="store_true", help="Futu first, then CME Current for evidence or fallback")
     cli.add_argument("--cme-only", action="store_true", help="only use the official Current view")
-    cli.add_argument("--as-of", help="zoned cutoff for --live")
+    cli.add_argument("--as-of", help="zoned cutoff for live or saved Current table")
+    cli.add_argument("--current-file", type=Path, help="offline Current visible text or accessibility rows and cells")
     cli.add_argument("--expected-ranges", nargs="+", help="independent ordered list, e.g. 400-425bp 425-450bp")
     args = cli.parse_args()
     try:
         cutoff = datetime.fromisoformat(args.as_of) if args.as_of else None
-        if cutoff and (cutoff.utcoffset() is None or not args.live):
-            cli.error("--as-of requires --live and a timezone")
-        if args.live and not args.cme_only:
+        if cutoff and cutoff.utcoffset() is None:
+            cli.error("--as-of requires a timezone")
+        if args.current_file and (args.live or args.cme_only):
+            cli.error("--current-file is offline only")
+        if args.current_file:
+            text, labels = read_current_file(args.current_file, args.expected_ranges)
+        elif args.live and not args.cme_only:
             if __package__:
                 from .vendor_cli import Client
             else:
@@ -223,5 +302,7 @@ if __name__ == "__main__":
                 raise ValueError("CME quote after cutoff")
         candidate["processed"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         print(json.dumps(candidate, ensure_ascii=False, indent=2))
+    except OSError:
+        sys.exit("FedWatch: cannot read Current extract")
     except ValueError as exc:
-        sys.exit(f"FedWatch: {exc}")
+        sys.exit(f"FedWatch: {exc}. Use the official Current view and --current-file if needed.")
