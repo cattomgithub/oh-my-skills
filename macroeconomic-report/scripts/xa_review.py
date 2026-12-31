@@ -131,7 +131,7 @@ def coverage(reader, rows):
     for m in sorted(reader.wanted - reader.blocked):
         series = [r for r in rows if r["metric"] == m and r["role"] != "input"]
         days = sorted(r["period"] for r in series)
-        info = dict(count=len(days), requested=reader.n, first=days[0] if days else None,
+        info = dict(count=len(days), requested=reader.target(m), first=days[0] if days else None,
                     last=days[-1] if days else None, gaps=list(gaps(days)),
                     current=next((r["period"] for r in series if r["role"] == "current"), None),
                     missing_releases=[r["period"] for r in series if not r.get("released")],
@@ -147,6 +147,9 @@ def coverage(reader, rows):
                 reader.issues[m+"/next"] = "预告更新日已到，请核实 EIA 有无新版日表，勿以前一版代填"
         if m in reader.input_last:
             info["input_last"] = reader.input_last[m]
+        if m in reader.sessions and reader.sessions[m] and info["gaps"]:
+            confirmed = {str(day) for day in reader.sessions[m]}
+            info["gaps"] = [(a, b) for a,b in info["gaps"] if any(a < d < b for d in confirmed)]
         if info["gaps"]:
             reader.issues[m+"/gaps"] = f"有 {len(info['gaps'])} 段跨工作日间隔，核对休市和缺期，不跨断档连线"
         if info["day_bounds"]:

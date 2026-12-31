@@ -1,4 +1,4 @@
-"""Parse the rendered CME FedWatch Current table for authorized personal research."""
+"""Read the Futu target distribution first and reconcile with the CME Current table."""
 import argparse
 import calendar
 import json
@@ -115,14 +115,101 @@ def read_page():
         raise ValueError(str(exc).splitlines()[0]) from exc
 
 
+def futu_snapshot(client, cutoff=None):
+    """Nearest meeting only. Never overwrite a CME quote clock with a CLI retrieval time."""
+    records, digest, retrieved = client.futu("macro-fed-watch-target-rate")
+    return distribution(records, digest, retrieved, cutoff)
+
+
+def distribution(records, digest, retrieved, cutoff=None):
+    if __package__:
+        from . import vendor_rules as rules
+    else:
+        import vendor_rules as rules
+    observed = datetime.fromisoformat(retrieved)
+    if observed.utcoffset() is None or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("invalid FedWatch evidence")
+    if not isinstance(records, list) or not records:
+        raise ValueError("empty FedWatch distribution")
+    meetings = {}
+    for row in records:
+        day = date.fromisoformat(row["meeting_date"])
+        if str(day) != row["meeting_date"] or day < observed.astimezone(rules.NY).date():
+            raise ValueError("stale FedWatch meeting")
+        meetings.setdefault(day, []).append(row)
+    day = min(meetings)
+    bins = {}
+    for row in meetings[day]:
+        match = re.fullmatch(r"(\d+(?:\.\d{1,2})?)-(\d+(?:\.\d{1,2})?)%", row["target_range"])
+        if not match:
+            raise ValueError("unknown target range")
+        low, high = (int(Decimal(s)*100) for s in match.groups())
+        probability = rules.decimal(row["probability"])
+        if high-low != 25 or low in bins or not 0 <= probability <= 100:
+            raise ValueError("invalid FedWatch range or probability")
+        bins[low] = probability
+    ordered = sorted(bins)
+    tolerance = sum(Decimal("0.5").scaleb(v.as_tuple().exponent) for v in bins.values())
+    if (any(b-a != 25 for a,b in zip(ordered,ordered[1:]))
+            or abs(sum(bins.values())-100) > min(tolerance, Decimal("0.5"))):
+        raise ValueError("inconsistent FedWatch distribution")
+    values = {f"{low}-{low+25}bp": str(bins[low]) for low in ordered}
+    return dict(source=rules.WATCH, provider="futu", provider_id="target-rate", evidence_sha256=digest,
+                source_type="secondary", access="personal-authorized", candidate_only=True,
+                meeting=str(day), retrieved=retrieved, observed=retrieved, quoted=None, ranges=list(values),
+                modal_range=max(values, key=lambda k: Decimal(values[k])), probabilities_pct=values,
+                after_cutoff=bool(cutoff and observed > cutoff),
+                review="核下一次会议、报价时间、完整区间含零档。缺证用 CME Current 补证或整组回退，不混合快照。")
+
+
+def live(client, expected=None, cutoff=None):
+    """Prefer the Futu distribution when a matching official snapshot supplies missing metadata."""
+    try:
+        primary = futu_snapshot(client, cutoff)
+    except (KeyError, ValueError, TypeError, OSError, ArithmeticError):
+        primary = None
+    try:
+        text, labels = read_page()
+        if expected and labels != expected:
+            raise ValueError("rendered labels differ from expected ranges")
+        cme = parse_current(text, labels)
+        if cutoff and datetime.fromisoformat(cme["quoted"]) > cutoff:
+            raise ValueError("CME quote after cutoff")
+    except (ValueError, OSError):
+        if not primary:
+            raise
+        if expected and primary["ranges"] != expected:
+            raise ValueError("Futu ranges differ from independently verified bins")
+        return dict(primary, needs_web_check=True)
+    if primary and not primary["after_cutoff"] and primary["meeting"] == cme["meeting"] and primary["ranges"] == cme["ranges"] and all(
+            Decimal(primary["probabilities_pct"][k]) == Decimal(v)
+            for k,v in cme["probabilities_pct"].items()) and (
+            datetime.fromisoformat(cme["quoted"]) <= datetime.fromisoformat(primary["observed"])):
+        primary.update(quote_reference=PAGE, reference_quoted=cme["quoted"], policy_range=cme["policy_range"],
+                       review="同会议全档与 CME 相符。核实同一报价版本后才可引用原报价时间。")
+        return primary
+    return dict(cme, fallback_reason="富途缺失、晚于截止或与 CME 完整快照不符，使用 CME 全组")
+
+
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--personal-education", action="store_true", required=True)
-    cli.add_argument("--live", action="store_true", help="read official Current view with optional Playwright and Chrome")
+    cli.add_argument("--live", action="store_true", help="Futu first, then CME Current for evidence or fallback")
+    cli.add_argument("--cme-only", action="store_true", help="only use the official Current view")
+    cli.add_argument("--as-of", help="zoned cutoff for --live")
     cli.add_argument("--expected-ranges", nargs="+", help="independent ordered list, e.g. 400-425bp 425-450bp")
     args = cli.parse_args()
     try:
-        if args.live:
+        cutoff = datetime.fromisoformat(args.as_of) if args.as_of else None
+        if cutoff and (cutoff.utcoffset() is None or not args.live):
+            cli.error("--as-of requires --live and a timezone")
+        if args.live and not args.cme_only:
+            if __package__:
+                from .vendor_cli import Client
+            else:
+                from vendor_cli import Client
+            candidate = live(Client(), args.expected_ranges, cutoff)
+        elif args.live or args.cme_only:
             text, labels = read_page()
             if args.expected_ranges and labels != args.expected_ranges:
                 raise ValueError("rendered labels differ from expected ranges")
@@ -130,7 +217,10 @@ if __name__ == "__main__":
             text, labels = sys.stdin.read(), args.expected_ranges
         else:
             cli.error("stdin requires an independent --expected-ranges list")
-        candidate = parse_current(text, labels)
+        if not args.live or args.cme_only:
+            candidate = parse_current(text, labels)
+            if cutoff and datetime.fromisoformat(candidate["quoted"]) > cutoff:
+                raise ValueError("CME quote after cutoff")
         candidate["processed"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         print(json.dumps(candidate, ensure_ascii=False, indent=2))
     except ValueError as exc:

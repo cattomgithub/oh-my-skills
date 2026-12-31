@@ -7,9 +7,9 @@ from datetime import date, datetime, timedelta
 from urllib.parse import urlsplit
 
 if __package__:
-    from .xa_iron import SOURCES, URL, ZONE, adjacent
+    from .xa_iron import DELAYED, SOURCES, URL, ZONE, adjacent
 else:
-    from xa_iron import SOURCES, URL, ZONE, adjacent
+    from xa_iron import DELAYED, SOURCES, URL, ZONE, adjacent
 
 
 DATE = re.compile(r"查询日期[:：](\d{8})(?!\d)")
@@ -137,6 +137,31 @@ def _dce_frame(url):
             and (u.hostname == "dce.com.cn" or (u.hostname or "").endswith(".dce.com.cn")))
 
 
+def daily_frame(page, error):
+    """Observe ordinary page navigation, including a transient 412 followed by a document reload."""
+    statuses = []
+    def record(response):
+        if response.request.resource_type == "document" and response.url in SOURCES:
+            statuses.append(str(response.status))
+    page.on("response", record)
+    try:
+        page.goto(URL, wait_until="domcontentloaded", timeout=30000)
+        iframe = page.locator("iframe#variety-iframe")
+        iframe.wait_for(state="visible", timeout=12000)
+        if page.url not in SOURCES + (DELAYED, DELAYED.replace("http:", "https:")):
+            raise ValueError("unexpected DCE navigation")
+        iframe.content_frame.get_by_placeholder("请选择日期").wait_for(state="visible")
+        frame = iframe.element_handle().content_frame()
+        if (not frame or not _dce_frame(frame.url)
+                or "dayFuturesQuotation" not in frame.url):
+            raise ValueError("expected DCE daily futures frame")
+        return frame
+    except error as exc:
+        sequence = " → ".join(statuses[-4:]) or "unknown"
+        raise ValueError(f"DCE daily panel unavailable (HTTP {sequence}). "
+                         "Use normal Chrome 日行情 or Fuyao settlement fallback.") from exc
+
+
 def capture(as_of, periods):
     """Collect newest first, including one predecessor for contract selection."""
     if not isinstance(as_of, datetime) or as_of.utcoffset() is None or not isinstance(periods, int) or periods < 1:
@@ -154,15 +179,7 @@ def capture(as_of, periods):
                 page = browser.new_page(locale="zh-CN", timezone_id="Asia/Shanghai", accept_downloads=False,
                                         viewport={"width": 1640, "height": 1050})
                 page.set_default_timeout(12000)
-                response = page.goto(URL, wait_until="domcontentloaded", timeout=30000)
-                if not response or not response.ok or page.url not in SOURCES:
-                    raise ValueError(f"DCE daily page unavailable or redirected (HTTP {response.status if response else '?'})")
-                iframe = page.locator("iframe#variety-iframe")
-                iframe.wait_for(state="visible")
-                iframe.content_frame.get_by_placeholder("请选择日期").wait_for(state="visible")
-                frame = iframe.element_handle().content_frame()
-                if not frame or not _dce_frame(frame.url):
-                    raise ValueError("unexpected DCE frame origin")
+                frame = daily_frame(page, Error)
                 futures = frame.get_by_role("radio", name="期货", exact=True)
                 if not futures.is_checked():
                     raise ValueError("DCE futures tab not selected")

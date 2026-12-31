@@ -6,9 +6,9 @@
 
 ## 一、混合取数路由与优先级
 
-优先免费、无账号、无需注册或 API Key 的公开资料。用户已声明的个人研究授权按[中国取数流程](./cn-research.md)、[美国取数流程](./us-research.md)、[欧洲取数流程](./eu-research.md)、[日本取数流程](./jp-research.md)和[全球取数流程](./global-research.md)另行记录，不能推广到其他人或商业用途。仅日本采集器可按本人授权使用已配置的 e-Stat API，限 personal-education 和钥匙串中的应用凭据。其他渠道仍不使用登录接口、试用套餐、付费终端、带凭据工具或受限缓存。不得为了取数登录、购买或绕过限制。
+本人个人研究优先级见[富途和同花顺](./vendor-research.md)。两套官方 CLI 在已有授权下可直接提供已核验数值，原渠道按项补充和回退。无专项授权时优先免费、无账号、无需注册或 API Key 的公开资料。用户已声明的个人研究授权按[中国取数流程](./cn-research.md)、[美国取数流程](./us-research.md)、[欧洲取数流程](./eu-research.md)、[日本取数流程](./jp-research.md)和[全球取数流程](./global-research.md)另行记录，不能推广到其他人或商业用途。除上述渠道外，仅日本采集器可按本人授权使用已配置的 e-Stat API，限 personal-education 和钥匙串中的应用凭据。其他渠道仍不使用登录接口、试用套餐、付费终端、带凭据工具或受限缓存。不得为了取数登录、购买或绕过限制。
 
-1. 优先发布方的免费公开表格、统计接口和正式公告。使用无登录会话确认具体数值、单位、统计期、版本、许可及实际可得时间。匿名公开行写 `data-access="free-anonymous"`，依赖个人专项授权的行写 `data-access="personal-authorized"`。主笔自检时核对来源与实际用途是否相符。
+1. 原渠道优先发布方的免费公开表格、统计接口和正式公告。使用无登录会话确认具体数值、单位、统计期、版本、许可及实际可得时间。匿名公开行写 `data-access="free-anonymous"`，依赖个人专项授权的行写 `data-access="personal-authorized"`。主笔自检时核对来源与实际用途是否相符。
 2. 专项规则允许时，可用符合相同条件的具名转引，标 secondary 并保留原机构和实际引用页。若指定源或同口径证据不可得，登记暂缺。仅 US-OIS、XA-MOVE 可按[专项约定](#美国及相关跨资产的取数约定)剔除。
 3. 可用延迟一小时或更长的公开行情，也可采用最新已发布日终值。保留源时区、延迟说明和确切报价时刻 `data-quoted`。欧洲十年期主权基准券只核到日表时按[欧洲日频规则](./eu-research.md#十年期主权债券)处理。以真实公开可得时间 `data-released` 对比截止时间。只有最短延迟说明时，不能把报价时间加最短延迟当成已公开证明。标明实际滞后，不能据延迟数据推断发布后几分钟的反应。
 4. [政策与资金市场](./policy-data.md)适用于利率、SEP、政策调查、事件研究和实现波动率。注意区分源数据、研究机构模型和自行计算结果。
@@ -113,7 +113,7 @@
 | US-RESERVES | [美联储 H.4.1 表 1](https://www.federalreserve.gov/releases/h41/current/) | Reserve balances with Federal Reserve Banks，周三列，区别于周平均 |
 | US-SOFR US-EFFR | 纽约联储 [SOFR](https://www.newyorkfed.org/markets/reference-rates/sofr)、[EFFR](https://www.newyorkfed.org/markets/reference-rates/effr) | 取基准利率，保留交易日和次日发布信息，核查更正 |
 | US-IORB US-M2 | 美联储 [IORB](https://www.federalreserve.gov/monetarypolicy/reserve-balances.htm)、[H.6](https://www.federalreserve.gov/releases/h6/current/) | 分别取实施说明的生效值、月度季调 M2 余额 |
-| US-FEDWATCH | [CME FedWatch](https://www.cmegroup.com/markets/interest-rates/cme-fedwatch-tool) | 个人研究授权下读取 Current 页下一次会议的 Now 全部区间概率及零概率档，分开报价、可得与检索时间 |
+| US-FEDWATCH | 富途目标区间概率，备选 [CME FedWatch](https://www.cmegroup.com/markets/interest-rates/cme-fedwatch-tool) | 个人研究授权下读取 Current 页下一次会议的 Now 全部区间概率及零概率档，分开报价、可得与检索时间 |
 | US-SOFR-EFFR US-SOFR-IORB US-EFFR-IORB | [纽约联储](https://markets.newyorkfed.org/static/docs/markets-api.html)、[美联储实施说明](https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm) | 三项利差逐项取同一归属日基准，乘 100 得 bp |
 | US-SME-PATH US-SME-DIST | [纽约联储 SME](https://www.newyorkfed.org/markets/market-intelligence/survey-of-market-expectations) | 结果 XLSX，调查路径和分档概率分列 |
 | US-FOMC-MP1 US-FOMC-MP2 US-FOMC-SHOCK | [旧金山联储 USMPD](https://www.frbsf.org/research-and-insights/data-and-indicators/us-monetary-policy-event-study-database/) | MP1、MP2 取工作簿，综合冲击取第二幅图 CSV |
@@ -179,12 +179,14 @@ OIS 保留来源时区和纽约日期，单位 `%`。按[美国取数流程](./u
 #### 美国及相关跨资产的取数约定
 
 1. **个人学习研究**。按已确认的 ISM 授权采集全部可得分项、行业明细和完整历史，允许在私人报告中使用并制图。各分项和行业数值用所属 PMI 编号的 `input` 行，历史总指数用 `history`。保留报告、月份、表名、行列、版本、季调与扩散指数或比例等单位。非数值行业信息同源分组列示。NAR 成屋销售优先官方，可用同口径转引。
-2. **FedWatch**。个人研究授权下用 [fedwatch.py](../scripts/fedwatch.py) 读取官方页面及其内嵌数据。按独立档位清单检查完整性和舍入误差。未取得完整分布时在分母内标暂缺。不用调查、SOFR 期权模型、OIS 和事件变化代填。
+2. **FedWatch**。个人研究用 [fedwatch.py](../scripts/fedwatch.py) 先读富途，再以 CME 同会议 Current 补证或整组回退。缺源报价时刻的完整事前观测按[快照规则](./vendor-research.md)留档。按独立档位清单检查完整性和舍入误差。未取得完整分布时在分母内标暂缺。不用调查、SOFR 期权模型、OIS 和事件变化代填。
 3. **可剔除范围**。只对 US-OIS、XA-MOVE 逐次查公开渠道。能验证多少就用多少，不插值、不购买、不依赖终端。仅部分节点或日期可用时写明范围与空档，不跨空档连线。只有历史值时保留历史行。没有可用当期值时按[附录约定](./html-report-contract.md#32-取数前锁定范围)说明并剔除相应当期项。OIS 需有可核远期区间或明确远期期限及基准。缺少这些信息的公开平价期限表不能替代。两项均无证据时，不据此判定资产一致或推断政策路径。
 4. **国债发行**。US-ISSUE 的主项取财政部 Treasury Announces Marketable Borrowing Estimates 公告回顾段的自然季度实际私人部门持有可交易国债净融资（privately-held net marketable borrowing），按 `YYYYQn`、`十亿美元`、`data-series="NET-MARKETABLE-PRIVATE"` 记账。净偿还记负。未来季度计划、上次预测、现金余额、财政赤字单列，不能覆盖实际值。分析期限供给另取 TreasuryDirect 正式拍卖结果，按发行结算日归月、按 Bills / Notes / Bonds / TIPS / FRN 和期限分组，取公众获配面值，剔除 SOMA 追加，续发只计新增获配。以拍卖日期和 CUSIP 等去重。各月毛发行按[派生行规则](./us-research.md#派生行入账)作为 `input`，不与季度净融资混加。
 5. **美债信用利差**。XA-IGOAS、XA-HYOAS 的每个数值均限纽约截止日 D 往前推三年的区间 `(D−3年, D]`，闰日周年无对应日用 2 月 28 日。查询时限制起止日，优先收集窗口内日度走势，用 bp。来源窗口更短时按实际可得日期截断，不补旧值或用窗口外历史比较。仍须遵守原报告时点与来源许可。
 
 #### 公布前一致预期
+
+22 项均允许富途有时序证据的同口径事前快照，必须符合下列地区条件。平台预测与统计机构实值分别留证。
 
 日本 JP-GDP 季调环比首发、JP-CORE 全国剔生鲜同比、JP-RATE 会议政策利率按[日本事前调查](./jp-research.md#公布前一致预期)核实。完整调查为 A 级。样本、方法或冻结时刻不全但能确认首发前已公开的同口径具名调查为 B 级，注明缺项并保留 consensus。只有 A 级允许计算预期差。机构自身预测为 C 级，仅作背景。时序或口径无法核实时保留暂缺调查行，不影响实值。日经指数许可不延伸至调查。
 

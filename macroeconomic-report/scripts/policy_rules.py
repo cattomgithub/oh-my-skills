@@ -224,7 +224,8 @@ def audit(report, timestamp):
                 if series != "REVISION":
                     totals.setdefault(group, []).append(r)
             continue
-        check(n.get("data-source") in ("", "public"), "expected original public series")
+        check(n.get("data-source") in ("", "public") or n.get("data-provider") == "futu",
+              "expected original public series or approved Futu series")
         if m == "US-DOTS":
             check(not current and re.fullmatch(r"\d+(?:\.\d+)?", bucket) and r.unit == "人"
                   and 0 <= r.number <= 100 and r.number == int(r.number), "invalid dot count")

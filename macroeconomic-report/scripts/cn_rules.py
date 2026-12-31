@@ -188,7 +188,8 @@ def audit(report, timestamp):
             check(m in SURVEYS and frozen and r.released and frozen <= r.released
                   and r.unit == ("点" if m == "CN-PMI" else "%")
                   and all(n.get(field).strip().lower() not in unknown for field in ("data-sample", "data-method"))
-                  and n.get("data-access") == "free-anonymous" and n.get("data-source") != "derived",
+                  and (n.get("data-access") == "free-anonymous" or n.get("data-provider") == "futu")
+                  and n.get("data-source") != "derived",
                   "China survey needs public sample, method and freeze before publication")
             continue
         if role == "surprise":

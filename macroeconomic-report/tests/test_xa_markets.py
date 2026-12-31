@@ -46,7 +46,7 @@ EOD = page("INDEX, MOVE End of Day and Historical Quotes", "Date/Open/High/Low/C
 
 def run(*codes, files=None, asof="2026-12-30T21:15:00+08:00", purpose="personal-education", flags=()):
     with TemporaryDirectory() as folder:
-        argv = ["--purpose", purpose, "--metrics", *codes, "--periods", "2", "--as-of", asof, *flags]
+        argv = ["--no-vendors", "--purpose", purpose, "--metrics", *codes, "--periods", "2", "--as-of", asof, *flags]
         for i, (url, raw) in enumerate((files or {}).items()):
             path = Path(folder) / str(i)
             path.write_bytes(raw)

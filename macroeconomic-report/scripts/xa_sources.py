@@ -15,8 +15,12 @@ from zoneinfo import ZoneInfo
 
 if __package__:
     from . import global_rules as rules, jp_sources as jp, policy_data, policy_rules, us_calculate
+    from . import vendor_cli, vendor_rules, vendor_markets
     from . import validate_report as audit, xa_iron, xa_markets, xa_review, xa_tables as tables
 else:
+    import vendor_cli
+    import vendor_rules
+    import vendor_markets
     import global_rules as rules
     import jp_sources as jp
     import policy_data
@@ -74,6 +78,10 @@ def catalog(end=None, count=3):
         else:
             entry.setdefault("access", "free-anonymous")
             entry.setdefault("source_type", "public")
+    for m, (symbol, *_) in vendor_rules.MARKETS.items():
+        result[m]["personal_primary"] = dict(symbol=symbol, source=vendor_rules.market_url(m),
+                                             provider="fuyao" if m == "XA-CSI300" else "futu")
+    result["XA-IRON"]["personal_fallback"] = "fuyao"
     return result
 
 
@@ -90,8 +98,16 @@ class Reader:
             self.codes.update(PAIRS[m])
         self.issues = {m: "本次未启用个人研究授权，不自动下载或导入" for m in self.blocked}
         self.cache, self.evidence, self.attempts = {}, {}, {}
+        self.vendor = (vendor_cli.Client() if args.purpose == "personal-education"
+                       and not args.offline and not args.no_vendors else None)
+        self.sessions, self.covered = {}, set()
         self.input_last = {}
         self.browser_tasks, self.rows = [], []
+
+    def target(self, metric):
+        if metric in vendor_markets.EQUITIES and self.args.rvol:
+            return max(self.n, max(self.args.rvol)+1)
+        return self.n
 
     def record(self, url, raw_bytes, method="browser"):
         if not 0 < len(raw_bytes) <= LIMIT:
@@ -184,7 +200,7 @@ class Reader:
 
     def japan(self):
         # Only the public market readers. Do not start e-Stat, regional reports or surveys.
-        subset = self.codes & JAPAN.keys()
+        subset = (self.codes - self.covered) & JAPAN.keys()
         config = argparse.Namespace(**(vars(self.args) | {"metrics": sorted(subset)}))
         reader = xa_review.JapanReader(config)
         for m in sorted(subset):
@@ -206,6 +222,9 @@ class Reader:
             self.read(ECB_HISTORY, tables.ecb)
 
     def fetch_all(self):
+        if self.vendor:
+            self.covered = vendor_markets.collect(self)
+        remaining = self.codes - self.covered
         jobs = []
         if self.codes & {"XA-US2", "XA-US10"}:
             jobs.append((self.treasury, False))
@@ -213,12 +232,12 @@ class Reader:
             jobs.append((self.treasury, True))
         if "XA-OIL" in self.codes:
             jobs.append((self.read, EIA, tables.oil))
-        if self.codes & JAPAN.keys():
+        if remaining & JAPAN.keys():
             jobs.append((self.japan,))
-        jobs.extend((self.fred, m) for m in sorted(self.codes & rules.FRED.keys()))
+        jobs.extend((self.fred, m) for m in sorted(remaining & rules.FRED.keys()))
         with ThreadPoolExecutor(max_workers=5) as pool:
             futures = [pool.submit(func, *args) for func, *args in jobs]
-            if self.codes & xa_markets.catalog().keys():
+            if remaining & xa_markets.catalog().keys():
                 xa_markets.collect(self)
             if xa_iron.METRIC in self.codes:
                 xa_iron.collect(self)
@@ -242,7 +261,7 @@ class Reader:
             if previous and (previous["series"] != r["series"] or previous["unit"] != r["unit"]
                              or jp.t.numeric(previous["value"]) != jp.t.numeric(r["value"])):
                 conflicts.add((m, p))
-            elif not previous or not previous.get("released") and r.get("released"):
+            elif not previous or not previous.get("attrs") and not previous.get("released") and r.get("released"):
                 levels[m][p] = r
         latest = {m: max(days) for m, days in levels.items() if days}
         # If the newest common day conflicts, older spreads are history only.
@@ -291,7 +310,7 @@ class Reader:
 
         keep = {}
         for m in sorted(self.codes & self.wanted):
-            periods = sorted(levels[m])[-self.n:]
+            periods = sorted(levels[m])[-self.target(m):]
             for p in periods:
                 row = levels[m][p]
                 linked = [components.get(i) for i in row.get("inputs", [])]
@@ -305,8 +324,8 @@ class Reader:
                 if linked:
                     row["inputs"] = [ident(r) for r in linked]
                 keep[row["id"]] = row
-            if 0 < len(periods) < self.n:
-                self.issues[m+"/history"] = f"取得 {len(periods)}/{self.n} 期，核对历史范围与市场日历"
+            if 0 < len(periods) < self.target(m):
+                self.issues[m+"/history"] = f"取得 {len(periods)}/{self.target(m)} 期，核对历史范围与市场日历"
             if not periods:
                 continue
             last = levels[m][periods[-1]]
@@ -350,9 +369,11 @@ class Reader:
         for r in rows:
             if not r.get("released"):
                 self.issues.setdefault(r["metric"]+"/time", "查证报价日、报价时刻与实际可得时刻，检索时间不可代填")
+        volatility = vendor_markets.volatility(rows, self.sessions, self.args.rvol, self.issues)
         coverage = xa_review.coverage(self, rows)
         return dict(candidate_only=True, requested=sorted(self.wanted), as_of=self.args.as_of.isoformat(),
-                    coverage=coverage,
+                    coverage=coverage, realized_volatility=volatility,
+                    vendor_evidence=self.vendor.evidence if self.vendor else {},
                     research=rules.research(self.wanted), comparisons=rules.market_comparisons(rows),
                     purpose=self.args.purpose, rows=rows, missing=missing, deferred={},
                     evidence=self.evidence, attempts=self.attempts, issues=self.issues,
@@ -370,7 +391,11 @@ def arguments(argv=None):
     cli.add_argument("--periods", type=int, default=3)
     cli.add_argument("--offline", action="store_true")
     cli.add_argument("--no-browser", action="store_true")
+    cli.add_argument("--no-vendors", action="store_true", help="original routes only")
+    cli.add_argument("--rvol", nargs="+", type=int, choices=[20, 60, 120, 252])
     cli.add_argument("--file", nargs=2, action="append", default=[], metavar=("URL", "FILE"))
+    cli.add_argument("--iron-previous", type=date.fromisoformat,
+                     help="independently confirmed previous session for a single complete DCE daily sheet")
     cli.add_argument("--market-times", type=Path, metavar="FILE",
                      help="reviewed UTF-8 CSV linked to raw observations: "+xa_review.TIME_FIELDS)
     args = cli.parse_args(argv)
@@ -385,9 +410,15 @@ def arguments(argv=None):
         allowed = set(manifest["expected_metrics"]) & catalog().keys()
         if not allowed or args.metrics and not set(args.metrics) <= allowed:
             cli.error("expected metrics within frozen scope")
+        rvol = "XA-RVOL" in manifest["scope"].get("supplements", [])
+        if args.rvol and not rvol:
+            cli.error("XA-RVOL must be frozen")
+        if rvol and manifest["scope"].get("purpose") == "personal-education":
+            args.rvol = args.rvol or [20, 60, 120, 252]
         args.metrics = args.metrics or sorted(allowed)
         args.purpose = manifest["scope"].get("purpose")
         args.as_of = manifest["scope"]["asOf"]
+    args.rvol = sorted(set(args.rvol or []))
     args.metrics = args.metrics or sorted(catalog())
     args.purpose = args.purpose or "general"
     args.as_of = audit.timestamp(args.as_of) if args.as_of is not None else datetime.now(timezone.utc).replace(microsecond=0)
@@ -408,6 +439,8 @@ def arguments(argv=None):
     if len(args.files) != len(args.file):
         cli.error("duplicate source URL")
     iron = set(args.files) & set(xa_iron.SOURCES)
+    if args.iron_previous and not iron:
+        cli.error("--iron-previous requires an official daily sheet via --file")
     if len(iron) > 1 or iron and xa_iron.METRIC not in args.metrics:
         cli.error("use one combined daily extract with XA-IRON")
     for url in args.files:

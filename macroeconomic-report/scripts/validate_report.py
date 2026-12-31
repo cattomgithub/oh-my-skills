@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 
 if __package__:
     from . import report_record, policy_rules, us_calculate, cn_calculate, cn_rules, eu_calculate, eu_rules, legacy_report
-    from . import jp_rules, global_rules, xa_iron
+    from . import jp_rules, global_rules, xa_iron, vendor_rules
 else:
     import cn_calculate
     import cn_rules
@@ -27,6 +27,7 @@ else:
     import jp_rules
     import global_rules
     import xa_iron
+    import vendor_rules
     import legacy_report
     import report_record
     import policy_rules
@@ -401,6 +402,8 @@ def market_zone(metric, urls, reference):
 
 def public_source(metric, role, source_type, urls):
     """Check routes offline. Permission and actual use are checked separately."""
+    if any(vendor_rules.reserved(url) for url in urls):
+        return False  # authenticated API evidence goes through the provider-specific checks
     if metric == xa_iron.METRIC:
         return source_type in {"", "public"} and len(urls) == 1 and urls[0] in xa_iron.SOURCES
     if source_type == "derived":
@@ -538,7 +541,15 @@ class Validation:
                 if released:
                     check(not checked or released <= checked, "retrieved before publication")
                     check(not self.as_of or released <= self.as_of, "publication after report cutoff")
-                valid_source = public_source(metric, tr.get("data-role"), tr.get("data-source"), urls)
+                personal = self.scope.get("purpose") == "personal-education"
+                vendor = bool(tr.get("data-provider"))
+                if vendor:
+                    valid_source = vendor_rules.check_row(
+                        tr, urls, metric, tr.get("data-role") or "current", period, number, unit,
+                        released, checked, self.as_of, personal, timestamp)
+                    check(valid_source, "invalid provider, ID, value, series, unit, timing or personal grant")
+                else:
+                    valid_source = public_source(metric, tr.get("data-role"), tr.get("data-source"), urls)
                 check(valid_source, f"{metric} requires its specified public source")
                 if metric == xa_iron.METRIC:
                     check(xa_iron.ledger_ok(tr, period, number, unit),
@@ -570,21 +581,23 @@ class Validation:
                           "derived source must link to each input row in order")
                 else:
                     access = tr.get("data-access")
-                    if valid_source and metric.startswith("CN-"):
+                    if not vendor and valid_source and metric.startswith("CN-"):
                         check(cn_rules.access_ok(metric, tr.get("data-role"), access,
                                                  tr.get("data-source"), urls, tr.get("data-series")),
                               "China source, indicator and authorization must match")
-                    personal = self.scope.get("purpose") == "personal-education"
-                    if valid_source and metric in global_rules.PERSONAL_GRANTS:
+                    if not vendor and valid_source and metric in global_rules.PERSONAL_GRANTS:
                         global_rules.check_access(metric, access, tr.get("data-source"), urls,
                                                   tr.get("data-series"), unit, number, period, agency, released, check)
-                    if valid_source and metric == jp_rules.NIKKEI:
+                    if not vendor and valid_source and metric == jp_rules.NIKKEI:
                         check(jp_rules.nikkei_access(tr.get("data-source"), urls, access),
                               "Nikkei 225 authorization must match the daily source")
-                    if valid_source and metric in eu_rules.PERSONAL_GRANTS:
+                    if not vendor and valid_source and metric in eu_rules.PERSONAL_GRANTS:
                         check(eu_rules.access_ok(metric, tr.get("data-role"), tr.get("data-source"), urls, access),
                               "European source and personal authorization must match")
-                    if valid_source and jp_rules.estat_evidence(metric, urls):
+                    if vendor:
+                        label = "同花顺" if tr.get("data-provider") == "fuyao" else "富途"
+                        check(label in source or label in agency, "name the authorized data provider")
+                    elif valid_source and jp_rules.estat_evidence(metric, urls):
                         check(personal and access == "personal-authorized",
                               "e-Stat database requires personal authorization and personal-education purpose")
                     elif valid_source and jp_rules.dashboard_evidence(metric, tr.get("data-role"), urls):
@@ -808,6 +821,7 @@ class Validation:
         availability = {}
         ois_nodes = set()
         ny = ZoneInfo("America/New_York")
+        snapshots = {}
         for r in self.rows.values():
             if r.metric not in {"US-FEDWATCH", "US-OIS"} or r.status == "missing" or not r.released:
                 continue
@@ -819,10 +833,18 @@ class Validation:
             if r.metric == "US-FEDWATCH":
                 meeting = r.node.get("data-meeting")
                 quote = timestamp(r.node.get("data-quoted"))
+                if r.node.get("data-provider") == "futu" and not r.node.get("data-quoted"):
+                    # An independently recorded live snapshot is an observation, not an exchange quote.
+                    quote = timestamp(r.node.get("data-observed"))
+                    self.require(quote == r.released and "观测" in r.basis, "MarketPricing",
+                                 f"{r.key}: identify Futu observation time when no quote was supplied")
                 if not self.require(quote and quote <= r.released, "MarketPricing",
                                     f"{r.key}: FedWatch needs its actual quote time"):
                     continue
                 key = quote, meeting
+                identity = r.node.get("data-provider"), r.node.get("data-evidence-sha256")
+                self.require(snapshots.setdefault(key, identity) == identity, "MarketPricing",
+                             "do not mix different FedWatch snapshots")
                 bins = distributions[key]
                 ranges = r.node.get("data-ranges").split()
                 declared_ranges.setdefault(key, ranges)
@@ -885,6 +907,12 @@ class Validation:
             return
         if role == "consensus":
             actual = self.rows.get(row.node.get("data-for"))
+            if row.node.get("data-provider") and actual and actual.status != "missing":
+                check(row.node.get("data-series") == actual.node.get("data-series"),
+                      "provider consensus must match the actual series")
+                if actual.node.get("data-provider") and actual.node.get("data-item") == "actual":
+                    check(row.node.get("data-provider-id") == actual.node.get("data-provider-id"),
+                          "provider survey must target the same calendar event type")
             if row.metric in jp_rules.SURVEYS and actual and actual.status != "missing":
                 check(actual.node.get("data-series") == row.node.get("data-series")
                       and (row.metric != "JP-GDP" or actual.node.get("data-vintage") == "first"),
@@ -987,6 +1015,10 @@ class Validation:
                 check(False, str(exc))
             return
         if row.metric in cn_calculate.FORMULAS:
+            if row.metric in {"CN-PRICEGAP", "CN-MGAP", "CN-GDPGAP"}:
+                check(all(not s.node.get("data-provider") or
+                          s.node.get("data-series") == ("REAL-YOY" if s.metric == "CN-GDP" else "YOY")
+                          for s in sources), "need comparable year-on-year inputs")
             check(all(s.metric not in cn_rules.RECOMPUTE or s.node.get("data-source") == "derived"
                       for s in sources), "China formula needs the recomputed components")
         if row.metric in {"XA-SPREAD", "XA-SLOPE", "US-NET"} | cn_calculate.FORMULAS.keys() | policy_rules.SPREADS.keys():

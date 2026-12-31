@@ -24,7 +24,7 @@ XA_RULES = (
     "并列取近月。仅取当日同约结算价，换月不可直接比较。series=DCE-I-SETTLE、contract=iYYMM、"
     "selection-day、selection-no、trade-no、open-interest 分别为选约日、两日年内交易序号及选约日持仓手数，"
     "positions 填选约日全部持仓（iYYMM=手数，空格分隔），单位元/吨，标 public 和 free-anonymous。"
-    "162 延时行情只用于交叉核对，缺证保留暂缺。"
+    "162 延时行情只用于交叉核对，地址栏不变时以实际显示的日行情面板为准。缺证保留暂缺。"
     "沪深 300、恒生指数分别从中证 000300 和恒指公司 HSI 的已渲染日终面板或带日期图表提示读取，排除盘中值。"
     "GoldSilver 的 Gold PM、Silver (Noon) 及 Westmetall 的 LME Copper Cash-Settlement 为具名二手，"
     "依个人授权标 secondary、personal-authorized。金银用美元/金衡盎司，铜用美元/公吨。"
@@ -292,7 +292,7 @@ def _japan(codes, personal):
 
 def _policy(codes: set[str]):
     if "US-FEDWATCH" in codes:
-        yield ("US-FEDWATCH 仅用个人授权的 CME FedWatch 官方 Current 快照。纽约报价日、quoted、meeting 日期、"
+        yield ("US-FEDWATCH 有合格富途快照时优先，CME FedWatch 官方 Current 快照补证或回退。纽约报价日、quoted、meeting 日期、"
                "series 为单档如 425-450bp，ranges 为空格分隔的连续完整档位。各档 Now 概率用 %，保留零概率，"
                "最大概率档作 current，并列取较低档。")
     if "US-OIS" in codes:
@@ -370,9 +370,14 @@ def build_prompt(manifest: dict, *, instructions: str = "", baseline: dict | Non
     if scope.get("supplements"):
         rules.append("已冻结的 supplements 每项至少一条 input 或 history，查无证据也登记暂缺，不进入当期分母。")
     if scope.get("purpose") == "personal-education":
+        rules.append("本机有经核实的富途或同花顺认证输出时，按已核映射和优先级采用，保留既有属性。"
+                     "股指及 VIX 优先富途，沪深300 优先同花顺，铁矿石同花顺仅作备选。"
+                     "认证原始行写 secondary、personal-authorized，标注富途或同花顺，保留 provider、provider-id、"
+                     "provider-value、evidence-sha256、series 及各专项字段。未提供采集证据时使用原回退渠道。"
+                     "不要求提供任何密钥或登录信息，不根据标题猜 ID、版本或发布期。")
         allowed = "、".join(sorted(codes & (policy_rules.PERSONAL_GRANTS | set().union(*jp_rules.ESTAT_TABLES.values()))))
         if allowed:
-            rules.append(f"仅本人已授权的个人学习研究可用 personal-authorized，本次可适用的编号为 {allowed}。"
+            rules.append(f"除已核富途和同花顺认证行外，仅本人已授权的个人学习研究可用 personal-authorized，原渠道适用的编号为 {allowed}。"
                          "调查须有可查的公开原文，欧元区 GDP、HICP、核心 HICP 和英国 Bank Rate 的授权只用于调查行。")
     else:
         rules.append("本次只允许免费免登录的公开来源，不可使用个人专项授权。")

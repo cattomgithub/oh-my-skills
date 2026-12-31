@@ -2,11 +2,13 @@
 
 ## 用途与来源
 
+按[富途映射](./vendor-research.md)优先查增长、工业、价格、就业和消费中已指定的指标。原渠道补充或回退。财政和房地产仍按本页原渠道优先，同口径富途补缺。
+
 以实际使用者声明为准。本用户已确认个人非商业学习研究、不公开展示，冻结时写 `"purpose":"personal-education"`，无需重复提问。其他使用者不继承专项授权。商业、对外发布或未明确授权的任务仅用其自身有权使用的来源，不能把个人版直接改为公开版。
 
 - 本用户已说明的专项授权包括 CME FedWatch 页面及数据、ISM 制造业与服务业报告全量分项和行业明细、完整历史及私人可视化、Freddie Mac 30 年固定房贷利率、MOVE 及两项 ICE BofA 美国 OAS 的可用二手来源。依赖这些授权的原始行用 `data-access="personal-authorized"`，在附录注明仅供个人学习研究。不要对其他用户或其他 CME 产品套用授权。
 - 免登录公开行用 `data-access="free-anonymous"`。具名转引同时标 `data-source="secondary"`，注明统计机构、序列和实际链接。权限与来源类型分开。MPT 按[政策规范](./policy-data.md)选入专题并使用个人教育参数。ADP 只取正式月报。标普 500、Nasdaq Composite 和 VIX 等按[全球取数流程](./global-research.md)使用本人的专项授权，查证实际可得窗口。
-- NAR 优先，当期和历史可用同口径具名转引。核全国成屋销售总套数、季调折年和初修版，不假设另有 NAR 抓取授权。房贷可直接用 PMMS 或 FRED MORTGAGE30US。密大三项先查当期摘要，缺字段、需回查初终值或历史时才查数据库。
+- NAR 优先，当期和历史可用同口径具名转引。核全国成屋销售总套数、季调折年和初修版，不假设另有 NAR 抓取授权。房贷可直接用 PMMS 或 FRED MORTGAGE30US。密大三项回退先查当期摘要，缺字段、需回查初终值或历史时才查数据库。
 - 金银铜可直接查公开网页和行情页面，核对 LBMA 黄金 PM、白银基准或 LME 铜 Cash Seller & Settlement。普通现货、期货和三个月铜不能代填。MOVE 和 OAS 可查具名二手来源，OAS 仍限滚动三年。八项预期按[一致预期规则](./data-sources-guide.md#公布前一致预期)多渠道查找，分别绑定首发数值与原始调查。
 
 ## 公开原文和网页回退
@@ -27,9 +29,9 @@ python3 scripts/us_sources.py fomc --period 2026-12-09 --output-dir "$tmp"
 
 ## FedWatch 和 OIS
 
-个人研究可运行 `python3 scripts/fedwatch.py --personal-education --live`。该选项用可选的 Python Playwright 和本机 Chrome 打开 [CME FedWatch](https://www.cmegroup.com/markets/interest-rates/cme-fedwatch-tool) 的正常嵌入页。依赖缺失、页面动态加载异常或表头变化时，主笔用浏览器工具打开官方页，向下滚动到工具区域，等待嵌入表格渲染，再读取 Current 视图的完整可见行、Now 列和 Data as of 行，保留每档一行。另从可见目标区间列独立读取有序档位，传入文本模式，例如 `python3 scripts/fedwatch.py --personal-education --expected-ranges 400-425bp 425-450bp < "$tmp/current.txt"`。示例档位须按实际替换。访问被拒时不绕过。无法取得完整原表则保留缺项和具体原因。
+个人研究可运行 `python3 scripts/fedwatch.py --personal-education --live`。优先采用富途下一次会议完整分布，按[快照规则](./vendor-research.md)核报价或观测及截止时刻，缺项或不一致时整组回退。CME 补证用可选的 Python Playwright 和本机 Chrome 打开 [CME FedWatch](https://www.cmegroup.com/markets/interest-rates/cme-fedwatch-tool) 的正常嵌入页。依赖缺失、页面动态加载异常或表头变化时，主笔用浏览器工具打开官方页，向下滚动到工具区域，等待嵌入表格渲染，再读取 Current 视图的完整可见行、Now 列和 Data as of 行，保留每档一行。另从可见目标区间列独立读取有序档位，传入文本模式，例如 `python3 scripts/fedwatch.py --personal-education --expected-ranges 400-425bp 425-450bp < "$tmp/current.txt"`。示例档位须按实际替换。访问被拒时不绕过。两路均不能确认完整分布时保留缺项和具体原因。
 
-- 先用 FOMC 日历确认下一次会议。第四格为报价纽约日期，`data-quoted` 取解析结果 quoted，`data-released` 另核实际可得时间。不能用脚本处理时刻证明历史可得。所有档位使用同版同一快照，`data-meeting` 为 YYYY-MM-DD，`data-series` 为该档（如 425-450bp），`data-ranges` 为完整有序清单，空格分隔，保留首尾零概率档。解析结果的 policy_range 表示政策现行区间，modal_range 表示市场概率最高的区间。后者作台账 current，并列取较低档，其他为 input。单位 %。不混入前日列或其他会议，不自行倒推或归一化。
+- 先用 FOMC 日历确认下一次会议。CME 原表第四格为报价纽约日期，`data-quoted` 取解析结果 quoted，`data-released` 另核实际可得时间。不能用脚本处理时刻证明历史可得。所有档位使用同版同一快照，`data-meeting` 为 YYYY-MM-DD，`data-series` 为该档（如 425-450bp），`data-ranges` 为完整有序清单，空格分隔，保留首尾零概率档。解析结果的 policy_range 表示政策现行区间，modal_range 表示市场概率最高的区间。后者作台账 current，并列取较低档，其他为 input。单位 %。不混入前日列或其他会议，不自行倒推或归一化。
 - US-OIS 接受单个可核远期节点。用 `data-series="SOFR"`、`data-quoted` 和 `%`，列真实 `data-start`、`data-end` 或公告明确的 `data-tenor="1Mx3M"`（一个月后起息、期限三个月，可用 D/W/M/Y）。两个形式二选一。不从模糊的单一期限猜日期。附录表外写可见 `<p data-ois-coverage>`，逐次列实取节点、来源快照、未覆盖会议或区间。只说明可证方向，不补点、不跨缺口连线。仅有历史行时也说明当期缺口。无当期值按[报告契约](./html-report-contract.md)记录剔除。
 
 ## 派生计算

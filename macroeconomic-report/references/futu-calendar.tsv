@@ -1,0 +1,126 @@
+id	metric	series	unit	frequency	vintage	factor	survey	country	title	verified_label	verified_event
+216	US-GDP	REAL-SAAR	%	Q	first	1	yes	United States	U.S. Real GDP Annualized Quarterly Rate Preliminary Value	美國實際GDP年化季率初值	1793277000
+144	US-GDP	REAL-SAAR	%	Q	revised	1	-	United States	United States Real GDP Annualized Quarterly Rate Revised Value	美國實際GDP年化季率修正值	1795613400
+872	US-GDP	REAL-SAAR	%	Q	final	1	-	United States	US Real GDP Annualized Quarterly Rate Final Value	美国实际GDP年化季率终值	1798032600
+129	US-ISMMFG	MFG-PMI	点	M	-	1	yes	United States	U.S. ISM Manufacturing PMI	美国ISM制造业PMI	1796137200
+130	US-ISMMFG	NEW-ORDERS	点	M	-	1	-	United States	U.S. ISM New Orders Index	美国ISM新订单指数	1796137200
+131	US-ISMMFG	PRICES-PAID	点	M	-	1	-	United States	U.S. ISM Manufacturing Prices Paid Index	美国ISM制造业物价支付指数	1796137200
+132	US-ISMMFG	INVENTORY	点	M	-	1	-	United States	U.S. ISM Inventory Index	美国ISM库存指数	1796137200
+133	US-ISMMFG	EMPLOYMENT	点	M	-	1	-	United States	U.S. ISM Employment Index	美国ISM就业指数	1796137200
+134	US-ISMMFG	OUTPUT	点	M	-	1	-	United States	U.S. ISM Output Index	美国ISM产出指数	1796137200
+105	US-ISMSVC	SVC-PMI	点	M	-	1	yes	United States	U.S. ISM Non-Manufacturing PMI	美国ISM非制造业PMI	1796310000
+106	US-ISMSVC	NEW-ORDERS	点	M	-	1	-	United States	U.S. ISM Non-Manufacturing New Orders Index	美国ISM非制造业新订单指数	1796310000
+107	US-ISMSVC	PRICES	点	M	-	1	-	United States	U.S. ISM Non-Manufacturing Price Index	美国ISM非制造业物价指数	1796310000
+108	US-ISMSVC	INVENTORY	点	M	-	1	-	United States	U.S. ISM Non-Manufacturing Inventory Index	美国ISM非制造业库存指数	1796310000
+109	US-ISMSVC	EMPLOYMENT	点	M	-	1	-	United States	U.S. ISM Non-Manufacturing Employment Index	美国ISM非制造业就业指数	1796310000
+110	US-ISMSVC	DELIVERY	点	M	-	1	-	United States	U.S. ISM Non-Manufacturing Supplier Delivery Index	美国ISM非制造业供应商交付指数	1796310000
+778	US-DURABLE	TOTAL-SA-MOM	%	M	first	1	-	United States	US Durable Goods Orders MoM	美国耐用品订单月率	1798032600
+84	US-DURABLE	TOTAL-SA-MOM	%	M	final	1	-	United States	US Durable Goods Orders MoM Final Value	美国耐用品订单月率终值	1796310000
+182	US-IP	TOTAL-SA-MOM	%	M	-	1	-	United States	US Industrial Production MoM	美国工业产出月率	1797430500
+212	US-PCE	YOY	%	M	-	1	-	United States	U.S. PCE Price Index YoY	美国PCE物价指数年率	1798032600
+213	US-PCE	SA-MOM	%	M	-	1	-	United States	U.S. PCE Price Index Month-over-Month	美国PCE物价指数月率	1798032600
+211	US-COREPCE	YOY	%	M	-	1	yes	United States	U.S. Core PCE Price Index YoY	美国核心PCE物价指数年率	1798032600
+214	US-COREPCE	SA-MOM	%	M	-	1	yes	United States	U.S. Core PCE Price Index Month-over-Month	美国核心PCE物价指数月率	1798032600
+234	US-CPI	NSA-YOY	%	M	-	1	yes	United States	U.S. Unadjusted CPI Year-on-Year Rate	美国未季调CPI年率	1796909400
+230	US-CPI	SA-MOM	%	M	-	1	yes	United States	US Seasonally Adjusted CPI Month-on-Month	美国季调后CPI月率	1796909400
+232	US-CORECPI	NSA-YOY	%	M	-	1	yes	United States	U.S. Unadjusted Core CPI Year-on-Year Rate	美国未季调核心CPI年率	1796909400
+233	US-CORECPI	SA-MOM	%	M	-	1	yes	United States	US Seasonally Adjusted Core CPI Month-over-Month Rate	美国季调后核心CPI月率	1796909400
+75	US-NFP	SA-CHANGE	千人	M	-	10	yes	United States	U.S. Seasonally Adjusted Nonfarm Payrolls	美國季調後非農就業人口	1796391000
+91	US-PRIVATE	SA-CHANGE	千人	M	-	10	-	United States	U.S. Private Nonfarm Payrolls	美国私人非农就业人数	1796391000
+76	US-UR	U3-SA	%	M	-	1	yes	United States	U.S. unemployment rate	美国失业率	1796391000
+871	US-LFPR	LFPR-SA	%	M	-	1	-	United States	U.S. labor force participation rate	美国就业参与率	1796391000
+89	US-AHE	SA-MOM	%	M	-	1	-	United States	U.S. Average Hourly Earnings Month-over-Month	美国平均每小时工资月率	1796391000
+88	US-AHE	YOY	%	M	-	1	-	United States	U.S. Average Hourly Earnings Year-on-Year Rate	美国平均每小时工资年率	1796391000
+79	US-IC	INITIAL-SA	人	W	-	10000	-	United States	U.S. Initial Jobless Claims for the Week	美國當週初請失業金人數	1798032600
+96	US-CC	CONTINUING-SA	人	W	-	10000	-	United States	U.S. Initial Jobless Claims for the Week	美国当周续请失业金人数	1798032600
+202	US-JOLTS	OPENINGS-SA	千人	M	-	10	-	United States	US JOLTs Job Openings	美国JOLTs职位空缺	1796137200
+198	US-UMICH	SENTIMENT	点	M	flash	1	-	United States	The University of Michigan's preliminary reading on consumer confidence in the United States	美国密歇根大学消费者信心指数初值	1796396400
+208	US-UMICH	SENTIMENT	点	M	final	1	-	United States	Final reading of the University of Michigan Consumer Sentiment Index for the United States	美国密歇根大学消费者信心指数终值	1797606000
+912	US-INF1	MEDIAN-1Y	%	M	flash	1	-	United States	U.S. One-Year Inflation Expectation Preliminary Value	美国一年期通胀率预期初值	1796396400
+8088	US-INF1	MEDIAN-1Y	%	M	final	1	-	United States	Final Value of the U.S. One-Year Inflation Expectations	美国一年期通胀率预期终值	1797606000
+913	US-INF5Y10Y	MEDIAN-5Y10Y	%	M	flash	1	-	United States	Initial U.S. 5- to 10-Year Inflation Expectations	美國五至十年期通脹率預期初值	1796396400
+8089	US-INF5Y10Y	MEDIAN-5Y10Y	%	M	final	1	-	United States	Final Value of U.S. 5- to 10-Year Inflation Expectations	美国五至十年期通胀率预期终值	1797606000
+775	US-REALPCE	REAL-SA-MOM	%	M	-	1	-	United States	US Real Personal Consumption Expenditures Month-over-Month Rate	美国实际个人消费支出月率	1798032600
+78	US-ADP	PRIVATE-SA-CHANGE	千人	M	-	10	-	United States	U.S. ADP Employment Numbers	美国ADP就业人数	1796217300
+92	US-U6	U6-SA	%	M	-	1	-	United States	U.S. U6 Unemployment Rate	美国U6失业率	1796391000
+90	US-HOURS	PRIVATE-HOURS	小时	M	-	1	-	United States	Average weekly working hours in the United States	美国平均每周工时	1796391000
+990	US-FFLOW	LOWER	%	D	-	1	-	United States	U.S. Federal Reserve Interest Rate Decision (Lower Limit)	美国美联储利率决定(下限)	1796842800
+77	US-FFHIGH	UPPER	%	D	-	1	-	United States	U.S. Federal Reserve Interest Rate Decision (Upper Limit)	美国美联储利率决定(上限)	1796842800
+1429	US-IORB	RATE	%	D	-	1	-	United States	U.S. Reserve Balance Rate	美国储备余额利率	1796842800
+190	US-DEFICIT	BALANCE	亿美元	M	-	1	-	United States	U.S. government budget	美国政府预算	1796929200
+173	US-STARTS	SAAR	万套	M	-	1	-	United States	U.S. Total Housing Starts, Annualized	美国新屋开工总数年化	1797514200
+168	US-EXISTING	SAAR	万套	M	-	1	-	United States	U.S. Existing Home Sales, Annualized Total	美国成屋销售总数年化	1796828400
+771	US-NEWHOME	SAAR	万套	M	-	1	-	United States	U.S. New Home Sales, Annualized Total	美国新屋销售总数年化	1798038000
+175	US-PERMITS	SAAR	万套	M	-	1	-	United States	Total U.S. Building Permits	美国营建许可总数	1797514200
+153	US-HPI	PURCHASE-SA-MOM	%	M	-	1	-	United States	U.S. FHFA Home Price Index Monthly Rate	美国FHFA房价指数月率	1798552800
+551	CN-GDP	REAL-YOY	%	Q	-	1	yes	China	China GDP annual rate	中国GDP年率	1792375200
+552	CN-GDP	REAL-SA-QOQ	%	Q	-	1	-	China	China's GDP quarter-on-quarter	中国GDP季率	1792375200
+534	CN-PMI	MFG-PMI	点	M	-	1	yes	China	China's official manufacturing PMI	中国官方制造业PMI	1798680600
+541	CN-NONMFG	NONMFG	点	M	-	1	-	China	China Non-Manufacturing PMI	中国非制造业PMI	1798680600
+537	CN-IP	REAL-YOY	%	M	-	1	yes	China	Year-on-year value added of industrial enterprises above designated size in China	中国规模以上工业增加值同比	1797300000
+970	CN-PRIVMFG	MFG-PMI	点	M	-	1	-	China	China RatingDog Manufacturing PMI	中国RatingDog制造业PMI	1796089500
+971	CN-PRIVSVC	SVC-ACTIVITY	点	M	-	1	-	China	China RatingDog Services PMI	中国RatingDog服务业PMI	1796262300
+1509	CN-PROFIT	YTD-YOY	%	M	-	1	-	China	Year-on-year profit growth rate of industrial enterprises above designated size in China so far this year	中国今年迄今规模以上工业企业利润年率	1798335000
+539	CN-FAI	YTD-YOY	%	M	-	1	-	China	Year-to-date urban fixed asset investment in China, year-on-year	中国今年迄今城镇固定资产投资同比	1797300000
+531	CN-CPI	YOY	%	M	-	1	yes	China	China CPI Year-on-Year Rate	中国CPI年率	1796779800
+535	CN-PPI	YOY	%	M	-	1	yes	China	China PPI Year-on-Year Rate	中国PPI年率	1796779800
+540	CN-RETAIL	NOMINAL-YOY	%	M	-	1	yes	China	Total retail sales of consumer goods in China, year-on-year	中国社会消费品零售总额同比	1797300000
+1013	CN-UR	UR	%	M	-	1	-	China	China's surveyed urban unemployment rate	中国城镇调查失业率	1797300000
+549	CN-M1	YOY	%	M	-	1	-	China	China M1 Money Supply YoY	中国M1货币供应年率	1797177600
+548	CN-M2	YOY	%	M	-	1	-	China	China M2 Money Supply YoY	中国M2货币供应年率	1797177600
+1417	CN-LPR1	LPR1	%	M	-	1	-	China	China's one-year Loan Market Quote Rate	中国一年期贷款市场报价利率	1797814800
+1416	CN-LPR5	LPR5PLUS	%	M	-	1	-	China	China's Five-Year Loan Prime Rate	中国五年期贷款市场报价利率	1797814800
+530	CN-FXRES	FXRES	亿美元	M	-	1	-	China	China's foreign exchange reserves	中国外汇储备	1796572800
+547	CN-IMPORT	USD-YOY	%	M	-	1	-	China	China's annual import growth rate in U.S. dollar terms	中国以美元计算进口年率	1796697235
+545	CN-EXPORT	USD-YOY	%	M	-	1	yes	China	China's annual export growth rate in U.S. dollar terms	中国以美元计算出口年率	1796697225
+763	EU-GDP	REAL-SCA-QOQ	%	Q	first	1	yes	EU	Eurozone GDP preliminary quarterly rate	欧元区GDP季率初值	1793354400
+397	EU-GDP	REAL-SCA-QOQ	%	Q	revised	1	-	EU	Eurozone GDP Quarterly Rate Revised Value	欧元区GDP季率修正值	1794564000
+997	EU-GDP	REAL-SCA-QOQ	%	Q	final	1	-	EU	Eurozone GDP quarterly rate final value	欧元区GDP季率终值	1796637600
+245	EU-DEGDP	REAL-SCA-QOQ	%	Q	first	1	-	Germany	Germany's preliminary seasonally adjusted quarterly GDP growth rate	德国季调后GDP季率初值	1793350800
+270	EU-DEGDP	REAL-SCA-QOQ	%	Q	final	1	-	Germany	Germany's seasonally adjusted GDP quarter-on-quarter final reading	德国季调后GDP季率终值	1795590000
+832	EU-FRGDP	REAL-SCA-QOQ	%	Q	first	1	-	France	France's preliminary quarterly GDP figure	法国GDP季率初值	1793341800
+830	EU-FRGDP	REAL-SCA-QOQ	%	Q	final	1	-	France	France GDP QoQ Final Value	法国GDP季率终值	1795765500
+624	EU-PMIMFG	MFG-PMI	点	M	flash	1	-	EU	Eurozone Manufacturing PMI Preliminary Value	欧元区制造业PMI初值	1797411600
+424	EU-PMIMFG	MFG-PMI	点	M	final	1	-	EU	Eurozone Manufacturing PMI Final Value	欧元区制造业PMI终值	1796115600
+760	EU-PMISVC	SVC-ACTIVITY	点	M	flash	1	-	EU	Eurozone Services PMI Flash Estimate	歐元區服務業PMI初值	1797411600
+425	EU-PMISVC	SVC-ACTIVITY	点	M	final	1	-	EU	Eurozone Services PMI Final Value	欧元区服务业PMI终值	1796288400
+401	EU-IP	B-D-SCA-MOM	%	M	-	1	-	EU	Eurozone Industrial Production MoM	欧元区工业产出月率	1797328800
+930	EU-HICP	TOTAL	%	M	flash	1	yes	EU	Eurozone CPI year-on-year preliminary reading	欧元区CPI年率初值	1796119200
+764	EU-HICP	TOTAL	%	M	final	1	-	EU	Eurozone CPI year-on-year final reading	欧元区CPI年率终值	1797501600
+759	EU-COREHICP	TOT_X_NRG_FOOD	%	M	flash	1	yes	EU	Eurozone Core CPI Year-on-Year Preliminary Estimate	欧元区核心CPI年率初值	1796119200
+622	EU-COREHICP	TOT_X_NRG_FOOD	%	M	final	1	-	EU	Eurozone Core CPI YoY Final Value	欧元区核心CPI年率终值	1797501600
+396	EU-UR	UR-SA	%	M	-	1	-	EU	Eurozone unemployment rate	欧元区失业率	1796205600
+417	EU-RETAIL	G47-VOL-SCA-MOM	%	M	-	1	-	EU	Eurozone Retail Sales MoM	欧元区零售销售月率	1796378400
+405	EU-CONFIDENCE	BS-CSMCI	点	M	flash	1	-	EU	Eurozone Consumer Confidence Index Preliminary Value	欧元区消费者信心指数初值	1797865200
+412	EU-CONFIDENCE	BS-CSMCI	点	M	final	1	-	EU	Eurozone Consumer Confidence Index Final Value	欧元区消费者信心指数终值	1795773600
+395	EU-DFR	RATE	%	D	-	1	-	EU	Eurozone European Central Bank Deposit Facility Rate	欧元区欧洲央行存款机制利率	1797513300
+753	EU-MRO	RATE	%	D	-	1	-	EU	Eurozone European Central Bank main refinancing rate	欧元区欧洲央行主要再融资利率	1797513300
+638	UK-BANK	BANK-RATE	%	D	-	1	yes	United Kingdom	Bank of England interest rate decision	英国央行利率决定	1797508800
+644	UK-WAGE	KAI9	%	M	-	1	-	United Kingdom	UK three-month average wage growth excluding bonuses, year-on-year	英国三个月剔除红利的平均工资年率	1797318000
+731	JP-GDP	REAL-QOQ	%	Q	first	1	yes	Japan	Japan's preliminary quarterly rate of real GDP growth	日本实际GDP季率初值	1794786600
+8146	JP-GDP	REAL-QOQ	%	Q	second	1	-	Japan	Japan's final quarterly real GDP growth rate	日本实际GDP季率终值	1796687400
+337	JP-ANNUAL	REAL-SAAR	%	Q	first	1	-	Japan	Japan's preliminary annualized quarterly rate of real GDP	日本实际GDP年化季率初值	1794786600
+333	JP-ANNUAL	REAL-SAAR	%	Q	second	1	-	Japan	Japan's annualized quarterly rate of real GDP, final value	日本实际GDP年化季率终值	1796687400
+327	JP-MFG	LARGE-DI	点	Q	-	1	-	Japan	Japan Tankan Large Manufacturing Business Conditions Diffusion Index	日本短观大型制造业景气判断指数	1797205800
+328	JP-MFG	LARGE-OUTLOOK	点	Q	-	1	-	Japan	Japan Tankan Large Manufacturing Business Conditions Outlook Index	日本短观大型制造业前景指数	1797205800
+326	JP-NONMFG	LARGE-DI	点	Q	-	1	-	Japan	Japan Tankan Large Non-Manufacturing Business Conditions Diffusion Index	日本短观大型非制造业景气判断指数	1797205800
+329	JP-CAPEX	LARGE-ALL-LAND	%	Q	-	1	-	Japan	Japan Tankan Capital Expenditure for All Industries, Large Enterprises	日本短观大型所有行业资本支出	1797205800
+616	JP-TOKYO	TOKYO-ALL	%	M	flash	1	-	Japan	Tokyo, Japan CPI YoY	日本东京CPI年率	1798155000
+312	JP-TOKYOCORE	TOKYO-EX-FRESH	%	M	flash	1	-	Japan	Tokyo Core CPI YoY	日本东京核心CPI年率	1798155000
+275	JP-CORE	JP-EX-FRESH	%	M	-	1	yes	Japan	Japan Core CPI YoY	日本核心CPI年率	1797550200
+315	JP-WAGE	CASH-YOY	%	M	flash	1	-	Japan	Japan's annualized labor cash earnings	日本劳动现金收入年率	1796686200
+304	JP-UR	UR-SA	%	M	-	1	-	Japan	Japan's unemployment rate	日本失业率	1798155000
+298	JP-IP	PRODUCTION-SA-MOM	%	M	flash	1	-	Japan	Japan Industrial Production MoM Preliminary Value	日本工业产出月率初值	1798415400
+627	JP-IP	PRODUCTION-SA-MOM	%	M	final	1	-	Japan	Final month-on-month figure for Japanese industrial output	日本工业产出月率终值	1797222600
+8060	JP-RATE	CALL-TARGET	%	D	-	1	yes	Japan	Bank of Japan Target Interest Rate	日本央行目标利率	1797559200
+336	JP-TRADE	BALANCE	百万日元	M	provisional	100	-	Japan	Japan Unadjusted Goods Trade Balance	日本未季调商品贸易帐	1797378600
+335	JP-IMPORT	IMPORT-YOY	%	M	provisional	1	-	Japan	Annual Rate of Japan's Goods Imports	日本商品进口年率	1797378600
+334	JP-EXPORT	EXPORT-YOY	%	M	provisional	1	-	Japan	Annual Rate of Japanese Goods Exports	日本商品出口年率	1797378600
+815	GL-KREXPORT	EXPORT-YOY	%	M	preliminary	1	-	South Korea	South Korea's annual export growth rate	韩国出口年率	1796083200
+713	GL-TWORDERS	ORDERS-USD-YOY	%	M	-	1	-	Taiwan, China	Year-on-Year Rate of Taiwan, China Export Orders	中国台湾外销订单年率	1797926400
+276	JP-LEAD	LEAD	点	M	flash	1	-	Japan	Preliminary Value of Japan's Leading Indicator	日本领先指标初值	1796619600
+737	JP-LEAD	LEAD	点	M	final	1	-	Japan	Final Value of Japan's Leading Indicator	日本领先指标终值	1798088400
+277	JP-COINC	COINC	点	M	flash	1	-	Japan	Preliminary Value of Japan's Coincident Index	日本同步指标初值	1796619600
+730	JP-COINC	COINC	点	M	final	1	-	Japan	Final Value of Japan's Coincident Index	日本同步指标终值	1798088400
+323	JP-WATCH	WATCH	点	M	-	1	-	Japan	Japan Economic Watchers Current Conditions Index	日本經濟觀察家現況指數	1796706000
+322	JP-WATCH	WATCH-OUTLOOK	点	M	-	1	-	Japan	Japan Economic Watchers' Expectations Index	日本经济观察家前景指数	1796706000

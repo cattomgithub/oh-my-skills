@@ -4,7 +4,7 @@
 
 ## 执行与回退
 
-本用户已确认个人非商业学习研究，并声明取得日本经济新闻社对本次日经 225 相关使用的许可。为本人冻结 `purpose="personal-education"`。仅限私人自动采集、保存历史、复算、制图与个人报告，不公开展示、商业分发或转授。一般任务或其他用户不得继承。本人还授权本机日本采集器使用已配置的 e-Stat API。其他渠道和事前调查仍使用匿名公开原件。禁止在采集时注册、登录、转交凭据或绕过限制。
+本用户已确认个人非商业学习研究，并声明取得日本经济新闻社对本次日经 225 相关使用的许可。为本人冻结 `purpose="personal-education"`。仅限私人自动采集、保存历史、复算、制图与个人报告，不公开展示、商业分发或转授。一般任务或其他用户不得继承。本人还授权本机日本采集器使用已配置的 e-Stat API。[富途指定项目及调查](./vendor-research.md)可复用已有授权，高价值项目优先富途。以下为原表补充及回退规则。禁止在采集时注册、登录、转交凭据或绕过限制。
 
 沿用 [STEP 2 委派](./codex-data-pipeline.md)。在任务证据目录工作，选择有 pypdf 的现有 Python 3.11+ 解释器。CSV、XML、网页、XLSX 和 ZIP 用标准库。macOS 可用 Swift 和 PDFKit 回退，扫描版春斗首页可通过 Vision 离线识别，标记 `scan=true` 时逐项对照原图。缺少依赖或识别不可靠时用隔离浏览器读原页。
 
@@ -147,6 +147,6 @@ CSV 未填 grade 时按证据完整性选 A 或 B。显式 A 缺证、时间倒�
 
 ## 相关行情与全球分量
 
-- XA-NIKKEI 依次尝试[日经官方英文 CSV](https://indexes.nikkei.co.jp/nkave/historical/nikkei_stock_average_daily_en.csv)、日文 CSV 和[日线表](https://indexes.nikkei.co.jp/en/nkave/archives/data)。确认收盘而非盘中，NK225、点、personal-authorized。常规东京收盘自 2024-11-05 起为 15:30，之前 15:00。特殊日回查公告。保留所用日期及历史覆盖，缺日不补。不把该许可用于其他指数、调查或第三方。日经实现波动率沿用[专题规则](./policy-data.md)。
+- XA-NIKKEI 优先富途 JP..N225 日线，回退依次尝试[日经官方英文 CSV](https://indexes.nikkei.co.jp/nkave/historical/nikkei_stock_average_daily_en.csv)、日文 CSV 和[日线表](https://indexes.nikkei.co.jp/en/nkave/archives/data)。确认收盘而非盘中，NK225、点、personal-authorized。常规东京收盘自 2024-11-05 起为 15:30，之前 15:00。特殊日回查公告。保留所用日期及历史覆盖，缺日不补。不把该许可用于其他指数、调查或第三方。日经实现波动率沿用[专题规则](./policy-data.md)。
 - XA-JP10 可与 JP-JGB10 共用原件，分别入账。XA-SPREAD 只按同日 XA-US10 减 XA-JP10 再乘 100 得 bp，按[美国复算](./us-research.md)核验，两地休市不填补。XA-USDJPY 优先[日银美元兑日元](https://www.boj.or.jp/en/statistics/market/forex/fxdaily/index.htm)东京 17 时买价 BOJ-17-BID，日元/美元。原件缺口才用 ECB-CROSS，取[欧洲央行](https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist-90d.xml)同日同快照 EURJPY 除以 EURUSD，核实两行 quoted 相同，依次链接两项 input。不同来源的报价时间分列，避免混算实现波动率。
 - GL-CBASSETS 日本分量取 [BIS CBTA](https://data.bis.org/topics/CBTA) 同频断点调整美元总资产 JP-CB。GL-MONEY 取[日银](https://www.boj.or.jp/en/statistics/money/ms/index.htm)未季调 M2 月均余额 JP-M2 和 [BIS 月末汇率](https://data.bis.org/topics/XRU) JPY-PER-USD。使用[匿名批量包](https://data.bis.org/bulkdownload)避开单序列接口故障。均只作 input，按[全球合计](./data-sources-guide.md#全球流动性合计的输入)四地同期间计算，不能以日本输入表示合计已完成。

@@ -4,7 +4,7 @@
 
 ## 范围和执行
 
-本人已确认私人、非商业学习研究用途，冻结 `purpose="personal-education"`。授权按来源和角色使用，其他用户、一般用途、其他产品或对外分发不继承。不得登录、传凭据、购买、注册、接受其他服务条款或绕过访问限制。
+本人已确认私人、非商业学习研究用途，冻结 `purpose="personal-education"`。授权按来源和角色使用，其他用户、一般用途、其他产品或对外分发不继承。按[富途映射](./vendor-research.md)复用已有认证，优先已指定的高价值项目。其余渠道按下文取数。不得另行登录、传凭据、购买、注册、接受其他服务条款或绕过访问限制。
 
 - 个人获准使用的 S&P Global 欧元区两项 PMI 原稿和 ICE Endex TTF 原件标 `personal-authorized`。
 - 本人另已取得 Boursorama 网站信息研究用途自动获取许可。仅以此作为 EU-IT10、EU-FR10 的备选，标 `secondary` 和 `personal-authorized`。意法官方数据及其他免费公开转引按各自来源标记。

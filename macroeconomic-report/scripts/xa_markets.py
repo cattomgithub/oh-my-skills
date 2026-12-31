@@ -247,7 +247,7 @@ def read(reader, url, parser, *, render=False, secondary=True):
 
 
 def collect(reader):
-    args, codes = reader.args, reader.codes
+    args, codes = reader.args, reader.codes - reader.covered
     if args.purpose != "personal-education":
         return
     for metric in sorted(codes & INDEXES):

@@ -19,7 +19,8 @@ ZONE = ZoneInfo("Asia/Shanghai")
 HEADER = ["date", "ordinal", "contract", "open_interest", "settlement", "previous_settlement", "change"]
 REVIEW = ("查大商所行情统计 → 日行情 → 期货 → 铁矿石。逐日核对查询日期、本年第几个交易日、"
           "全部 i 合约及总计。前一交易日持仓最大者优先，并列选近月。"
-          "用当日同约结算价，延时行情只作核对。可用 --file 回读日表，缺证记暂缺。")
+          "用当日同约结算价。隔离页失败时正常 Chrome 从 162 进入侧栏日行情，查查询日期和全年序号，"
+          "只回读日表。可用 --file 导入连续日表，单日完整表另加 --iron-previous 已核前一交易日。")
 
 
 def contract_month(code, day):
@@ -147,10 +148,20 @@ def ledger_ok(node, period, number, unit):
             positions[code] = integer(oi)
         contract = winner(positions, before)
         contract_month(contract, now)
+        if node.get("data-provider") == "fuyao" or node.get("data-item") == "position-change":
+            adjacent_ok = (0 < (now-before).days <= 15 and before.weekday() < 5 and now.weekday() < 5
+                           and node.get("data-calendar") == "complete"
+                           and len(positions) >= 2 and sum(positions.values()) == integer(node.get("data-position-total")))
+            if node.get("data-provider") == "fuyao":
+                adjacent_ok = adjacent_ok and re.fullmatch(r"[0-9a-f]{64}", node.get("data-calendar-sha256"))
+            else:
+                adjacent_ok = adjacent_ok and len(positions) == 12
+        else:
+            adjacent_ok = adjacent(before, now, integer(node.get("data-selection-no")), integer(node.get("data-trade-no")))
         return (node.get("data-series") == SERIES and node.get("data-contract") == contract
                 and before.isoformat() == node.get("data-selection-day")
                 and positions[contract] == integer(node.get("data-open-interest"))
-                and adjacent(before, now, integer(node.get("data-selection-no")), integer(node.get("data-trade-no")))
+                and adjacent_ok
                 and unit == "元/吨" and number is not None and number > 0)
     except (ValueError, TypeError):
         return False
@@ -181,9 +192,31 @@ def choose(before, prior, now, current):
                 basis=f"{before} 持仓最大 {code}（{old[code]['oi']} 手，并列取近月），{now} 同约结算价")
 
 
+def from_changes(before, now, current):
+    """Single published daily sheet, independently confirmed previous trading date, no roll gap."""
+    book = current["contracts"]
+    if len(book) != 12 or before.weekday() >= 5 or not 0 < (now-before).days <= 15:
+        raise ValueError("need all twelve delivery months and confirmed prior date")
+    for code in book:
+        contract_month(code, before)
+    oi = {c: r["oi"] - r["change"] for c,r in book.items()}
+    total = current["total"] - current["change"]
+    if min(oi.values()) < 0 or sum(oi.values()) != total:
+        raise ValueError("inconsistent inferred prior positions")
+    code = winner(oi, before)
+    if not book[code]["settle"]:
+        raise ValueError("missing selected settlement")
+    return dict(metric=METRIC, series=SERIES, unit="元/吨", period=str(now), contract=code,
+                value=str(book[code]["settle"]), agency="大连商品交易所", selection_day=str(before),
+                open_interest=oi[code], positions=" ".join(f"{k}={v}" for k,v in sorted(oi.items())),
+                attrs={"item": "position-change", "calendar": "complete", "position-total": str(total)},
+                basis=f"大商所日表逐约持仓减持仓变化还原 {before} 持仓，取 {now} 的 {code} 结算价")
+
+
 def collect(reader):
     args = reader.args
     url = next((u for u in SOURCES if u in args.files), URL)
+    books = {}
     try:
         if url in args.files:
             raw = reader.get(url)
@@ -201,6 +234,9 @@ def collect(reader):
         # A futures trading day is not the night session's wall-clock date.
         days = sorted(d for d in books if d < cutoff.date() or
                       d == cutoff.date() and cutoff.hour >= 15)
+        if len(days) == 1 and args.iron_previous:
+            reader.add(url, [from_changes(args.iron_previous, days[0], books[days[0]])])
+            return
         if len(days) < 2:
             raise ValueError("need both the previous and current daily futures tables")
         rows = []
@@ -223,5 +259,14 @@ def collect(reader):
     except (ValueError, TypeError, KeyError, IndexError, AttributeError, OSError, csv.Error, ArithmeticError) as exc:
         reader.fail(url, exc)
         count = 0
+    if reader.vendor and (count < args.periods or METRIC in reader.issues):
+        if __package__:
+            from . import xa_fuyao
+        else:
+            import xa_fuyao
+        try:
+            count += xa_fuyao.collect(reader, books)
+        except (ValueError, TypeError, LookupError, ArithmeticError, OSError, AttributeError) as exc:
+            reader.fail("fuyao/iron", exc)
     if count < args.periods or METRIC in reader.issues:
         reader.browser_tasks.append(dict(metrics=[METRIC], source=url, fallback=DELAYED, action=REVIEW))

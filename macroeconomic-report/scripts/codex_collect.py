@@ -46,6 +46,8 @@ EXTRA_ATTR_ALLOWLIST = frozenset({
     "meeting", "method", "n", "panel", "partial", "published", "ranges",
     "sample", "scheduled", "sector", "series", "start", "survey-grade", "target", "tenor",
     "term", "type", "until", "vintage", "window",
+    "provider", "provider-id", "provider-value", "evidence-sha256", "observed",
+    "position-total", "calendar-sha256", "session",
 })
 
 FATAL_ERROR_PATTERNS = re.compile(
@@ -233,9 +235,26 @@ def _build_cli_prompt(manifest: dict, work_dir: Path) -> str:
     materials = manifest.get("user_materials") or []
     mat_block = "\n".join(f"- `{m}`" for m in materials) if materials else "- 无"
     inactive = manifest.get("inactive_cn_policy") or "无"
+    vendor = ""
+    if manifest["scope"].get("purpose") == "personal-education":
+        vendor = (f'\n先读 "{ROOT / "references/vendor-research.md"}" 并按其优先级执行。'
+                  f'运行 "{sys.executable}" -B "{ROOT / "scripts/vendor_sources.py"}" '
+                  f'--manifest "{work_dir / HANDOFF_DIRNAME / "manifest.json"}"，按窗口选 --days、--periods。'
+                  '保留输出到本次 evidence。routes.futu=primary 的同口径合格值优先用富途，'
+                  'supplement 仅补缺或核对，lead 只找原件。原采集器补统计期、版本、分项和缺口。'
+                  '已核实的认证数据可直接入账，照录 source、series、attrs，标 secondary、personal-authorized。'
+                  '不得要求二次公开转引。富途没有精确前值版本时不要自行计算修订，日历无统计期时须补证。'
+                  '22 项调查可用已保存的事前快照，缺样本与方法按各区规则处理。'
+                  '中国社融信贷、资金市场、国债、汇率不变。严禁读取凭据或在报告中泄露认证信息。'
+                  '跨资产用 xa_sources.py 内置富途/同花顺优先线路，核实交易日、收盘、realized_volatility 和时刻。'
+                  'XA-IRON 自动补同花顺，若落后则用正常 Chrome 的公开日行情回读。')
+        if "US-FEDWATCH" in manifest["expected_metrics"]:
+            vendor += (f'运行 "{sys.executable}" -B "{ROOT / "scripts/fedwatch.py"}" --personal-education '
+                       f'--live --as-of "{validate_report.timestamp(manifest["scope"]["asOf"]).isoformat()}"。'
+                       '优先富途下次会议完整分布，CME 补证或整组回退。')
     europe = ""
     if "references/eu-research.md" in manifest["relevant_refs"]:
-        europe = (f'\n欧洲先运行 "{sys.executable}" -B "{ROOT / "scripts" / "eu_sources.py"}" '
+        europe = (f'\n欧洲原始来源运行 "{sys.executable}" -B "{ROOT / "scripts" / "eu_sources.py"}" '
                   f'--manifest "{work_dir / HANDOFF_DIRNAME / "manifest.json"}"。只将候选输出保存在 evidence。'
                   '读取 browser_tasks 和 survey_search，按欧洲手册逐项执行回退和补采，重跑 eu_calculate.py。'
                   'TTF 核实 ICE Endex 月合约日终 Settlement 和两个 LTD。'
@@ -264,7 +283,7 @@ def _build_cli_prompt(manifest: dict, work_dir: Path) -> str:
     jp_metrics = sorted(set(manifest["expected_metrics"]) & jp_rules.SPEC.keys())
     if jp_metrics or jp_rules.SUPPLEMENTS.keys() & set(manifest["scope"].get("supplements", [])):
         metric_args = " --metrics " + " ".join(jp_metrics) if jp_metrics else ""
-        japan = (f'\n日本及日本相关跨资产先运行 "{sys.executable}" -B "{ROOT / "scripts" / "jp_sources.py"}" '
+        japan = (f'\n日本及日本相关跨资产原始来源运行 "{sys.executable}" -B "{ROOT / "scripts" / "jp_sources.py"}" '
                  f'--manifest "{manifest_path}"{metric_args}。输出留在 evidence。重复来源核实一次、分别入账。'
                  '日本采集器按冻结用途读取本机 e-Stat 和公开 Dashboard。严禁读取、复制或输出密钥及带凭据请求。'
                  '检查 api.rows、api.supplements、api.trade_details 与 api.checks，按原件确认截止时点、基期、修订与冲突。'
@@ -299,7 +318,7 @@ def _build_cli_prompt(manifest: dict, work_dir: Path) -> str:
 
 ## 2. 必读规范与可用脚本
 先读取以下参考文档（位于技能目录 `{ROOT}`）：
-{refs_list}{markets}{europe}{japan}
+{refs_list}{vendor}{markets}{europe}{japan}
 
 宿主 Python 为 `{sys.executable}`。优先使用已有依赖环境，运行 Python 脚本时加 `-B`。可运行的官方采集与复算脚本位于 `{ROOT / "scripts"}`（如 `us_sources.py`, `us_calculate.py`, `fedwatch.py`, `cn_sources.py`, `cn_markets.py`, `cn_tma.py`, `cn_calculate.py`, `cn_housing.py`, `policy_data.py`, `policy_math.py`）。
 

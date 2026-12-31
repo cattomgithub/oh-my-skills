@@ -237,7 +237,7 @@ def check_row(row, urls, timestamp, check):
         return
     main, unit, kind, group = SUPPLEMENTS[m] if m in SUPPLEMENTS else SPEC[m]
     if m in SUPPLEMENTS:
-        check(role in {"history", "input"} and (src in {"", "public"}
+        check(role in {"history", "input"} and (src in {"", "public"} or node.get("data-provider") == "futu"
               or (m == "JP-ACTCAPEX" and src == "derived" and series == main)),
               "Japan supplements require history or input rows")
         if jp_public.evidence(m, urls):
