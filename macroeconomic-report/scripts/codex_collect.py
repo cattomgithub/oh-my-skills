@@ -41,6 +41,25 @@ TARGET_MODEL = "gpt-6.3-astra"
 TARGET_EFFORT = "xhigh"
 EXIT_DESKTOP_HANDOFF = 3
 HANDOFF_DIRNAME = "codex-handoff"
+# The delegate owns evidence/, never the host's publication directory.
+REGISTERED = frozenset("""
+manifest.json prompt-cli.md prompt-desktop.md prompt-supplement.md prompt-desktop-supplement.md
+events.jsonl stderr.log session.json last-failure.json handoff.json browser-checks.json
+audit-rows.html audit-disclosures.html research-refs.html preprocessing.md validation-summary.json
+restored.json supplement-request.json
+""".split())
+
+
+def check_directory(folder):
+    if folder.is_symlink():
+        raise ValueError("unexpected handoff directory link")
+    if not folder.exists():
+        return
+    extra = sorted(p.name for p in folder.iterdir()
+                   if p.name not in REGISTERED or p.is_symlink() or not p.is_file() or p.stat().st_nlink != 1)
+    if extra:
+        raise ValueError("unregistered or unsafe codex-handoff entries: " + ", ".join(extra[:12]))
+
 
 EXTRA_ATTR_ALLOWLIST = frozenset({
     "auction", "basis", "bin", "bins", "calendar", "city", "comparable",
@@ -162,7 +181,7 @@ def detect_codex(
     }
 
 
-def expected_metrics(scope: dict) -> tuple[list[str], str | None, list[str]]:
+def expected_metrics(scope: dict, *, prior_catalogue=False) -> tuple[list[str], str | None, list[str]]:
     catalogue = validate_report.read_catalogue()
     mode = scope.get("mode")
     regions, metrics = set(scope.get("regions", [])), set(scope.get("metrics", []))
@@ -187,6 +206,8 @@ def expected_metrics(scope: dict) -> tuple[list[str], str | None, list[str]]:
         raise ValueError("invalid scope.asOf, expected a timestamp with timezone")
     inactive = cn_rules.inactive_policy(as_of)
     expected.discard(inactive)
+    if mode != "topic" and not prior_catalogue:
+        expected -= cn_rules.TOPIC_ONLY
     if set(scope.get("critical", [])) - expected:
         raise ValueError("critical metrics must be in current scope")
     codes = sorted(expected)
@@ -283,7 +304,7 @@ def _build_cli_prompt(manifest: dict, work_dir: Path) -> str:
         f'不用原件工具时的跨资产单源诊断命令为 "{python}" -B "{ROOT / "scripts/xa_sources.py"}" '
         f'--manifest "{manifest_path}" --no-vendors --metrics <所需 XA 编号>。'
         '沿用原期数。XA-IRON 必须优先核查大商所日表，即使已有同花顺候选也要复核。'
-        '如需普通浏览器日表，保存逐日可见行，用 --offline 和每个日期一个 --iron-text 回读。'
+        '隔离访问失败不代表普通 Chrome 无法访问。若清单已有 dce 快照须先回读。否则如需普通浏览器日表，保存逐日可见行，用 --offline 和每个日期一个 --iron-text 回读。'
     ]
     vendor = ""
     if manifest["scope"].get("purpose") == "personal-education":
@@ -311,7 +332,7 @@ def _build_cli_prompt(manifest: dict, work_dir: Path) -> str:
             browser_steps.append("中国民间 PMI 按实际调查月传 --month 和 --as-of。原稿用 --source pmi --offline，"
                                  "分别传 --manufacturing-url/--manufacturing-file 和 --services-url/--services-file。")
         if "CN-USDCNH" in manifest["expected_metrics"]:
-            browser_steps.append("TMA 定盘用 cn_tma.py --as-of 原截止时刻。历史表按 --periods 读取，"
+            browser_steps.append("CN-USDCNH 只查港交所与台湾期交所转发的香港定盘。禁止直连或打开 TMA 网站及其子域。用 cn_tma.py --as-of 原截止时刻。"
                                  "用 --compare-text 和 --compare-retrieved 核对重合日期，三项时刻用 --fixing-times 核定。")
     europe = ""
     if "references/eu-research.md" in manifest["relevant_refs"]:
@@ -358,10 +379,17 @@ def _build_cli_prompt(manifest: dict, work_dir: Path) -> str:
                  '按 research 提炼工资、服务价格、两种计价的进口物价及资本开支，避免重复解释日债。'
                  + handoff_desktop.JAPAN_RULES)
     browser_policy = "\n- ".join(browser_steps)
+    if manifest.get("snapshots"):
+        vendor += ("\n本轮快照已按截止筛选，见 manifest.snapshots 和 evidence/snapshots/。"
+                   "vendor_sources.py 自动加载 watch 和 calendar，xa_sources.py 自动合并 csi。"
+                   "对最新的 bonds、watch、csi、jgb、dce 快照（仅实际存在的类型）分别运行 source_replay.py capture --manifest "
+                   f'"{manifest_path}" --name 唯一名称 --route archive --snapshot snapshots/文件名.json --periods 253，'
+                   "逐批 replay，加入 review.runs。归档只证明当时已见，复核原渠道更新、冲突与缺期。"
+                   "同一快照不重复抓取，保留原时间与真实 source，把文件路径放入 review.metrics 对应编号的 files。中债另用 cn_markets.py --purpose personal-education --source chinabond --offline --snapshot 文件 --as-of 带时区ISO --output-dir . 复算信用利差。")
     return f"""# Macroeconomic Report STEP 2 Data Collection & Quantitative Preprocessing
 
 你正在作为 `macroeconomic-report` 的 **STEP 2 数据采集与定量预处理执行器**（`{TARGET_MODEL}` / `{TARGET_EFFORT}`）。
-请严格按以下冻结任务采集全部一手公开数据与已授权个人研究数据、运行官方脚本与派生复算、执行必要的 Chrome/Playwright 浏览器回退（如 TMA 香港定盘条款页、CME FedWatch、动态网页，仅限获准访问的内容），并在 evidence 中写出严格符合 `{SCHEMA_PATH}` 的完整候选文件。先读并执行 {ROOT / "references/evidence-protocol.md"}。
+请严格按以下冻结任务采集全部一手公开数据与已授权个人研究数据、运行官方脚本与派生复算、执行必要的 Chrome/Playwright 浏览器回退（如港交所公开转发的香港定盘、CME FedWatch、动态网页，仅限获准访问的内容），并在 evidence 中写出严格符合 `{SCHEMA_PATH}` 的完整候选文件。先读并执行 {ROOT / "references/evidence-protocol.md"}。
 
 ## 1. 冻结任务与范围（严禁增删或篡改）
 - `task_id`: `{manifest["task"]}`
@@ -389,6 +417,9 @@ def _build_cli_prompt(manifest: dict, work_dir: Path) -> str:
 原件优先用 "{python}" -B "{ROOT / 'scripts/source_replay.py'}" capture --manifest "{manifest_path}" --name 唯一名称 --route 对应路径，关闭后单独用 replay --manifest "{manifest_path}" --name 同名 回读。
 采用 capture 时无需再启动上文对应的同来源浏览器命令。先做普通初采。按 evidence-protocol.md 编制 review.json，包含所有捕获记录和未取得原件的补证说明。
 ### 按冻结范围执行
+交接目录严格只读。所有重定向仅写 evidence 相对文件名，不要把路径拼到 manifest 后。
+中国具名调查按 survey-grade A/B。B 级有首发前公开证据、同口径、具名，但缺样本或冻结等元数据，仍列 consensus 并说明缺项；同日先后可证时两行均 exact=true。A 级才算 surprise。C 级机构自预测仅作背景。刊载过晚或错期不得当调查。
+分区出口用 customs_pair.py 保存两年同月海关美元 XLS 后分区复算。GL-PMI 有获准原件时运行 pmi_import.py --manifest 清单 --month 调查月 --name 唯一名称，自动识别 --user-materials 中官方PDF并完成独立回读，记入 review.runs。日债逐版对照 jgb_editions。沪深300 --rvol 252 需253点，官网图表仅过滤已核休市提示框。CME Historical 仅使用有实际文件的 history，不得用历史行冒充 Current。
 {vendor}{markets}{europe}{japan}
 
 采集和复算统一使用 `"{python}" -B`，包括参考文档中的 python3 示例。{unavailable}可运行的官方采集与复算脚本位于 `{ROOT / "scripts"}`（如 `us_sources.py`, `us_calculate.py`, `fedwatch.py`, `cn_sources.py`, `cn_markets.py`, `cn_tma.py`, `cn_calculate.py`, `cn_housing.py`, `policy_data.py`, `policy_math.py`）。
@@ -413,20 +444,40 @@ def _desktop_prompt(manifest: dict, work_dir: Path, instructions="", baseline=No
     return handoff_desktop.build_prompt(manifest, instructions=instructions, baseline=baseline)
 
 
-def _check_manifest(manifest: dict) -> None:
+def _previous_catalogue(manifest, directory):
+    # A sealed pre-migration report must remain verifiable against its original denominator.
+    if (manifest.get("snapshots") or manifest["scope"].get("mode") not in ("global","region")
+            or not cn_rules.TOPIC_ONLY <= set(manifest["expected_metrics"])):
+        return False
+    if not all((directory/p).is_file() for p in ("session.json","handoff.json","validation-summary.json")):
+        return False
+    session = _read_object(directory/"session.json")
+    return (session.get("task")==manifest["task"] and session.get("status")=="completed"
+            and "cli" not in session and bool(session.get("receipt")))
+
+
+def _check_manifest(manifest: dict, *, prior_catalogue=False) -> None:
     scope = manifest["scope"]
     if report_record.freeze(manifest["task"], manifest["question"], scope) != manifest["lock"]:
         raise ValueError("freeze lock mismatch")
-    codes, inactive, surveys = expected_metrics(scope)
+    codes, inactive, surveys = expected_metrics(scope, prior_catalogue=prior_catalogue)
     refs = _relevant_refs(codes + scope.get("metrics", []), scope.get("supplements", []))
     if (manifest["expected_metrics"], manifest["inactive_cn_policy"], manifest["required_surveys"],
             manifest["relevant_refs"]) != (codes, inactive, surveys, refs):
         raise ValueError("manifest catalogue or reference list differs from frozen scope")
 
 
-def _read_manifest(path: Path) -> dict:
+def _read_manifest(path: Path, *, published_only=False) -> dict:
+    check_directory(path.parent)
     manifest = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=cn_calculate.unique)
-    _check_manifest(manifest)
+    _check_manifest(manifest, prior_catalogue=published_only and _previous_catalogue(manifest,path.parent))
+    if manifest.get("snapshots"):
+        if __package__:
+            from . import snapshots
+        else:
+            import snapshots
+        for item in manifest["snapshots"]:
+            snapshots.verified(evidence_store.root_for(path.parent.parent), item, manifest)
     return manifest
 
 
@@ -436,6 +487,9 @@ def _json(data) -> str:
 
 def _publish(directory: Path, files: dict[str, str]) -> None:
     """Prepare every byte before replacing any file. Roll back partial write errors."""
+    check_directory(directory)
+    if set(files) - REGISTERED:
+        raise ValueError("unregistered handoff output")
     directory.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=directory) as staging:
         stage = Path(staging)
@@ -471,6 +525,7 @@ def prepare_handoff(
     topics: str = "",
     user_materials: list[str] | None = None,
     restored_ledger: dict | None = None,
+    snapshot_dir: Path | None = None,
 ) -> dict:
     work_dir = work_dir.resolve()
     computed_lock = report_record.freeze(task, question, scope)
@@ -478,6 +533,7 @@ def prepare_handoff(
         raise ValueError(f"freeze lock mismatch: expected {computed_lock}, got {lock}")
     codes, inactive, surveys = expected_metrics(scope)
     handoff_dir = work_dir / HANDOFF_DIRNAME
+    check_directory(handoff_dir)
     old = handoff_dir / "manifest.json"
     if restored_ledger is not None and old.exists():
         raise ValueError("restore requires a new work directory")
@@ -504,6 +560,20 @@ def prepare_handoff(
         "user_materials": [str(Path(m).expanduser().resolve()) for m in user_materials or []],
         "created_at": now_utc_iso(),
     }
+    if previous.get("snapshots"):
+        manifest["snapshots"] = previous["snapshots"]
+    elif not previous and scope.get("purpose") == "personal-education" and restored_ledger is None:
+        if __package__:
+            from . import snapshots
+        else:
+            import snapshots
+        store = snapshot_dir or Path(os.environ.get("MACRO_SNAPSHOT_DIR") or snapshots.DEFAULT)
+        if snapshot_dir and not store.is_dir():
+            raise ValueError("snapshot directory not found")
+        material = snapshots.select(store, validate_report.timestamp(scope["asOf"]), set(codes),
+                                    work_dir / "evidence" / "snapshots")
+        if material:
+            manifest["snapshots"] = material
     files = {
         "prompt-cli.md": _build_cli_prompt(manifest, work_dir),
         "prompt-desktop.md": _desktop_prompt(manifest, work_dir),
@@ -783,7 +853,8 @@ def validate_and_render(handoff: dict, manifest: dict, work_dir: Path, *, write_
 
 
 def _validate(handoff, manifest, work_dir, write_outputs, channel, session, baseline, allowed, checks, verify_outputs):
-    _check_manifest(manifest)
+    prior_catalogue = not write_outputs and _previous_catalogue(manifest,work_dir/HANDOFF_DIRNAME)
+    _check_manifest(manifest,prior_catalogue=prior_catalogue)
     errors = handoff_checks.schema_errors(handoff, SCHEMA_PATH)
     if errors:
         return False, errors, {}
@@ -854,6 +925,7 @@ def _validate(handoff, manifest, work_dir, write_outputs, channel, session, base
         return False, [f"[FAIL] HTMLParse: {e}" for e in doc.errors], {}
 
     v = validate_report.Validation(doc)
+    v.prior_catalogue = prior_catalogue
     v.sections = {n.get("data-section"): n for n in doc.nodes if "data-section" in n.attrs}
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
@@ -886,6 +958,8 @@ def _validate(handoff, manifest, work_dir, write_outputs, channel, session, base
         "coverage_info": info_lines,
         "collector": collector,
     }
+    if session and session.get("cli"):
+        summary["cli"] = session["cli"]
     if checks is not None:
         if (checks["handoff_sha256"] != summary["handoff_sha256"] or checks["row_count"] != len(rows)
                 or checks["lock"] != manifest["lock"]):
@@ -1011,7 +1085,7 @@ def _fatal_execution(rc: int, stdout: str, stderr: str) -> bool:
 
 def _run_with_single_resume(
     *, binary: str, manifest: dict, work_dir: Path, prompt_text: str,
-    initial_session_id: str | None = None, timeout: int = 1800,
+    cli_version=None, cli_source=None, initial_session_id: str | None = None, timeout: int = 1800,
     desktop_prompt_name: str = "prompt-desktop.md", baseline=None, allowed=(), fallback: Path | None = None,
 ) -> tuple[int, dict]:
     work_dir = work_dir.resolve()
@@ -1035,8 +1109,10 @@ def _run_with_single_resume(
             incompatible = rc == 127 or (rc == 2 and re.search(
                 r"(?i)(unexpected argument|unknown (?:option|argument)|unrecognized (?:argument|option))", stderr))
             if not attempt and fallback and incompatible and not extract_thread_id(stdout):
-                if _probe_binary(str(fallback))[0]:
+                supported, version, _ = _probe_binary(str(fallback))
+                if supported:
                     binary = str(fallback)
+                    cli_version, cli_source = version, "chatgpt-desktop-bundled"
                     target = Path(staging) / "bundled.json"
                     rc, stdout, stderr, thread = _invoke_codex_exec(
                         binary, evidence, target, request, session_id=initial_session_id, timeout=timeout,
@@ -1052,6 +1128,8 @@ def _run_with_single_resume(
                 result, error = _load_handoff_file(target)
             state = {"thread_id": thread, "binary": binary, "resume_attempts": attempt,
                      "approval": "approve-for-me", "task": manifest["task"], "updated_at": now_utc_iso()}
+            if cli_version:
+                state["cli"] = {"binary": binary, "version": cli_version, "source": cli_source}
             if result is not None:
                 try:
                     result, checks = collection_delivery.accept(work_dir, manifest, attempt_id, result)
@@ -1107,6 +1185,7 @@ def cmd_prepare(args: argparse.Namespace) -> int:
         window=args.window or "",
         topics=args.topics or "",
         user_materials=args.user_materials or [],
+        snapshot_dir=args.snapshot_dir,
     )
     out_dir = args.work_dir / HANDOFF_DIRNAME
     print(json.dumps({
@@ -1115,6 +1194,7 @@ def cmd_prepare(args: argparse.Namespace) -> int:
         "prompt_cli": str(out_dir / "prompt-cli.md"),
         "prompt_desktop": str(out_dir / "prompt-desktop.md"),
         "expected_count": len(manifest["expected_metrics"]),
+        "snapshot_count": len(manifest.get("snapshots", [])),
     }, ensure_ascii=False, indent=2))
     return 0
 
@@ -1128,7 +1208,11 @@ def _baseline(directory: Path, manifest: dict, *, reparse=False) -> dict | None:
     if summary_file.exists():
         summary = evidence_store.read_json(evidence_store.read(directory,summary_file.name))
         if (directory/"session.json").exists():
-            record = _read_object(directory/"session.json").get("receipt")
+            saved = _read_object(directory/"session.json")
+            if summary.get("cli") != saved.get("cli") or (
+                    saved.get("cli") and saved["cli"]["binary"] != saved.get("binary")):
+                raise ValueError("CLI identity differs from the accepted session")
+            record = saved.get("receipt")
             if record and any(summary.get(k)!=record[k] for k in ("handoff_sha256","browser_checks_sha256")):
                 raise ValueError("published digests do not match the CLI receipt")
         data = evidence_store.read(directory,"handoff.json")
@@ -1169,6 +1253,7 @@ def _execute(args, manifest, prompt, *, baseline=None, allowed=(), thread=None):
     else:
         code, result = _run_with_single_resume(
             binary=det["binary"], manifest=manifest, work_dir=args.work_dir, prompt_text=prompt,
+            cli_version=det.get("version"), cli_source=det.get("source"),
             initial_session_id=thread, timeout=args.timeout, desktop_prompt_name=desktop,
             fallback=BUNDLED_CODEX if det.get("source") == "path" and det["bundled_fallback_available"] else None,
             baseline=baseline, allowed=allowed,
@@ -1192,6 +1277,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     manifest = prepare_handoff(
         task=args.task, question=args.question, scope=args.scope, lock=args.lock, work_dir=args.work_dir,
         window=args.window or "", topics=args.topics or "", user_materials=args.user_materials or [],
+        snapshot_dir=args.snapshot_dir,
     )
     return _execute(args, manifest, _build_cli_prompt(manifest, args.work_dir))
 
@@ -1263,7 +1349,7 @@ def cmd_seal(args):
 def _ingest(args, *, desktop: bool) -> int:
     work_dir = args.work_dir
     out = work_dir / HANDOFF_DIRNAME
-    manifest = _read_manifest(out / "manifest.json")
+    manifest = _read_manifest(out / "manifest.json", published_only=not (desktop or args.input or args.render))
     path = args.input or (out / "handoff.json")
     raw = sys.stdin.read() if str(path) == "-" else Path(path).read_text(encoding="utf-8")
     handoff = json.loads(strip_json_fences(raw) if desktop else raw, object_pairs_hook=cn_calculate.unique)
@@ -1305,8 +1391,15 @@ def _ingest(args, *, desktop: bool) -> int:
         session=session, baseline=baseline if (write or request) else None, allowed=request.get("allowed", []),
         checks=checks, verify_outputs=current and not write and checks is not None,
     )
+    if ok and current:
+        original = _read_object(out / "validation-summary.json")
+        if "cli" in original:
+            summary["cli"] = original["cli"]
     if ok and getattr(args, "replay", False):
+        current_ids = {r["id"] for r in handoff["rows"] if r["role"]=="current"}
         summary["replay"] = {
+            "registered_files_only": True,
+            "matched_current": sum(len(c["matched_rows"].keys() & current_ids) for c in checks["checks"]),
             "checked_runs": len(checks["runs"]),
             "reparsed_runs": sum(run["matched"] for run in checks["runs"]),
             "source_files": sum(len(run["files"]) for run in checks["runs"]),
@@ -1375,6 +1468,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_prep.add_argument("--work-dir", type=Path, required=True)
     p_prep.add_argument("--window", default="")
     p_prep.add_argument("--topics", default="")
+    p_prep.add_argument("--snapshot-dir", type=Path, help="private snapshot archive for first freeze")
     p_prep.add_argument("--user-materials", nargs="*", default=[])
 
     p_run = sub.add_parser("run", help="Run STEP 2 collection via local gpt-6.3-astra (xhigh)")
@@ -1386,6 +1480,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--work-dir", type=Path)
     p_run.add_argument("--window", default="")
     p_run.add_argument("--topics", default="")
+    p_run.add_argument("--snapshot-dir", type=Path, help="private snapshot archive for first freeze")
     p_run.add_argument("--user-materials", nargs="*", default=[])
     p_run.add_argument("--codex-bin")
     p_run.add_argument("--timeout", type=int, default=1800)

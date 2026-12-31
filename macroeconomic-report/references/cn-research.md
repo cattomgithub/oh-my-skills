@@ -1,17 +1,17 @@
 # 中国研究取数与复算
 
-适用单独中国、全球和使用中国指标的专题。以 [metric.md](./metric.md#中国) 的 80 个 CN 编号为准，按截止日选择适用的逆回购固定利率，常规中国当期 79 项。区域模式另查全部跨资产项。先冻结任务，再按发布期定位原件，核对版本和发布时间。脚本只返回候选，网页和脚本都须复核，检索时刻不能代替发布时刻。
+适用单独中国、全球和使用中国指标的专题。以 [metric.md](./metric.md#中国) 的 80 个 CN 编号为准，按截止日选择适用的逆回购固定利率，常规中国当期 77 项。CN-INFRAEX、CN-TREASURY 仅在 topic 的 metrics 中点名时核验。区域模式另查全部跨资产项。先冻结任务，再按发布期定位原件，核对版本和发布时间。脚本只返回候选，网页和脚本都须复核，检索时刻不能代替发布时刻。
 
 ## 本人的研究用途
 
-当前用户仅作个人非商业学习研究，已确认以下许可。首次冻结使用 `"purpose":"personal-education"`，无须重复询问。许可限本人研究、私人保存和私人报告，其他用户、公开发布和商业用途不能继承。每条原始行按实际来源记录 `data-access="personal-authorized"` 或 `data-access="free-anonymous"`。具名转引另填 `data-source="secondary"`。没有相应许可时只核对独立可用的公开来源。仅[指定宏观基本面及事前调查](./vendor-research.md)可复用富途已有认证，按映射优先核同口径实值。社融、信贷、资金市场、国债和汇率沿用原渠道。禁止另行登录、试用、终端、带密钥请求或绕过访问限制。代为确认网页条款的授权仅限下文所述的 TMA 公开行情页。
+当前用户仅作个人非商业学习研究，已确认以下许可。首次冻结使用 `"purpose":"personal-education"`，无须重复询问。许可限本人研究、私人保存和私人报告，其他用户、公开发布和商业用途不能继承。每条原始行按实际来源记录 `data-access="personal-authorized"` 或 `data-access="free-anonymous"`。具名转引另填 `data-source="secondary"`。没有相应许可时只核对独立可用的公开来源。仅[指定宏观基本面及事前调查](./vendor-research.md)可复用富途已有认证，按映射优先核同口径实值。社融、信贷、资金市场、国债和汇率沿用原渠道。禁止另行登录、试用、终端、带密钥请求或绕过访问限制。禁止任何脚本或浏览器直连 TMA。
 
 | 发布方 | 采集顺序与使用边界 |
 |---|---|
 | 标普全球 | 中国制造业和服务业 PMI 分别直连当月公开稿，失败回原网页。保留当期冠名、统计月、版次、调整口径、总指数和已披露的分项。允许个人研究使用可得历史和私人制图。只有方向的分项不得猜数，订阅库不在采集路径内。 |
 | 外汇局、中国外汇交易中心及中国货币网 | CN-FIX 首选[外汇局日表](https://www.safe.gov.cn/AppStructured/hlw/RMBQuery.do)，美元列按每 100 美元报价除以 100。缺失或日期不符时才用中国货币网每美元中间价。其他授权序列为 DR007、R007、16:30 在岸收盘和 CFETS 人民币指数。 |
 | 中债、财政部 | 先用中债脚本取 8 个到期点。个别期限缺失时按下文补查同日数据，不覆盖已取得的有效点。国债、同业存单和中短票须核对曲线名称、估值日、期限和原始精度。 |
-| 香港财资市场公会 TMA | 用户已确认本人研究获准自动采集 [USD/CNY(HK) Spot Rate](https://benchmark.tma.org.hk/benchmark/marketdata)（CNHFIX，原 Spot USD/CNY (HK) Fixing）。可查当期和历史，保留逐点证据供私人研究制图。按实际可用版本核验时点，不能凭授权假设网页实时可得。 |
+| 港交所、台湾期交所 | 只用交易所公开转发的香港定盘，核实来源和时间。台北 CNT、普通离岸即期和期货日结算均不能代替香港定盘。 |
 
 ## 采集入口
 
@@ -34,7 +34,7 @@ python3 scripts/cn_tma.py --purpose personal-education --date "$day" --output-di
 
 - CN-LPR1 和 CN-LPR5 按月提供[央行 LPR 公告](https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125440/3876551/index.html)，检查具体报价日所属月份及 1 年期、5 年期以上两档。正文混入其他月份时回原文核对。
 - CN-YOUTH、CN-RRR 和 CN-DEFICIT 均先跑采集器。失败分别查[国家数据](https://data.stats.gov.cn/)的全国城镇不含在校生 16 至 24 岁失业率、[央行准备金公告](https://www.pbc.gov.cn/zhengcehuobisi/125207/125213/125434/index.html)和[财政部预算与决算](https://yss.mof.gov.cn/)。准备金率按生效日指定，分机构保留调整幅度（上调正、下调负，单位为百分点）与适用范围，水平另列。财政赤字核对全国金额和阶段，中央、地方、赤字率分开，不用一般公共预算收支直接相减代填。
-- 海关五项 CN-IMPORT、CN-EXPORT、CN-US、CN-EU、CN-ASEAN 均先查海关美元表或具体附件。直连失败，使用官网或其他正常公开渠道取得的海关原始 XLS，保留可核对的海关原文地址和原始检索时刻，导入时刻另记。禁止执行宏。仍缺时查商务部、新华社、第一财经等明确转引海关的公开网页。脚本未覆盖的页面按同一标准人工核验。转引标明海关总署、实际引用页和 `secondary`，禁止用预期、人民币口径或累计同比代替美元当月同比。
+- 海关五项 CN-IMPORT、CN-EXPORT、CN-US、CN-EU、CN-ASEAN 均先查海关美元表或具体附件。直连失败，按[普通浏览器月报步骤](./snapshots.md#海关分区出口)访问美元表并用 customs_pair.py 复算。使用官网或其他正常公开渠道取得的海关原始 XLS，保留可核对的海关原文地址和原始检索时刻，导入时刻另记。禁止执行宏。仍缺时查商务部、新华社、第一财经等明确转引海关的公开网页。脚本未覆盖的页面按同一标准人工核验。转引标明海关总署、实际引用页和 `secondary`，禁止用预期、人民币口径或累计同比代替美元当月同比。
 
 ```sh
 python3 scripts/cn_sources.py "$metric" --period "$month" --url "$customs_release_url" \
@@ -56,22 +56,11 @@ python3 scripts/cn_sources.py "$metric" --period "$month" --url "$public_repost_
 
 ### 离岸人民币
 
-[cn_tma.py](../scripts/cn_tma.py) 先直连 [TMA 行情页](https://benchmark.tma.org.hk/benchmark/marketdata)，指定日期时再查[美元兑人民币（香港）即期汇率历史表](https://benchmark.tma.org.hk/benchmark/history/usd-cny-spot-rate)。可加 `--url "$repost_url"` 在失败后查具名公开网页或行情页的同日定盘。直连返回 403、条款页或动态空表时，先用浏览器核验官网再决定是否采用转引。
+`CN-USDCNH` 的目标仍为 USD/CNY(HK) Spot Rate。允许 TMA 作为原编制方，禁止访问其网站、子域、条款页和接口。脚本名 [cn_tma.py](../scripts/cn_tma.py) 和回读路由名为兼容保留，实际入口为[港交所最后结算价](https://www.hkex.com.hk/Services/Trading/Derivatives/Final-Settlement-Prices?sc_lang=en)和[台湾期交所公开行情](https://mis.taifex.com.tw/futures/)。实际可用性须逐次核对。拒绝访问或只显示 CNT 时停止该路径。不可用仅限结算用途的资料作一般研究。
 
-当前用户已明确授权为本人非商业研究代为接受 [TMA 公开行情页使用条款](https://benchmark.tma.org.hk/disclaimer?origin=/benchmark/marketdata)。在浏览器核对网站为 `benchmark.tma.org.hk`，如仍是该公开行情页的使用确认，可勾选「我已阅读并同意使用条款」并点击「确认」，无需重复征询。此授权不涵盖开户、付费订阅、商业使用、对外分发或其他网站。若条款实质变化或新增超出授权的义务，先核对变更。不要从浏览器提取、保存或移植会话凭据。
-
-在「人民币」下读取「美元兑人民币(香港)即期汇率」，按日/月/年识别日期。官网注明该公开数据延迟至少 24 小时，不能把浏览当日当作定盘日。历史表横向列示日期，简体页面第二行可能标为「同业拆息」，只在上述专用历史页和汇率标题同时吻合时按日期列提取，核对与行情页重叠的观测，禁止将人民币香港银行同业拆息当作汇率。保留汇率标题和对应表格原文，按原始 URL 和带时区的实际检索时刻离线导入。浏览器确认不会授予独立 HTTP 请求访问权限。
-
-```sh
-python3 scripts/cn_tma.py --purpose personal-education --date "$day" --url "$actual_url" \
-  --text "$visible_text" --retrieved "$retrieved_with_offset" --output-dir "$tmp"
-```
-
-- 核历史可按实际期数传 `--periods N`，`--date` 可限定末日，`--as-of` 限制版本。多期从专用历史页提取。支持日月年横表、纵表和逐格换行。导入历史表时可加 `--compare-text 行情页原文 --compare-retrieved 原始检索时刻` 复核重合日期。重合日不一致须回查。保留两份可见原文，不保存整页脚本、会话或验证内容。
-- 从 `time_review` 取原始来源、摘要、日期和原精度值。仅对已取得三个时刻证据的观测传 `--fixing-times FILE`，表头 `source,sha256,period,value,quoted,published,released`。时间使用带时区的 ISO 格式。核对香港报价日、先后顺序、截止时点、检索时点和官网最短公开延迟。保留空缺，禁止从最低延迟、下载时间或计划时间反推。
-
-- 同一基准的定盘用 `data-series="CNHFIX"`、`current` 或 `history`，单位为人民币/美元。TMA 原文用 `personal-authorized`，合规公开转引用 `free-anonymous` 和 `secondary`。按香港定盘日填写统计期，`data-quoted`、`data-published`、`data-released` 依次记录报价、首次发布和所用版本实际可得时刻。须满足报价 ≤ 首次发布 ≤ 实际可得，可得时刻不能晚于报告截止及检索时间。不得用计划发布时间、最低延迟或检索时刻倒推。缺证时先查原文，仍缺则标暂缺。
-- 未取得定盘时，脚本可从[公开 USD/CNH 即期日表](https://china-snapshot.com/indicators/usd-cnh-offshore-yuan)获取候选，单列在 `supplements` 中。普通即期报价用 `data-series="CNH-SPOT" data-role="input"` 另列，标 `free-anonymous` 和 `secondary`，注明原报价商、时间和单位。时间证据不足仍须补核。保留定盘缺口，不拼接两种序列，不把异时点的在岸收盘和离岸定盘相减当作同步价差。
+- 仅接受明确标明香港基准的具名转发。按香港报价日填 period，系列 CNHFIX，人民币/美元，secondary、free-anonymous。保留交易所来源链接，agency 写明原发布方及转发方。按 `quoted ≤ published ≤ released ≤ asOf` 核实际时间。可用 `--url`、`--text`、`--retrieved` 导入可见原文，按返回的 time_review 用 `--fixing-times` 核对来源、摘要、日期、值与三项时刻。主动查询时仅访问交易所。
+- 按[港交所合约细则](https://www.hkex.com.hk/Products/Listed-Derivatives/Foreign-Exchange/USD-CNH-Futures?sc_lang=en)只认 USD/CNH Futures 的 CUS 最后交易日定盘，日表 Publish Date 为已证公开日时只列 history，写 item=CUS、time-kind=day、time-source=原表、公布日香港日末上界，不写猜测的报价或首发时间。不能把旧合约最后结算价填作最新定盘。不得使用 CNH/USD 倒数或每日盯市价。
+- 台湾转发须明确 CNHFIX 或香港定盘，不用 RTF 或 CNT。正常页面只有普通离岸即期时，已核的独立报价仅作 CNH-SPOT input，保留主项暂缺。不得把异时点在岸和离岸报价当作同步价差。
 
 ## 更新频率与正文取舍
 
@@ -79,7 +68,7 @@ python3 scripts/cn_tma.py --purpose personal-education --date "$day" --url "$act
 
 - CN-TSFSTOCK、CN-LOANBAL、CN-HHBAL、CN-CORPBAL 四项余额绝对值放附录，杠杆、部门占比和资产负债表专题展开。正文优先解释社融单月增量、存量同比、政府债净融资和三类贷款新增。CN-CGB5 常规降权，在曲线中段、久期或期限结构出现异常时展开。
 - CN-TARGET 按年度政府工作报告和目标调整更新。CN-DEFICIT 按预算、调整、执行及决算更新。CN-RRR 按政策事件查机构类别与生效日。没有新事件时复核最近适用版本。
-- CN-CAPACITY 季度更新，产能约束专题展开。CN-YOUTH、CN-FXRES、CN-TREASURY 月度核对，分别在就业与居民信心、跨境资金与储备估值、集中发行与债券供给专题展开。
+- CN-CAPACITY 季度更新，产能约束专题展开。CN-YOUTH、CN-FXRES 月度核对。CN-TREASURY 仅在国债供给专题点名时核对，CN-INFRAEX 仅在基建专题点名时核对。
 - CN-OMOIN、CN-OMOOUT 按操作和实际到期日逐笔核对。日常正文聚焦净投放，集中到期、跨季或流动性异常时拆分两端。
 
 ## 公布前一致预期
@@ -93,7 +82,12 @@ python3 scripts/cn_sources.py CN-IP --period "$month" --consensus \
 
 `--released` 使用有时区的首次发布时间或已核实的未来日程。脚本对支持的公开网页逐源定位调查原文。逐条检查 `candidates` 与 `missing`，同一文章可能同时刊载预测和已公布数字。其他公开来源走浏览器复核。没有可靠快照仍登记同编号同统计期的 `consensus` 暂缺行。查不到调查时不声称高于或低于预期。
 
-有证据时，调查行写 `data-for` 指向同单位、同口径首发实值。另填 `data-sample`（样本）、`data-method`（均值、中位数等）、`data-frozen`（调查截止）及 `data-released`（调查结果公开时间），在来源格显示调查机构、样本及方法。调查截止不晚于调查公开，调查公开严格早于实值首次发布。当前为修订值时关联首发历史行。实值尚未发布时用 `data-scheduled` 记录已核实日程，禁止计算预期差。每份调查单独计算首发减该预测，官方 PMI 保留原始百分制出处，将实值和调查值按相同数值记为指数点，预期差为点。其他六项实值和调查用 %，增速差用百分点。预期行不增加当期覆盖率。
+有合格证据时，调查行写 `data-for`，指向同编号、同统计期、同单位、同口径的首发实值。修订值另列首发历史。实值尚未发布只可绑定已核日程 scheduled。禁止把新闻发布时间当作调查截止，禁止使用事后更新值。
+
+- A 级具名调查标 survey-grade=A，sample、method、frozen、released 齐全，冻结不晚于公开，公开早于首发。可按各自的首发减调查复算预期差。未分级旧记录按 A 级核验。
+- B 级具名调查标 survey-grade=B。只要同口径和事前公开可证，允许缺样本、方法或冻结时刻，缺什么就在来源格或说明中披露。保留 consensus，禁止计算或宣称预期差。同一北京时间日内必须确认双方实际发布时间，均填 exact=true。不得填虚构字段。合格的富途事前快照可作 B 级，实际值为空、统计期及同一事件须另核。
+- C 级为机构自己的预测或未核实线索，只列背景。有迟发、口径错配、缺时序或调查截止矛盾时不生成有效 consensus。无其他调查则登记暂缺。PMI 预期差用点，增速差用百分点。
+- [前置快照、海关两期原件及中债回读命令](./snapshots.md)描述采集、归档和复核方法。
 
 ## 计算与入账
 

@@ -81,7 +81,7 @@ SURVEYS = {
     "CN-IP": "工业增加值|industrial output|industrial production", "CN-RETAIL": "社会消费品零售总额|社零|retail sales",
     "CN-EXPORT": r"(?<!进)出口|\bexports\b",
 }
-POLL_HOSTS = ("www.yicai.com", "m.yicai.com", "cbnri.yicai.com", "www.reuters.com", "www.chinanews.com.cn",
+POLL_HOSTS = ("economy.caixin.com", "www.yicai.com", "m.yicai.com", "cbnri.yicai.com", "www.reuters.com", "www.chinanews.com.cn",
               "www.cnfin.com", "www.cs.com.cn", "www.stcn.com", "www.chinadaily.com.cn", "www.xinhuanet.com")
 TRADE_HOSTS = ("www.mofcom.gov.cn", "data.mofcom.gov.cn", "www.gov.cn", "www.news.cn",
                "www.xinhuanet.com", "www.chinanews.com.cn", "www.yicai.com", "www.cnfin.com",
@@ -141,10 +141,10 @@ def catalog():
     for metric in rules.PMI:
         routes[metric]["web_fallback"] = "直连失败逐份核验当月公开网页。同一原稿可传入纯文本，具名转引仅核实值并标 secondary。"
     routes["CN-TREASURY"]["public_pages"].insert(0, PBC + "jinrongshichangsi/147160/147173/index.html")
-    routes[rules.TMA] = dict(handler="cn_tma.py", source="tma",
+    routes[rules.TMA] = dict(handler="cn_tma.py", source="exchange",
                              public_pages=[cn_tma.PAGE, cn_tma.HISTORY], supplemental_page=cn_tma.SPOT_PAGE,
-                             web_fallback="浏览器按本人授权确认 TMA 公开行情页使用条款，核对当期或历史表。仍缺时查具名转引，普通离岸即期仅作补充。",
-                             access="personal-authorized", calculation=False, consensus=False)
+                             web_fallback="只查港交所和台湾期交所公开转发的香港定盘。无同口径实值保留缺口，禁止直连原编制方。",
+                             access="free-anonymous", calculation=False, consensus=False)
     routes["CN-REPO7"]["valid_before"] = rules.POLICY_SWITCH.isoformat()
     routes["CN-ON"]["valid_from"] = rules.POLICY_SWITCH.isoformat()
     for metric, (inputs, _, _, _) in calc.FORMULAS.items():
@@ -153,6 +153,8 @@ def catalog():
             pages.append("https://home.treasury.gov/resource-center/data-chart-center/interest-rates")
         routes[metric] = dict(handler="cn_calculate.py", inputs=inputs, public_pages=list(dict.fromkeys(pages)),
                               access="derived", calculation=True, calculation_mode="required", consensus=False)
+    for code in rules.TOPIC_ONLY:
+        routes[code]["topic_only"] = True
     for metric, note in rules.CONTEXT.items():
         routes[metric]["research_use"] = note
     return routes
@@ -862,7 +864,7 @@ def survey(lines, metric, period, posted, released):
                 continue
             if metric != "CN-PMI" and not re.search(r"同比|year.on.year|year.earlier|annual", sentence, re.I):
                 continue
-            if re.search(r"财新|RatingDog|核心CPI|core CPI|名义GDP", sentence, re.I):
+            if re.search(r"核心CPI|core CPI|名义GDP", sentence, re.I) or (metric=="CN-PMI" and re.search(r"财新|RatingDog", sentence, re.I)):
                 continue
             if "累计同比" in sentence and not rules.combined_period(metric, period):
                 continue
@@ -880,7 +882,11 @@ def survey(lines, metric, period, posted, released):
         "调查样本": sample, "统计方法": method,
         "调查截止时刻不晚于公开时刻": frozen and posted and frozen <= posted,
     }
+    core = (checks["具名调查"] and checks["调查公开时刻早于首次发布"]
+            and checks["统计期和预期口径"] and not (freeze and (not frozen or frozen > posted)))
+    grade = "A" if core and all(checks.values()) else "B" if core else "C"
     return dict(candidates=list(dict.fromkeys(hits)), missing=[k for k, v in checks.items() if not v],
+                survey_grade=grade, eligible=grade in {"A", "B"}, allow_surprise=grade == "A",
                 sample=sample[0] if sample else None, method=method[0] if method else None,
                 frozen=frozen.isoformat() if frozen else None)
 
@@ -1031,10 +1037,10 @@ def collect(metric, period, urls, directory, released=None, *, xls_file=None, re
     report["needs_web_check"] = bool(report["errors"] or any(s.get("missing") for s in report["sources"]))
     if released is not None:
         report["first_release"] = released.isoformat()
-        report["survey_status"] = "candidate" if any(not s.get("missing") for s in report["sources"]) else "暂缺"
+        report["survey_status"] = "candidate" if any(s.get("eligible") for s in report["sources"]) else "暂缺"
     if report["needs_web_check"]:
         if released:
-            report["fallback"] = "逐源核查公开具名调查、统计口径、样本、冻结时间和发布时间，缺证标暂缺，不计算预期差"
+            report["fallback"] = "同口径具名事前调查缺少样本、方法或冻结时刻时按 B 级保留；仅 A 级可算预期差。首发后资料、机构自预测只作线索"
         elif metric in rules.TRADE | {"CN-IMPORT", "CN-EXPORT"}:
             report["fallback"] = ("先查海关公开数据，直连失败可用 --xls-file、--retrieved 和海关原始 --url 导入原表。"
                                   "仍缺则用 --url 查具名转引海关的公开网页。"

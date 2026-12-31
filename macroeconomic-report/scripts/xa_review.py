@@ -204,7 +204,7 @@ def gaps(days):
 
 
 CHECKS = {
-    "XA-JP10": "核对财务省英文当期、历史及日文表。查下一营业日实际公开时刻，勿用惯例代填。",
+    "XA-JP10": "核对财务省日英文当期及历史四表。查下一营业日实际公开时刻，勿用惯例代填。",
     "XA-SPREAD": "分别核对两国 10 年收益率的末日和时间。仅取共同交易日，不用上一日补齐。",
     "XA-USDJPY": "查日银当日 PDF 与发布目录，核东京 17 时买价。缺日改用 ECB 同快照两条汇率。",
     "XA-OIL": "核对 EIA 日表的 Release Date 和报价日。Next Release Date 仅为预告，缺日留空。",
@@ -265,7 +265,7 @@ def coverage(reader, rows):
         if series:
             pages.append(series[-1].get("source"))
         if m == "XA-JP10":
-            pages.append(jp.YIELD_JA)
+            pages.extend([jp.YIELD_JA, jp.YIELD_JA_ARCHIVE])
         if m == "XA-USDJPY":
             pages.extend(u for u in reader.issues if u.startswith(jp.BOJ) and u.endswith(".pdf"))
         for code in route.get("inputs", []):

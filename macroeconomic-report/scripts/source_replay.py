@@ -13,11 +13,11 @@ from pathlib import Path
 
 if __package__:
     from . import (
-        cn_markets,
+        cn_markets, snapshots,
         cn_tma,
         collection_runtime,
         eu_markets,
-        fedwatch,
+        fedwatch, fedwatch_history,
         gl_pmi,
         gl_sources,
         jp_sources,
@@ -29,12 +29,12 @@ if __package__:
     )
     from . import evidence_store as store
 else:
-    import cn_markets
+    import cn_markets, snapshots
     import cn_tma
     import collection_runtime
     import eu_markets
     import evidence_store as store
-    import fedwatch
+    import fedwatch, fedwatch_history
     import gl_pmi
     import gl_sources
     import jp_sources
@@ -53,8 +53,10 @@ PANELS = {
     "copper": (xa_browser.COPPER, ["XA-COPPER"]),
 }
 ROUTES = {k: v[1] for k, v in PANELS.items()} | {
+    "archive": sorted(set.union(*(set(snapshots.SOURCES[k]) for k in ("watch","bonds","jgb","csi","dce")))),
     "dce": ["XA-IRON"],
     "cme": ["US-FEDWATCH"],
+    "cme-history": ["US-FEDWATCH"],
     "tma": ["CN-USDCNH"],
     "tma-history": ["CN-USDCNH"],
     "gl": ["GL-KR10", "GL-KR20", "GL-KREXPORT", "GL-KRCHIP", "GL-TWORDERS", "GL-INDIA", "GL-PMI"],
@@ -118,7 +120,7 @@ def retain_html(raw, url):
 def add_file(folder, cap, raw, url, *, kind="source", safe=False, method=None):
     if not 0 < len(raw) <= LIMIT:
         raise ValueError("invalid source size")
-    policy_metric = "US-FEDWATCH" if cap["route"] == "cme" else ""
+    policy_metric = "US-FEDWATCH" if cap["route"] in {"cme","cme-history"} else ""
     if url and (
         store.handoff_checks.private_url(url)
         or not validate_report.policy_rules.public_route(policy_metric, url)
@@ -202,6 +204,13 @@ def special(route, files, opts, cap, cutoff):
     if len(files) != 1:
         raise ValueError("supply one original")
     url, path = next(iter(files.items()))
+    if route=="cme-history":
+        if url != fedwatch.PAGE:
+            raise ValueError("expected official FedWatch page")
+        result = fedwatch_history.read(path.read_bytes(),meeting=cap["meeting"],ranges=cap["ranges"],
+                     scale=cap["scale"],retrieved=datetime.fromisoformat(cap["retrieved"]),cutoff=cutoff,
+                     sheet=cap.get("sheet"),periods=cap["periods"])
+        return [dict(r,source=url) for r in result["rows"]]
     if route == "cme":
         if url != fedwatch.PAGE:
             raise ValueError("expected official CME Current page")
@@ -226,8 +235,8 @@ def special(route, files, opts, cap, cutoff):
             for k, v in data["probabilities_pct"].items()
         ]
     if route.startswith("tma"):
-        if url != (cn_tma.HISTORY if route == "tma-history" else cn_tma.PAGE):
-            raise ValueError("expected matching TMA page")
+        if not cn_tma.is_exchange(url) or (route == "tma-history" and url != cn_tma.HISTORY):
+            raise ValueError("expected an exchange republication, never a direct TMA source")
         with tempfile.TemporaryDirectory() as tmp:
             report = cn_tma.collect(
                 tmp,
@@ -246,7 +255,7 @@ def special(route, files, opts, cap, cutoff):
         if not report["rows"]:
             raise ValueError("no eligible TMA fixing or overlap")
         return [
-            dict(row, source=url, role="current" if i == 0 else "history")
+            dict(row, source=url, role=row.get("role", "current" if i == 0 else "history"))
             for i, row in enumerate(report["rows"])
         ]
     if not cn_markets.PRESS.fullmatch(url):
@@ -278,9 +287,24 @@ def parse(folder, manifest, cap):
     validate_route(cap, manifest)
     files, opts = read_artifacts(folder, cap)
     route = cap["route"]
-    if route in {"cme", "pmi", "tma", "tma-history"}:
+    if route=="archive":
+        item, = [v for v in manifest.get("snapshots",[]) if v["file"]==cap.get("snapshot")]
+        path = opts["snapshot"]
+        if (store.digest(path.read_bytes())!=item["sha256"]
+                or not set(cap["metrics"]) <= snapshots.SOURCES[item["kind"]]):
+            raise ValueError("not the frozen snapshot")
+        rows = snapshots.replay(path,item["kind"],validate_report.timestamp(manifest["scope"]["asOf"]),
+                                set(cap["metrics"]),cap["periods"])
+        present = {r["metric"] for r in rows if r["role"]=="current"}
+        if item["kind"]=="bonds" and "CN-CREDIT" in cap["metrics"]:
+            present.update(r["metric"] for r in rows if r["role"]=="input")
+            if {"CN-MTN3","CN-CGB3"}<=present:
+                present.add("CN-CREDIT")  # raw archive is complete; calculate the linked spread separately
+        return dict(rows=rows,needs_web_check=bool(set(cap["metrics"]) - present))
+    if route in {"cme", "cme-history", "pmi", "tma", "tma-history"}:
         rows = special(route, files, opts, cap, validate_report.timestamp(manifest["scope"]["asOf"]))
-        return dict(rows=rows, needs_web_check=not rows or any(not r.get("released") for r in rows))
+        return dict(rows=rows, needs_web_check=not rows or any(not r.get("released") for r in rows)
+                    or route.startswith("tma") and all(r.get("role")=="history" for r in rows))
     sheets = [path for key, path in opts.items() if key.startswith("iron_text_")]
     if sheets and (
         route != "dce"
@@ -295,6 +319,9 @@ def parse(folder, manifest, cap):
     for key in ("market_times", "market_calendar"):
         if key in opts:
             args += ["--" + key.replace("_", "-"), str(opts[key])]
+    for key,path in opts.items():
+        if key.startswith("csi_history_"):
+            args += ["--csi-history", str(path)]
     try:
         cfg = module.arguments(args)
         # A time review may bind the downloaded bytes, not the sanitized table.
@@ -356,22 +383,48 @@ def capture_live(folder, manifest, cap, args):
             raw = gl_pmi.press(browser.new_page(accept_downloads=True, service_workers="block"), url)
     else:
         url = cn_tma.PAGE if route == "tma" else cn_tma.HISTORY
-        with collection_runtime.isolated_chrome() as (browser, _):
-            page = browser.new_page(accept_downloads=False)
+        # Do not follow a link or embedded market panel to the original administrator.
+        with collection_runtime.isolated_chrome() as (browser, error):
+            page = browser.new_page(accept_downloads=False,service_workers="block")
+            page.route("**/*", lambda r: r.abort() if validate_report.cn_rules.tma_url(r.request.url) else r.continue_())
             response = page.goto(url, wait_until="domcontentloaded", timeout=30000)
-            if not response or not response.ok or page.url.rstrip("/") != url:
+            if not response or not response.ok or page.url.rstrip("/") != url.rstrip("/"):
                 raise ValueError(
-                    f"TMA unavailable or terms confirmation required (HTTP {response.status if response else '?'})"
+                    f"exchange fixing page unavailable (HTTP {response.status if response else '?'})"
                 )
-            page.locator("table:visible").first.wait_for(timeout=12000)
-            raw = page.locator("body").inner_text(timeout=5000).encode()
+            if url == cn_tma.PAGE:
+                # First page is normally five unrelated equity contracts. Keep only the CUS rows.
+                selector = page.locator("select:visible").filter(has=page.get_by_role("option",name="Show All",exact=True))
+                selector.first.wait_for(timeout=18000)
+                selector.first.select_option(label="Show All",timeout=5000)
+                rows = page.locator("tr:visible").filter(has_text=re.compile(r"USD/CNH Futures.*?CUS",re.S))
+                rows.first.wait_for(timeout=25000)
+                if cap["periods"]>1:
+                    try:
+                        rows.nth(min(cap["periods"],12)-1).wait_for(timeout=15000)
+                    except error:
+                        pass  # Show All builds the table incrementally. Preserve verified short history.
+                headers = page.locator("tr:visible").filter(has_text="HKATS Code").first.inner_text()
+                text = "\n".join([headers,*rows.all_inner_texts()])
+                raw = text.encode()
+            else:
+                page.locator("table:visible").first.wait_for(timeout=12000)
+                raw = page.locator("body").inner_text(timeout=5000).encode()
     cap["retrieved"] = now()
     add_file(folder, cap, raw, url, safe=True)
     return parse(folder, manifest, cap)
 
 
 def capture(root, manifest, args):
-    file_mode = bool(args.file or args.iron_text)
+    file_mode = bool(args.file or args.iron_text or args.snapshot)
+    if bool(args.snapshot) != (args.route=="archive") or args.snapshot and (args.file or args.retrieved):
+        raise ValueError("archive capture requires only a frozen --snapshot")
+    if args.snapshot:
+        item, = [v for v in manifest.get("snapshots",[]) if v["file"]==args.snapshot]
+        args.metrics = args.metrics or sorted(snapshots.SOURCES[item["kind"]].intersection(manifest["expected_metrics"]))
+        args.retrieved = item["observed"]
+    if args.csi_history and (not args.file or args.route not in {"csi","xa"} or len(args.csi_history)>16):
+        raise ValueError("use --csi-history with an offline CSI capture")
     if args.file and args.iron_text or args.iron_text and args.route != "dce":
         raise ValueError("use one DCE daily text per day or an official combined table")
     if (
@@ -380,7 +433,7 @@ def capture(root, manifest, args):
         or args.url
         and args.route not in {"pmi", "gl"}
         or args.ranges
-        and (args.route != "cme" or not file_mode)
+        and (args.route not in {"cme","cme-history"} or not file_mode)
         or (args.compare_text or args.compare_retrieved)
         and (args.route != "tma-history" or not args.compare_text or not args.compare_retrieved)
         or args.fixing_times
@@ -408,21 +461,33 @@ def capture(root, manifest, args):
     )
     validate_route(cap, manifest)
     if args.route.startswith("tma") and file_mode and not args.retrieved:
-        raise ValueError("provide original TMA --retrieved timestamp")
+        raise ValueError("provide exchange --retrieved timestamp")
+    if args.route=="cme-history":
+        if not (args.file and args.meeting and args.scale and args.retrieved):
+            raise ValueError("Historical requires file, meeting, scale and retrieved")
+        fedwatch_history.verify_meeting(Path(args.file[0][1]).name,args.meeting)
+        cap["ranges"] = args.ranges or fedwatch_history.CME_BINS
+        cap.update(meeting=args.meeting,scale=args.scale,sheet=args.sheet)
+    elif args.meeting or args.scale or args.sheet:
+        raise ValueError("Historical options only")
+    if args.snapshot:
+        cap["snapshot"] = args.snapshot
     if args.ranges:
         cap["ranges"] = args.ranges
     if args.compare_retrieved:
         cap["compare_retrieved"] = args.compare_retrieved
     folder = packet(root, args.name, True)
     try:
-        for key in ("market_times", "market_calendar", "compare_text", "fixing_times"):
+        for key in ("market_times", "market_calendar", "compare_text", "fixing_times", "snapshot"):
             if filename := getattr(args, key):
                 add_file(folder, cap, store.read(root, filename, LIMIT), None, kind=key)
         for url, filename in args.file:
             raw = store.read(root, filename, LIMIT)
             if cn_markets.PRESS.fullmatch(url) and raw.startswith(b"%PDF"):
                 gl_pmi.check_pdf(raw, url, filename)
-            add_file(folder, cap, raw, url)
+            add_file(folder, cap, raw, url, safe=args.route=="cme-history")
+        for idx, filename in enumerate(args.csi_history):
+            add_file(folder,cap,store.read(root,filename,LIMIT),None,kind=f"csi_history_{idx}")
         if args.iron_text:
             if len(args.iron_text) > args.periods + 1:
                 raise ValueError("too many DCE sheets")
@@ -446,6 +511,7 @@ def capture(root, manifest, args):
         cap["attempts"] = result.get("attempts", {})
         cap["issues"] = result.get("issues", {})
         cap["time_review"] = result.get("time_review", [])
+        cap["excluded_tooltips"] = result.get("excluded_tooltips", [])
     except (ValueError, OSError, RuntimeError, ArithmeticError, LookupError) as exc:
         cap["error"] = (
             str(exc)[:180]
@@ -489,10 +555,15 @@ def main():
     cli.add_argument("--metrics", nargs="+")
     cli.add_argument("--periods", type=int, default=1)
     cli.add_argument("--url")
+    cli.add_argument("--snapshot")
     cli.add_argument("--month")
     cli.add_argument("--file", nargs=2, action="append", default=[], metavar=("URL", "EVIDENCE_FILE"))
+    cli.add_argument("--csi-history", action="append", default=[])
     cli.add_argument("--iron-text", action="append")
     cli.add_argument("--ranges", nargs="+")
+    cli.add_argument("--meeting")
+    cli.add_argument("--sheet")
+    cli.add_argument("--scale",choices=["percent","fraction"])
     for key in (
         "market-times",
         "market-calendar",

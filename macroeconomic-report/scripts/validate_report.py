@@ -419,7 +419,7 @@ def public_source(metric, role, source_type, urls):
         return False
     if metric in global_rules.GL_SERIES:
         return all(global_rules.source_ok(metric, source_type, url) for url in urls)
-    if metric != cn_rules.TMA and any(cn_rules.tma_url(url) for url in urls):
+    if any(cn_rules.tma_url(url) for url in urls):
         return False
     if metric == "US-FEDWATCH":
         return source_type != "secondary"
@@ -462,6 +462,7 @@ class Validation:
         self.fails = self.warns = 0
         self.rows = {}
         self.scope = {}
+        self.prior_catalogue = False
         self.sections = {}
         self.as_of = None
 
@@ -550,6 +551,8 @@ class Validation:
                 if metric == xa_iron.METRIC:
                     check(xa_iron.ledger_ok(tr, period, number, unit),
                           "expected DCE iron settlement and prior trading day's maximum open interest contract")
+                if metric in cn_rules.SURVEYS and tr.get("data-role") == "consensus":
+                    check(jp_rules.disclosed(agency), "China survey needs a named poll")
                 if metric in jp_rules.SURVEYS and tr.get("data-role") == "consensus":
                     check(jp_rules.disclosed(agency), "Japanese consensus needs a named source")
                 if metric == "XA-USDJPY":
@@ -694,6 +697,8 @@ class Validation:
                     self.require(any(r.metric == inactive and r.node.get("data-role") == "history"
                                      for r in self.rows.values()), "ReportScope",
                                  f"{inactive}: include the requested history or disclose its absence")
+        if mode != "topic" and not self.prior_catalogue:
+            expected -= cn_rules.TOPIC_ONLY
         critical = names("critical", expected)
         flags = names("flags", {"conflict", "stale", "divergent", "offline-limited", "partial", "estimated"})
         current = {}
@@ -707,6 +712,8 @@ class Validation:
                          "MetricCoverage", f"{row.key}: unknown metric or wrong economy for {metric}")
             self.require(role in {"current", "history", "input", "consensus", "surprise"},
                          "MetricCoverage", f"{row.key}: unknown role {role}")
+            if metric in cn_rules.TOPIC_ONLY and not self.prior_catalogue:
+                self.require(metric in topics, "ReportScope", f"{metric}: select this metric explicitly in topic mode")
             if role == "current":
                 self.require(metric in expected and metric not in current, "MetricCoverage",
                              f"{row.key}: duplicate or out-of-scope current metric {metric}")
@@ -835,7 +842,16 @@ class Validation:
             if r.metric == "US-FEDWATCH":
                 meeting = r.node.get("data-meeting")
                 quote = timestamp(r.node.get("data-quoted"))
-                if r.node.get("data-provider") == "futu" and not r.node.get("data-quoted"):
+                historical = r.node.get("data-item") == "CME-HISTORICAL"
+                if historical:
+                    quote = timestamp(r.node.get("data-observed"))
+                    if not self.require(r.node.get("data-role") == "history" and not r.node.get("data-provider")
+                            and not r.node.get("data-quoted") and quote == r.released
+                            and policy_rules.full_date(r.period) and r.period <= meeting
+                            and r.period <= r.released.astimezone(ny).date().isoformat(),
+                            "MarketPricing", "CME Historical must be dated history with observed upper bound"):
+                        continue
+                elif r.node.get("data-provider") == "futu" and not r.node.get("data-quoted"):
                     # An independently recorded live snapshot is an observation, not an exchange quote.
                     quote = timestamp(r.node.get("data-observed"))
                     self.require(quote == r.released and "观测" in r.basis, "MarketPricing",
@@ -843,7 +859,7 @@ class Validation:
                 if not self.require(quote and quote <= r.released, "MarketPricing",
                                     f"{r.key}: FedWatch needs its actual quote time"):
                     continue
-                key = quote, meeting
+                key = (("history", r.period) if historical else quote), meeting
                 identity = r.node.get("data-provider"), r.node.get("data-evidence-sha256")
                 self.require(snapshots.setdefault(key, identity) == identity, "MarketPricing",
                              "do not mix different FedWatch snapshots")
@@ -853,8 +869,8 @@ class Validation:
                 availability.setdefault(key, r.released)
                 if r.node.get("data-role") in {"", "current"}:
                     representatives[key] = series
-                self.require(timestamp(meeting + " 00:00 UTC") and meeting >= quote.astimezone(ny).date().isoformat()
-                             and r.period == quote.astimezone(ny).date().isoformat()
+                self.require(timestamp(meeting + " 00:00 UTC") and (historical or
+                             meeting >= quote.astimezone(ny).date().isoformat() == r.period)
                              and r.released == availability[key] and series in ranges and ranges == declared_ranges[key]
                              and series not in bins and 0 <= r.number <= 100,
                              "MarketPricing", f"{r.key}: check FedWatch meeting, target range and probability")
@@ -915,6 +931,15 @@ class Validation:
                 if actual.node.get("data-provider") and actual.node.get("data-item") == "actual":
                     check(row.node.get("data-provider-id") == actual.node.get("data-provider-id"),
                           "provider survey must target the same calendar event type")
+            if row.metric in cn_rules.SURVEYS and actual and actual.status != "missing":
+                if row.node.get("data-series") and actual.node.get("data-series"):
+                    check(row.node.get("data-series") == actual.node.get("data-series"),
+                          "China survey series differs from actual")
+                if row.node.get("data-survey-grade") == "B" and row.released and actual.released:
+                    china = ZoneInfo("Asia/Shanghai")
+                    if row.released.astimezone(china).date() == actual.released.astimezone(china).date():
+                        check(row.node.get("data-exact") == actual.node.get("data-exact") == "true",
+                              "same-day China grade B requires explicit publication times")
             if row.metric in jp_rules.SURVEYS and actual and actual.status != "missing":
                 check(actual.node.get("data-series") == row.node.get("data-series")
                       and (row.metric != "JP-GDP" or actual.node.get("data-vintage") == "first"),
@@ -943,6 +968,8 @@ class Validation:
         if role == "surprise":
             if check(len(sources) == 2, "surprise requires actual and consensus"):
                 actual, survey = sources
+                if row.metric in cn_rules.SURVEYS:
+                    check(survey.node.get("data-survey-grade") in ("", "A"), "China surprise requires a grade A survey")
                 if row.metric in jp_rules.SURVEYS:
                     check(survey.node.get("data-survey-grade") in ("", "A"),
                           "Japan surprise requires a grade A survey")
@@ -1533,6 +1560,8 @@ def main():
         for code, title in read_catalogue().items():
             if code in US_CONTEXT:
                 title += f"〔美国常规研报 · {US_CONTEXT[code]}〕"
+            if code in cn_rules.TOPIC_ONLY:
+                title += "〔仅限显式专题〕"
             if code in cn_rules.CONTEXT:
                 title += f"〔中国常规研报 · {cn_rules.CONTEXT[code]}〕"
             if code in jp_rules.CONTEXT:

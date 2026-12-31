@@ -96,7 +96,7 @@ class ChinaAudit(unittest.TestCase):
             dt = "2025-02-" + day
             r = row(key, "CN-USDCNH", "香港定盘", dt, 7.1, "人民币/美元", role,
                     series="CNHFIX", public_url=cn_tma.PAGE, released=dt+" 11:31 UTC+8")
-            return attrs(r.replace("free-anonymous", "personal-authorized"),
+            return attrs(r, source="secondary",
                          quoted=dt+" 11:00 UTC+8", published=dt+" 11:30 UTC+8")
         old, now = fixing("HK0", "03", "history"), fixing("HK", "07", "current")
         html = personal(["CN-USDCNH"], [old, now])
@@ -106,11 +106,11 @@ class ChinaAudit(unittest.TestCase):
             self.assertIn(json.dumps(original), html)
             html = html.replace(json.dumps(original), json.dumps(updated, ensure_ascii=False))
         self.assertIn("CN 1/1", self.check_html(html))
-        self.check_html(extended_sample(["CN-USDCNH"], [now]), "personal authorization")
+        self.check_html(extended_sample(["CN-USDCNH"], [now]))
         self.check_html(html.replace("11:30 UTC+8", "11:32 UTC+8"), "dated HK quote")
         self.check_html(html.replace("02-07 11:00", "02-06 11:00"), "dated HK quote")
         self.check_html(html.replace("11:30 UTC+8", "10:55 UTC+8"), "dated HK quote")
-        self.check_html(html.replace(cn_tma.PAGE, cn_tma.PAGE + "/other"), "China source")
+        self.check_html(html.replace(cn_tma.PAGE, "https://www.hkma.gov.hk/other"), "China source")
 
     def test_public_offshore_repost_and_spot(self):
         r = attrs(row("HK", "CN-USDCNH", "香港定盘", "2025-02-06", 7, "人民币/美元",
@@ -119,7 +119,7 @@ class ChinaAudit(unittest.TestCase):
         html = extended_sample(["CN-USDCNH"], [r])
         self.check_html(html)
         self.check_html(html.replace('data-source="secondary"', ''), "China source")
-        self.check_html(html.replace("CNHFIX", "CNH-SPOT"), "supplemental only")
+        self.check_html(html.replace("CNHFIX", "CNH-SPOT"), "China source")
         for url in [cn_tma.SPOT_PAGE, cn_tma.SPOT_PAGE + "/?lang=en", "https://finance.yahoo.com/quote/CNH%3DX/"]:
             self.check_html(html.replace("https://www.hkex.com.hk/markets/rmb", url), "China source")
         supplement = r.replace("https://www.hkex.com.hk/markets/rmb", cn_tma.SPOT_PAGE).replace(

@@ -271,6 +271,11 @@ if __name__ == "__main__":
     cli.add_argument("--live", action="store_true", help="Futu first, then CME Current for evidence or fallback")
     cli.add_argument("--cme-only", action="store_true", help="only use the official Current view")
     cli.add_argument("--as-of", help="zoned cutoff for live or saved Current table")
+    cli.add_argument("--historical-file",type=Path,help="official CME Historical XLS, XLSX or CSV, history only")
+    cli.add_argument("--meeting",help="verified meeting date YYYY-MM-DD")
+    cli.add_argument("--scale",choices=["percent","fraction"])
+    cli.add_argument("--sheet")
+    cli.add_argument("--retrieved",type=datetime.fromisoformat)
     cli.add_argument("--current-file", type=Path, help="offline Current visible text or accessibility rows and cells")
     cli.add_argument("--expected-ranges", nargs="+", help="independent ordered list, e.g. 400-425bp 425-450bp")
     args = cli.parse_args()
@@ -278,6 +283,25 @@ if __name__ == "__main__":
         cutoff = datetime.fromisoformat(args.as_of) if args.as_of else None
         if cutoff and cutoff.utcoffset() is None:
             cli.error("--as-of requires a timezone")
+        if args.historical_file:
+            if __package__:
+                from . import fedwatch_history
+            else:
+                import fedwatch_history
+            if args.live or args.cme_only or args.current_file:
+                cli.error("Historical must be imported alone")
+            if not args.meeting:
+                cli.error("Historical requires the meeting date")
+            fedwatch_history.verify_meeting(args.historical_file.name,args.meeting)
+            with args.historical_file.open("rb") as file:
+                result = fedwatch_history.read(file.read(fedwatch_history.LIMIT+1),meeting=args.meeting,
+                    ranges=args.expected_ranges,scale=args.scale,retrieved=args.retrieved,cutoff=cutoff,sheet=args.sheet)
+            for r in result["rows"]:
+                r["source"] = PAGE
+            print(json.dumps(result,ensure_ascii=False,indent=2))
+            sys.exit(2 if result["needs_web_check"] else 0)
+        if args.scale or args.sheet or args.retrieved or args.meeting:
+            cli.error("historical options require --historical-file")
         if args.current_file and (args.live or args.cme_only):
             cli.error("--current-file is offline only")
         if args.current_file:

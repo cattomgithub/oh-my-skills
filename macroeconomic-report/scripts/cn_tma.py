@@ -1,4 +1,4 @@
-"""Read TMA's Hong Kong USD/CNY benchmark and keep ordinary CNH quotes separate."""
+"""Read CNHFIX republications only. Never contact the benchmark administrator."""
 from __future__ import annotations
 
 import argparse
@@ -6,7 +6,7 @@ import csv
 import json
 import re
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timezone
 from hashlib import sha256
 from pathlib import Path
 from unicodedata import normalize
@@ -21,22 +21,20 @@ else:
     from policy_tables import csv_rows
 
 
-PAGE = "https://benchmark.tma.org.hk/benchmark/marketdata"
-HISTORY = "https://benchmark.tma.org.hk/benchmark/history/usd-cny-spot-rate"
+PAGE = "https://www.hkex.com.hk/Services/Trading/Derivatives/Final-Settlement-Prices?sc_lang=en"
+HISTORY = "https://mis.taifex.com.tw/futures/"
 SPOT_PAGE = "https://china-snapshot.com/indicators/usd-cnh-offshore-yuan"
 METRIC = "CN-USDCNH"
 SERIES = "CNHFIX"
 HK = ZoneInfo("Asia/Hong_Kong")
 # Fetch only named public publishers. Other public pages can be checked in a
 # browser and imported as plain text, never turned into arbitrary GET targets.
-PUBLISHERS = {"www.hkex.com.hk", "www.hkma.gov.hk", "www.reuters.com", "www.lseg.com",
-              "www.aastocks.com", "www.cnfin.com", "www.yicai.com", "www.stcn.com",
-              "www.nbd.com.cn", "finance.sina.com.cn", "quote.eastmoney.com",
-              "finance.yahoo.com", "www.investing.com", "cn.investing.com"}
+EXCHANGES = {"www.hkex.com.hk", "www.taifex.com.tw", "mis.taifex.com.tw"}
 
 
-def is_primary(url):
-    return url in (PAGE, PAGE + "/", HISTORY, HISTORY + "/")
+def is_exchange(url):
+    return (is_secondary(url) and urlsplit(url).hostname in EXCHANGES
+            and "/fxfsp" not in urlsplit(url).path.lower())
 
 
 def is_spot_url(url):
@@ -106,14 +104,13 @@ def history_lines(lines):
         if line and not (line.startswith("---") and not line.strip("-: ")):
             normalized.append(line)
     date_col = {"日期", "Date"}
-    rate_col = {"同业拆息", "同業拆息", "汇率", "匯率", "Rate"}
+    rate_col = {"汇率", "匯率", "Rate"}
     for i, heading in enumerate(normalized):
         if not LABEL.fullmatch(heading) or i+2 >= len(normalized):
             continue
         header = normalized[i+1].split()
         if header[0] not in date_col:
             continue
-        # Only the dedicated TMA history page may use the generic rate label.
         if len(header) == 2 and header[1] in rate_col:
             yield heading
             for line in normalized[i+2:]:
@@ -225,7 +222,7 @@ def read_fixing_times(path):
     result = {}
     receipt = sha256(data).hexdigest()
     for item in csv_rows(data):
-        if (list(item) != FIXING_FIELDS.split(",") or not is_primary(item["source"])
+        if (list(item) != FIXING_FIELDS.split(",") or not is_exchange(item["source"])
                 or not re.fullmatch("[0-9a-f]{64}", item["sha256"]) or not re.fullmatch(RATE, item["value"])):
             raise ValueError("invalid TMA time source, digest or value")
         day = markets.check_day(item["period"])
@@ -257,12 +254,42 @@ def check_fixing(row, page, digest, fetched, cutoff, times):
             or any(t.astimezone(HK).date().isoformat() < p or t > fetched for t in stamps.values())
             or list(stamps.values()) != sorted(stamps.values())):
         raise ValueError("inconsistent TMA timestamps or observation after retrieval")
-    if is_primary(page) and p >= "2024-06-01":
-        row["minimum_delay_hours"] = 24
-        if "published" in stamps and "released" in stamps and stamps["released"] < stamps["published"]+timedelta(hours=24):
-            raise ValueError("TMA public release contradicts minimum delay")
     return not cutoff or (p <= cutoff.astimezone(HK).date().isoformat()
                           and all(t <= cutoff for t in stamps.values()))
+
+
+def settlements(lines, day, periods, fetched, cutoff):
+    """CUS only. A published final settlement attests its last trading day, never today by default."""
+    text = " ".join(" ".join(lines).split())
+    if not all(x in text for x in ("HKATS Code", "Last Trading Date", "Final Settlement Price", "Publish Date")):
+        raise ValueError("missing HKEX settlement headers")
+    field = r"(\d{1,2}-(?:\d{1,2}|[A-Za-z]{3})-(?:20)?\d{2})"
+
+    def dt(s):
+        for fmt in ("%d-%b-%y", "%d-%m-%y", "%d-%b-%Y", "%d-%m-%Y"):
+            try:
+                return datetime.strptime(s, fmt).date()
+            except ValueError:
+                continue
+        raise ValueError("invalid HKEX date")
+
+    result = {}
+    product = (r"USD/CNH\s+Futures?(?:\s*&\s*Options\s*/\s*Mini\s+USD/CNH\s+Futures)?"
+               r"\s+CUS(?:\s*/\s*MCS)?\s+")
+    for m in re.finditer(product + field + r"\s+(" + RATE + r")\s+" + field, text, re.I):
+        last, pub = dt(m[1]), dt(m[3])
+        p = last.isoformat()
+        if pub < last or last.weekday() > 4 or (p in result and result[p]["value"] != m[2]):
+            raise ValueError("inconsistent CUS settlement")
+        upper = datetime.combine(pub, time(23, 59, 59), HK)
+        if upper > fetched or cutoff and upper > cutoff or day and p > day:
+            continue
+        result[p] = dict(markets.observation(METRIC, p, SERIES, m[2], "人民币/美元"),
+                         role="history", item="CUS", released=upper.isoformat(), time_kind="day", time_source=PAGE,
+                         basis="港交所 CUS 最后交易日香港定盘，公布日末上界，仅历史", missing=[])
+    if not result or day and day not in result:
+        raise ValueError("no eligible dated CUS settlement")
+    return [result[p] for p in sorted(result, reverse=True)[:periods]]
 
 
 def history_rows(lines, day, periods):
@@ -290,7 +317,7 @@ def history_rows(lines, day, periods):
 
 def collect(directory, purpose, day=None, *, url=None, text=None, retrieved=None, periods=1,
             as_of=None, fixing_times=None, compare_text=None, compare_retrieved=None):
-    """Prefer TMA, then a supplied public republication, then a separate spot input."""
+    """Only read exchange republications and explicitly requested supplemental quotes."""
     if purpose != "personal-education":
         raise ValueError("TMA collection requires the personal research grant")
     if not 1 <= periods <= 365 or as_of is not None and as_of.utcoffset() is None:
@@ -299,31 +326,24 @@ def collect(directory, purpose, day=None, *, url=None, text=None, retrieved=None
     if (compare_text or compare_retrieved) and not (text and url == HISTORY and compare_text and compare_retrieved
             and compare_retrieved.utcoffset() is not None and compare_retrieved <= datetime.now(timezone.utc)):
         raise ValueError("use --compare-text and --compare-retrieved with the dedicated history page")
-    if text is not None and periods > 1 and url != HISTORY:
+    if text is not None and periods > 1 and url not in (HISTORY, PAGE):
         raise ValueError("multiple periods require the TMA history page")
     if day is not None:
         markets.check_day(day)
-    if url is not None and not (is_primary(url) or is_secondary(url)):
-        raise ValueError("expected a public TMA or named market page")
+    if url is not None and not (is_exchange(url) or is_spot_url(url)):
+        raise ValueError("require an HKEX/TAIFEX republication or separate spot input")
     if text is not None:
         if not url or not retrieved or not retrieved.tzinfo or retrieved > datetime.now(timezone.utc):
             raise ValueError("supply the public URL and original retrieval time with offset")
         pages = [url]
     else:
-        if retrieved is not None or (url and not is_primary(url) and not is_spot_url(url)
-                                     and urlsplit(url).hostname not in PUBLISHERS):
-            raise ValueError("use --url, --text and --retrieved together for other public pages")
-        pages = [HISTORY] if periods > 1 else [PAGE]
-        if periods == 1 and (day or url in (HISTORY, HISTORY + "/")):
-            pages.append(HISTORY)
-        if periods == 1 and url and not is_primary(url) and url != SPOT_PAGE:
-            pages.append(url)
-        if periods == 1:
-            pages.append(SPOT_PAGE)
+        if retrieved is not None or (url and not is_exchange(url)):
+            raise ValueError("only exchange public pages may be fetched")
+        pages = [url] if url else [PAGE, HISTORY]
     report = dict(candidate_only=True, purpose=purpose, rows=[], supplements=[], evidence={}, errors={},
                   public_pages={METRIC: pages}, attempts=[], needs_web_check=True)
     for page in pages:
-        primary, spot = is_primary(page), is_spot_url(page)
+        spot = is_spot_url(page)
         key = "CNH-SPOT" if spot else METRIC
         try:
             if text is None:
@@ -342,10 +362,15 @@ def collect(directory, purpose, day=None, *, url=None, text=None, retrieved=None
                     raise ValueError("expected UTF-8 public page text")
                 lines = raw.decode("utf-8-sig").splitlines()
                 fetched = retrieved
-            history = page.rstrip("/") == HISTORY
+            history = page == HISTORY and bool(list(history_lines(lines)))
             content = "\n".join(lines).encode()
             digest = sha256(content).hexdigest()
-            batch = history_rows(lines, day, periods) if history else [parse(lines, day, spot=spot, secondary=not primary)]
+            if history:
+                batch = history_rows(lines, day, periods)
+            elif page == PAGE and "HKATS Code" in content.decode("utf8"):
+                batch = settlements(lines, day, periods, fetched, as_of)
+            else:
+                batch = [parse(lines, day, spot=spot, secondary=False)]
             if compare_text:
                 with compare_text.open("rb") as stream:
                     cmp_raw = stream.read(markets.LIMIT+1)
@@ -375,22 +400,22 @@ def collect(directory, purpose, day=None, *, url=None, text=None, retrieved=None
             report["errors"][key] = str(exc)
             break
         for row in batch:
-            row.update(evidence=key, access="personal-authorized" if primary else "free-anonymous",
-                       source="public" if primary else "secondary", url=page)
+            row.update(evidence=key, access="free-anonymous", source="secondary", url=page)
         report["evidence"][key] = dict(artifact=str(artifact), sha256=sha256(content).hexdigest(),
                                        url=page, method="GET" if text is None else "manual-text",
                                        retrieved=fetched.isoformat(), processed=datetime.now(timezone.utc).isoformat())
         report["supplements" if spot else "rows"].extend(batch)
-        report["needs_web_check"] = spot or any(r["missing"] for r in batch) or len(batch) < periods
+        report["needs_web_check"] = (spot or all(r.get("role")=="history" for r in batch)
+                                     or any(r["missing"] for r in batch) or len(batch) < periods)
         report["shortfall"] = periods - len(batch)
-        if primary:
+        if not spot:
             report["time_review"] = [dict(source=page, sha256=digest, period=r["period"], value=r["value"],
                                           **{k:r.get(k, "") for k in CLOCKS}) for r in batch if r["missing"]]
         break
     if not report["rows"]:
         report["errors"].setdefault(METRIC, "未核实香港定盘，普通离岸即期仅供独立补充")
     if report["needs_web_check"]:
-        report["guidance"] = ("先按中国研究流程在浏览器核对 TMA 官网和历史表，可用 --url、--text、--retrieved 导入原文。"
+        report["guidance"] = ("只从港交所、台湾期交所读取同口径 CNHFIX，禁止访问编制方网站。可用 --url、--text、--retrieved 导入转发原文。"
                               "核实 CNHFIX 报价、公布及实际可得时间。按 time_review 核对 --fixing-times，不能用检索时间或最低延迟推算。")
     return report
 
@@ -405,7 +430,7 @@ if __name__ == "__main__":
     cli.add_argument("--compare-retrieved", type=datetime.fromisoformat)
     cli.add_argument("--fixing-times", type=Path, help="reviewed UTC-offset clocks: " + FIXING_FIELDS)
     cli.add_argument("--date", help="exact observation day, YYYY-MM-DD")
-    cli.add_argument("--url", help="public republication to try after TMA, or original URL for --text")
+    cli.add_argument("--url", help="exchange republication URL, or supplemental spot URL for --text")
     cli.add_argument("--text", type=Path, help="offline UTF-8 visible page text")
     cli.add_argument("--retrieved", type=datetime.fromisoformat, help="original retrieval time with offset")
     args = cli.parse_args()

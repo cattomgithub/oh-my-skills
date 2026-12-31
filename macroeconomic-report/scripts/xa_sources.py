@@ -215,6 +215,7 @@ class Reader:
                 getattr(reader, group)()
             except jp.ERRORS as exc:
                 reader.fail(reader.routes[group], exc)
+        self.jgb_editions = reader.jgb_editions
         self.issues.update(reader.issues)
         self.attempts.update(reader.attempts)
         self.evidence.update(reader.evidence)
@@ -226,6 +227,47 @@ class Reader:
     def euro(self):
         if self.read(jp.ECB, tables.ecb) < self.n:
             self.read(ECB_HISTORY, tables.ecb)
+
+    def csi_history(self):
+        """Combine compatible daily observations; select() quarantines conflicting closes."""
+        code = "XA-CSI300"
+        if code not in self.codes:
+            return
+        if __package__:
+            from . import snapshots
+        else:
+            import snapshots
+        for path in self.args.csi_snapshots:
+            rows, sessions = snapshots.csi_data(path.read_bytes(), self.args.as_of)
+            current = self.sessions.setdefault(code, {})
+            overlap = current.keys() & sessions.keys()
+            if overlap:
+                first, last = min(overlap), max(overlap)
+                if ({d: v for d,v in current.items() if first<=d<=last} !=
+                        {d: v for d,v in sessions.items() if first<=d<=last}):
+                    raise ValueError("conflicting CSI 300 trading calendars")
+            current.update(sessions)
+            # Prefer the already evidenced observation over a later unclocked price.
+            self.rows[:0] = list(rows.values())
+        url = xa_markets.SOURCES[code]
+        for path in self.args.csi_history:
+            if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= LIMIT:
+                raise ValueError("invalid CSI 300 original")
+            raw = path.read_bytes()
+            if url not in self.evidence:
+                self.record(url,raw,"file")
+            dropped = []
+            points = xa_markets.index_rows(raw,code,self.sessions.get(code),self.args.as_of,dropped)
+            self.add(url, xa_markets.by_cutoff(points,self.args.as_of,self.sessions.get(code)))
+            self.excluded_tooltips = getattr(self,"excluded_tooltips",[])+dropped
+            self.csi_files.append(sha256(raw).hexdigest())
+        if code not in self.sessions or not self.sessions[code]:
+            # Use only years with an explicit holiday list. Do not infer sessions from prices.
+            days = [date.fromisoformat(r["period"]) for r in self.rows if r["metric"]==code]
+            if days and all(y in index_sessions.CLOSED[code] for y in range(min(days).year,max(days).year+1)):
+                first = min(days)
+                known = (first+timedelta(days=i) for i in range((max(days)-first).days+1))
+                self.sessions[code] = {d:"WHOLE" for d in known if index_sessions.session(code,d)=="WHOLE"}
 
     def fetch_all(self):
         if self.vendor:
@@ -406,6 +448,8 @@ class Reader:
 
     def collect(self):
         self.fetch_all()
+        self.csi_files = []
+        self.csi_history()
         if self.args.times or "XA-OIL" in self.codes:
             self.reconcile_times()
         rows = self.select()
@@ -418,7 +462,8 @@ class Reader:
         volatility = vendor_markets.volatility(rows, self.sessions, self.args.rvol, self.issues)
         coverage = xa_review.coverage(self, rows)
         return dict(candidate_only=True, requested=sorted(self.wanted), as_of=self.args.as_of.isoformat(),
-                    coverage=coverage, realized_volatility=volatility, time_review=xa_review.time_review(rows, self.evidence),
+                    csi_history_sha256=self.csi_files, excluded_tooltips=getattr(self,"excluded_tooltips",[]),
+                    jgb_editions=getattr(self,"jgb_editions",{}), coverage=coverage, realized_volatility=volatility, time_review=xa_review.time_review(rows, self.evidence),
                     provider_status=getattr(self.vendor, "status", {}),
                     sandbox=collection_runtime.macos_sandbox() if self.vendor else None,
                     vendor_evidence=self.vendor.evidence if self.vendor else {},
@@ -442,6 +487,7 @@ def arguments(argv=None):
     cli.add_argument("--no-vendors", action="store_true", help="original routes only")
     cli.add_argument("--rvol", nargs="+", type=int, choices=[20, 60, 120, 252])
     cli.add_argument("--file", nargs=2, action="append", default=[], metavar=("URL", "FILE"))
+    cli.add_argument("--csi-history", action="append", type=Path, default=[], help="additional CSI 300 dated public chart or verified close CSV")
     cli.add_argument("--iron-text", type=Path, action="append", default=[],
                      help="one visible DCE daily table or accessibility snapshot per date, repeat in offline mode")
     cli.add_argument("--iron-previous", type=date.fromisoformat,
@@ -450,6 +496,8 @@ def arguments(argv=None):
     cli.add_argument("--market-times", type=Path, metavar="FILE",
                      help="reviewed UTF-8 CSV linked to raw observations: "+xa_review.TIME_FIELDS)
     args = cli.parse_args(argv)
+    args.csi_snapshots = []
+    args.jgb_snapshots = []
     if args.manifest:
         if args.purpose or args.as_of is not None:
             cli.error("manifest already freezes purpose and cutoff")
@@ -467,6 +515,12 @@ def arguments(argv=None):
         if rvol and manifest["scope"].get("purpose") == "personal-education":
             args.rvol = args.rvol or [20, 60, 120, 252]
         args.metrics = args.metrics or sorted(allowed)
+        for item in manifest.get("snapshots", []):
+            path = args.manifest.resolve().parents[1]/"evidence"/item["file"]
+            if item["kind"]=="csi" and "XA-CSI300" in args.metrics:
+                args.csi_snapshots.append(path)
+            if item["kind"]=="jgb":
+                args.jgb_snapshots.append(path)
         args.purpose = manifest["scope"].get("purpose")
         args.as_of = manifest["scope"]["asOf"]
     args.rvol = sorted(set(args.rvol or []))
@@ -510,6 +564,8 @@ def arguments(argv=None):
             if m in args.fred_windows and args.fred_windows[m][0] != url:
                 cli.error("conflicting market-time windows for one FRED series")
             args.fred_windows[m] = url, start
+    if args.csi_history and ("XA-CSI300" not in selected or len(args.csi_history)>16):
+        cli.error("CSI 300 history requires a personal, in-scope selection and at most 16 files")
     args.files = {url: Path(path) for url, path in args.file}
     if len(args.files) != len(args.file):
         cli.error("duplicate source URL")

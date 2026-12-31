@@ -125,7 +125,7 @@ OIS 保留来源时区和纽约日期，单位 `%`。按[美国取数流程](./u
 
 #### 中国
 
-本用户确认标普全球两份中国 PMI 公开稿、中国货币网和中债指定指标、TMA 香港离岸人民币定盘的个人学习研究许可，含 TMA 自动采集。按[中国研究流程](./cn-research.md)逐条标记实际使用的来源及权限。公开备选与授权原件分开记录，转引须核实原始发布方和口径。
+本用户确认标普全球两份中国 PMI 公开稿、中国货币网和中债指定指标的个人学习研究许可。按[中国研究流程](./cn-research.md)逐条标记实际使用的来源及权限。公开备选与授权原件分开记录，转引须核实原始发布方和口径。
 
 | 核验项 | 发布方与检索入口 | 取数定位 |
 | --- | --- | --- |
@@ -141,7 +141,7 @@ OIS 保留来源时区和纽约日期，单位 `%`。按[美国取数流程](./u
 | CN-USSPREAD | [中债](https://yield.chinabond.com.cn/cbweb-mn/yield_main)与[美国财政部每日国债利率](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve) | 人民币国债 10 年减美元国债 10 年，双方均有报价的同日计算 |
 | CN-FXRES | [国家外汇管理局外汇储备](https://www.safe.gov.cn/safe/whcb/index.html) | 查月末外汇储备规模，注明估值与交易变动的区别 |
 | CN-FIX CN-USDCNY | [外汇局中间价日表](https://www.safe.gov.cn/AppStructured/hlw/RMBQuery.do)、中国货币网[中间价](https://www.chinamoney.com.cn/chinese/bkccpr/)及[银行间外汇行情](https://www.chinamoney.com.cn/english/mdtqapspt/) | 美元中间价首选外汇局日表，每 100 美元报价除以 100。缺时用中国货币网每美元报价，不重复换算。在岸 USD/CNY 取北京 16:30 收盘 |
-| CN-USDCNH | [香港财资市场公会 TMA](https://benchmark.tma.org.hk/benchmark/marketdata)、[基准定义](https://benchmark-api.tma.org.hk/listing/6/listing_file1/Specifications%20of%20Spot%20USDCNY%28HK%29%20Rate.pdf) | 本人授权下先自动采集 USD/CNY(HK) Spot Rate（CNHFIX），失败再查公开网页或行情页。留存报价和实际可得时间。普通 USD/CNH 即期只作补充 |
+| CN-USDCNH | [港交所](https://www.hkex.com.hk/Services/Trading/Derivatives/Final-Settlement-Prices?sc_lang=en)、[台湾期交所行情](https://mis.taifex.com.tw/futures/) | 按中国手册核交易所转发的香港定盘，禁止直访 TMA。仅有到期日结算证据时只作历史，不用台北 CNT 或普通即期代填。 |
 | CN-CFETS | [中国外汇交易中心人民币汇率指数](https://www.chinamoney.com.cn/chinese/bkrmbidx/) | 取 CFETS 篮子，保留基期和权重版本，区别于 BIS、SDR 篮子 |
 
 #### 欧元区、日本及全球
@@ -191,7 +191,7 @@ OIS 保留来源时区和纽约日期，单位 `%`。按[美国取数流程](./u
 
 欧元区 GDP、HICP、核心 HICP 和英国 Bank Rate 按[欧洲事前调查](./eu-research.md#公布前一致预期)逐源查机构前瞻、具名媒体调查与保留原始时间的日历。用户确认本人个人学习研究获准采集这四项公开调查。尽可能查 Scotiabank、MNI、Reuters 及带原始时点的其他来源，逐源保留分歧。仅依赖该授权的四项调查行可用 `personal-authorized`，公开匿名证据保留 `free-anonymous`。首发前因时间或版本缺证而无法核实时保留暂缺，不计算预期差。
 
-中国七项为 CN-GDP、CN-PMI、CN-IP、CN-CPI、CN-PPI、CN-RETAIL、CN-EXPORT。按[中国调查核验步骤](./cn-research.md#公布前一致预期)从公开具名调查及机构前瞻逐源取证，保留样本、统计方法、冻结及公开时间，缺证保留暂缺行。实值暂缺时可仅列有可靠日程的待公布预期。
+中国七项为 CN-GDP、CN-PMI、CN-IP、CN-CPI、CN-PPI、CN-RETAIL、CN-EXPORT。按[中国调查核验步骤](./cn-research.md#公布前一致预期)从公开具名调查及机构前瞻逐源取证，A 级保留样本、方法、冻结和公开时间。B 级缺部分元数据但同口径及事前公开可证，保留具名预期，禁算预期差。C 级仅列线索。实值暂缺时可仅列有可靠日程的待公布预期。
 
 美国以下八项尽可能从公开渠道收集公布前预期。先查既有机构周报，再按统计期、发布时间查其他机构预告、具名媒体调查及有原始时间戳的公开经济日历。逐项记录查找结果。优先有明确日期、页码、统计期与列名的机构周报或公布前调查稿。下列为定位示例，每期重新查找实际对应的原始页面，不能沿用示例数值。
 

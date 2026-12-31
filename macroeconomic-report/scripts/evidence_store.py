@@ -217,9 +217,15 @@ def matching(row, attrs, point):
         or audit.numeric(row["value"], row["unit"]) != Decimal(str(point["value"]))
     ):
         return False
+    if point.get("item")=="CME-HISTORICAL" and (attrs.get("item")!=point["item"] or row["role"]!="history"):
+        return False
+    if point.get("meeting") and point.get("ranges") != attrs.get("ranges"):
+        return False
     for key in ("vintage", "meeting", "contract", "positions", "selection_day", "open_interest", "published"):
         if point.get(key) is not None and str(point[key]) != attrs.get(key.replace("_", "-")):
             return False
+    if point.get("evidence_sha256") and point["evidence_sha256"] != attrs.get("evidence-sha256"):
+        return False
     if point.get("time_kind") and attrs.get("time-kind") and point["time_kind"] != attrs["time-kind"]:
         return False
     for key in ("quoted", "released"):
@@ -266,6 +272,10 @@ def bind(manifest, handoff, root, review, *, strict=False, reparse=False):
         rows[r["metric"]].append(r)
     codes.update(rows)
     files, runs, checks = {}, [], []
+    for item in manifest.get("snapshots", []):
+        if digest(read(root,item["file"]))!=item["sha256"]:
+            raise ValueError("snapshot changed")
+        files[item["file"]] = item["sha256"]
     calendar = {}
     if review.get("calendar"):
         path = local(root, review["calendar"])
@@ -347,14 +357,18 @@ def bind(manifest, handoff, root, review, *, strict=False, reparse=False):
             urls = {x["href"] for x in r["links"]}
             related = [
                 (n, p) for n, p in points[code] if p.get("source") in urls and p["period"] == r["period"]
+                and (code!="US-FEDWATCH" or ((p.get("item")=="CME-HISTORICAL") ==
+                     (attrs.get("item")=="CME-HISTORICAL") and p.get("meeting")==attrs.get("meeting")))
             ]
             if strict and personal and market_timing.market(code):
                 require_preferred_time(r, attrs, related)
             selected = [(n, p) for n, p in related if matching(r, attrs, p)]
             if related and not selected:
                 raise ValueError(f"{rid} {code}: version, series, value, unit or clock differs from replay")
+            if strict and attrs.get("item")=="CME-HISTORICAL" and not selected:
+                raise ValueError(f"{rid}: CME Historical needs a matching file replay")
             if selected:
-                if code == "CN-USDCNH" and all(
+                if code == "CN-USDCNH" and r["role"] == "current" and all(
                     any(not p.get(k) for k in ("quoted", "published", "released")) for _, p in selected
                 ):
                     raise ValueError(f"{rid}: bind all three fixing times before publication")

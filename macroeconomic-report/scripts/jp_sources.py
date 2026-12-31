@@ -41,6 +41,7 @@ BOJ = "https://www.boj.or.jp/en/"
 MOF = "https://www.mof.go.jp/"
 YIELD = MOF + "english/policy/jgbs/reference/interest_rate/"
 YIELD_JA = MOF + "jgbs/reference/interest_rate/jgbcm.csv"
+YIELD_JA_ARCHIVE = MOF + "jgbs/reference/interest_rate/data/jgbcm_all.csv"
 INT = MOF + "policy/international_policy/reference/feio/data/"
 MIC = "https://www.stat.go.jp/"
 STAT = "https://www.e-stat.go.jp/stat-search/"
@@ -155,6 +156,7 @@ class Reader:
             self.groups.add("yields")
         self.n = args.periods
         self.etf_month = ""
+        self.jgb_editions = {}
         self.rows, self.tasks, self.surveys = [], [], []
         self.cache, self.attempts, self.issues, self.evidence = {}, {}, {}, {}
         self.routes = {key: url.format(year=self.end.year) for key,url in ROUTES.items()}
@@ -631,23 +633,41 @@ class Reader:
             found += available
 
     def yields(self):
-        rows = self.read(self.routes["yields"], t.market)
-        history = self.read(FALLBACK["yields"], t.market)
-        latest_possible = self.end - timedelta(days=1)
-        while latest_possible.weekday() >= 5 or earliest_jgb(latest_possible) > self.args.as_of:
-            latest_possible -= timedelta(days=1)
-        if not all(any(r["metric"] == m and r["period"] == latest_possible.isoformat() for r in rows)
-                   for m in rules.MARKETS & self.codes or {"JP-JGB10"}):
-            rows += self.read(YIELD_JA, t.market)
+        # Compare all four rolling files. A file's last date alone cannot prove availability.
+        cal = getattr(self.args, "calendar", {})
+        marks = cal.get("JP-JGB10") or cal.get("XA-JP10", {})
+        latest_possible = market_timing.jgb_latest_possible(self.args.as_of, marks)
+        rows = []
+        for url in (FALLBACK["yields"], YIELD_JA_ARCHIVE, self.routes["yields"], YIELD_JA):
+            points = self.read(url, t.market)
+            self.jgb_editions[url] = dict(
+                sha256=self.evidence.get(url, {}).get("sha256"),
+                last={m: max((r["period"] for r in points if r["metric"] == m), default=None)
+                      for m in sorted(rules.MARKETS)},
+                review_through=str(latest_possible),
+                required=market_timing.jgb_due(self.args.as_of, marks))
+            rows.extend(points)
         by_day = {}
         conflicts = set()
-        for r in history + rows:
+        if getattr(self.args, "jgb_snapshots", []):
+            if __package__:
+                from . import snapshots
+            else:
+                import snapshots
+            for path in self.args.jgb_snapshots:
+                rows.extend(snapshots.jgb_rows(path.read_bytes(),self.args.as_of))
+        limits = {k: str(market_timing.jgb_latest_possible(self.args.as_of, cal.get(k, marks))) for k in rules.MARKETS}
+        for r in rows:
             key = r["metric"], r["period"]
-            if earliest_jgb(date.fromisoformat(r["period"])) > self.args.as_of:
+            schedule = cal.get(r["metric"], marks)
+            if (r["period"] > limits[r["metric"]]
+                    or schedule.get(r["period"], {}).get("state") == "closed"):
                 continue
             if key in by_day and t.numeric(by_day[key]["value"]) != t.numeric(r["value"]):
                 conflicts.add(key)
                 self.issues["/".join(key)] = "财务省当期和历史表数值冲突"
+            if r.get("role") == "candidate":
+                r.pop("role")
             by_day[key] = r
         for code in rules.MARKETS:
             dates = sorted(k for k in by_day if k[0] == code and k not in conflicts)
@@ -657,9 +677,10 @@ class Reader:
                 self.issues["yields/"+code] = ("日债表末期 " + selected[-1]["period"]
                     + "，核查假期及下一营业日 09:30 公开情况，不以前值补齐")
             # Regional frozen selections and XA use the same completed-day rule.
-            marks = getattr(self.args, "calendar", {}).get("XA-JP10", {}) if code == "JP-JGB10" else {}
+            marks = cal.get(code, cal.get("XA-JP10", {}))
             due = market_timing.required(code, self.args.as_of, marks)
-            if self.args.manifest and selected and selected[-1]["period"] < due:
+            if selected and (self.args.manifest or marks) and (
+                    selected[-1]["period"] < due or any(m == code and d > selected[-1]["period"] for m,d in conflicts)):
                 self.issues[code+"/lag"] = f"末期早于应核交易日 {due}，仅作历史"
                 for row in selected:
                     row["role"] = "history"
@@ -948,7 +969,7 @@ class Reader:
         return dict(candidate_only=True, purpose=self.args.purpose, as_of=self.args.as_of.isoformat(),
                     research={m: note for m,note in rules.CONTEXT.items()
                               if m in self.wanted or m in self.args.supplements},
-                    requested=sorted(self.wanted), rows=self.rows, evidence=self.evidence, missing=missing, api=api,
+                    jgb_editions=self.jgb_editions, requested=sorted(self.wanted), rows=self.rows, evidence=self.evidence, missing=missing, api=api,
                     supplement_releases=extra, missing_supplements=missing_extras,
                     attempts=self.attempts, issues=self.issues, browser_tasks=self.tasks, surveys=self.surveys,
                     survey_search=lookups, needs_web_check=bool(missing or self.issues or self.tasks or lookups or self.attempts))
@@ -970,8 +991,10 @@ def arguments(argv=None):
     cli.add_argument("--offline", action="store_true")
     cli.add_argument("--file", nargs=2, action="append", default=[], metavar=("URL","FILE"))
     cli.add_argument("--week", action="append", default=[])
+    cli.add_argument("--market-calendar", type=Path)
     cli.add_argument("--survey-file", type=Path, action="append", default=[])
     args = cli.parse_args(argv)
+    args.jgb_snapshots = []
     if args.catalog or args.api_catalog:
         return args
     if args.api_only and (args.offline or args.file or args.survey_file or args.week):
@@ -988,6 +1011,8 @@ def arguments(argv=None):
             cli.error("manifest already specifies purpose and cutoff")
         manifest = codex_collect._read_manifest(args.manifest)
         scope = manifest["scope"]
+        args.jgb_snapshots = [args.manifest.resolve().parents[1]/"evidence"/v["file"]
+                              for v in manifest.get("snapshots",[]) if v["kind"]=="jgb"]
         frozen = set(scope.get("supplements", [])) & rules.SUPPLEMENTS.keys()
         if args.supplements and not set(args.supplements) <= frozen:
             cli.error("expected Japan supplements within frozen scope")
@@ -1007,6 +1032,13 @@ def arguments(argv=None):
     args.public = lambda url: validate_report.public_source("JP-GDP","consensus","secondary",[url])
     if not args.as_of or not 1 <= args.periods <= 365:
         cli.error("need a zoned cutoff and 1–365 periods")
+    args.calendar = {}
+    if args.market_calendar:
+        if __package__:
+            from . import xa_review
+        else:
+            import xa_review
+        args.calendar = xa_review.calendar(args.market_calendar, market_timing.JGB, args.as_of)
     args.files = dict(args.file)
     if len(args.files) != len(args.file):
         cli.error("duplicate source URL")

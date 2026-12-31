@@ -24,7 +24,11 @@ TOOLTIP = "\n--- daily chart ---\n"
 def chart_points(page, url, count, cutoff):
     """Read labelled, dated tooltips only. Never use chart pixels as prices."""
     if url == CSI:
-        page.get_by_text("一年", exact=True).click()
+        longer = page.get_by_text("三年", exact=True)
+        if count > 245 and longer.count() == 1 and longer.is_visible():
+            longer.click()
+        else:
+            page.get_by_text("一年", exact=True).click()
         page.locator("button:enabled").filter(has_text="导出行情").first.wait_for()
         plot, tooltip = ".indices-quotes-chart canvas", ".indices-quotes-chart .tooltip"
         fmt = "%Y-%m-%d"
@@ -42,7 +46,7 @@ def chart_points(page, url, count, cutoff):
     # A label must include its own date. Never infer a missing trading day.
     width = int(area["width"])
     tips = page.locator(tooltip + ":visible")
-    for offset in range(width - 1, 0, -max(1, width // 540)):
+    for offset in range(width - 1, 0, -max(1, width // max(540, count*4))):
         page.mouse.move(area["x"] + offset, area["y"] + area["height"] * 0.2)
         text = tips.evaluate_all("nodes => nodes.length ? nodes[0].innerText : ''")
         label = re.search(r"\b(?:\d{4}-\d\d-\d\d|\d{1,2}-\d{1,2}-\d{4})\b", text)

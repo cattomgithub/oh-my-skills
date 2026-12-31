@@ -29,6 +29,8 @@ python3 scripts/us_sources.py fomc --period 2026-12-09 --output-dir "$tmp"
 
 ## FedWatch 和 OIS
 
+按[快照归档和 Historical 文件回读](./snapshots.md#cme-historical)处理官方单会议历史资料。普通浏览器可在 CME FedWatch 的 Historical 栏选 Downloads，按会议日期保存链接。保留官方原始文件名和独立可得时间，绝不转录含会话参数的下载地址。文件只作为已证日期的历史输入。
+
 个人研究先从 `vendor_sources.py` 读取富途快照，再按[浏览器补证](./codex-data-pipeline.md#浏览器补证)单独运行 `python3 -B scripts/fedwatch.py --personal-education --cme-only --live --as-of "$iso_cutoff"`。优先采用富途下一次会议完整分布，按[快照规则](./vendor-research.md)核报价或观测及截止时刻，缺项或不一致时整组回退。CME 补证用可选的 Python Playwright 和本机 Chrome 打开 [CME FedWatch](https://www.cmegroup.com/markets/interest-rates/cme-fedwatch-tool) 的正常嵌入页。依赖缺失、页面动态加载异常或表头变化时，主笔用浏览器工具打开官方页，向下滚动到工具区域，等待嵌入表格渲染，再读取 Current 视图的完整可见行、Now 列和 Data as of 行，保留每档一行。另从可见目标区间列独立读取有序档位，传入文本模式，例如 `python3 scripts/fedwatch.py --personal-education --expected-ranges 400-425bp 425-450bp < "$tmp/current.txt"`。示例档位须按实际替换。访问被拒时不绕过。两路均不能确认完整分布时保留缺项和具体原因。
 
 - CME 直连仅在明确的 HTTP/2 协议错误下尝试一次标准 HTTPS 兼容连接。遇到登录、验证码、拒绝或缺表时停止当前路径，保留错误类型。用获准的普通浏览器读 Current 可见表，离线执行 `fedwatch.py --personal-education --as-of "$iso_cutoff" --current-file "$current_file"`。含独立目标单元格的可访问性快照可自动核档，纯文本必须另传 `--expected-ranges` 和完整有序档位，包括零概率尾档。排除截止后快照，缺档不得和另一份分布拼接。

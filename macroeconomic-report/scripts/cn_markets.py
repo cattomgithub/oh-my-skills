@@ -167,6 +167,14 @@ def chinabond(raw, day=None):
                 curves[label] = []
             else:
                 curves[label] = table[1:]
+    return bond_points(dict(period=period, curves=curves))
+
+
+def bond_points(tables):
+    """Replay the inert labeled standard-tenor tables without evaluating any HTML."""
+    period, curves = check_day(tables["period"]), tables["curves"]
+    if not isinstance(curves, dict) or curves.keys() - CURVES.keys():
+        raise ValueError("unknown ChinaBond table")
     rows, missing = [], {}
     for name, (_, tenors) in CURVES.items():
         for years, metric in tenors.items():
@@ -491,6 +499,29 @@ def collect(source, directory, purpose, day=None, month=None, releases=None, *, 
     return report
 
 
+def replay_bonds(path, as_of, day=None):
+    if __package__:
+        from . import snapshots, cn_calculate
+    else:
+        import snapshots, cn_calculate
+    if path.is_symlink() or path.stat().st_size>snapshots.LIMIT or not as_of or not as_of.tzinfo:
+        raise ValueError("require a saved ChinaBond snapshot and zoned cutoff")
+    raw=path.read_bytes()
+    rows=snapshots.bond_rows(raw,as_of)
+    if day and rows[0]["period"]!=check_day(day):
+        raise ValueError("unexpected valuation day")
+    points={r["metric"]:r for r in rows}
+    needed=["CN-MTN3","CN-CGB3"]
+    if all(m in points for m in needed):
+        parts=[dict(points[m],series=m) for m in needed]
+        record=dict(metric="CN-CREDIT",period=parts[0]["period"],inputs=parts)
+        result=cn_calculate.calculate(record)
+        rows.append(dict(metric="CN-CREDIT",period=record["period"],value=str(result["value"]),unit="bp",
+                         source_type="derived",inputs=needed,released=max(r["released"] for r in parts)))
+    return dict(candidate_only=True,rows=rows,snapshot_sha256=sha256(raw).hexdigest(),
+                missing=sorted(BOND_METRICS-points.keys()),needs_web_check=not BOND_METRICS<=points.keys())
+
+
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--purpose", required=True, choices=["personal-education", "public"])
@@ -498,12 +529,23 @@ if __name__ == "__main__":
     cli.add_argument("--output-dir", required=True, type=Path)
     cli.add_argument("--date", help="SAFE/ChinaBond date and exact CFETS snapshot date, YYYY-MM-DD")
     cli.add_argument("--month", help="PMI survey month, YYYY-MM")
+    cli.add_argument("--snapshot", type=Path, help="offline ChinaBond snapshot with observed upper bound")
     cli.add_argument("--offline", action="store_true", help="read only supplied China PMI PDFs or text")
     cli.add_argument("--as-of", type=datetime.fromisoformat, help="zoned cutoff for PMI embargo")
     for group in SECTORS:
         cli.add_argument(f"--{group}-url", help="S&P Global public China PMI release PDF permalink")
         cli.add_argument(f"--{group}-text", f"--{group}-file", type=Path, help="public PDF or UTF-8 release text")
     args = cli.parse_args()
+    if args.snapshot:
+        if (not args.offline or args.source!="chinabond" or args.purpose!="personal-education"
+                or args.month or any(getattr(args,g+"_url") or getattr(args,g+"_text") for g in SECTORS)):
+            cli.error("ChinaBond snapshots require personal-education, --source chinabond --offline")
+        try:
+            result=replay_bonds(args.snapshot,args.as_of,args.date)
+        except ERRORS as exc:
+            cli.error(str(exc))
+        print(json.dumps(result,ensure_ascii=False))
+        sys.exit(2 if result["needs_web_check"] else 0)
     if args.as_of and (args.as_of.utcoffset() is None or args.source not in {"all","pmi"}):
         cli.error("--as-of needs a timezone and a PMI source")
     try:

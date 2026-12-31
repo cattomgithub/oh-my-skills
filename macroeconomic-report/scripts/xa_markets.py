@@ -112,7 +112,7 @@ def check_range(close, low, high):
         raise ValueError("close outside daily range")
 
 
-def index_rows(raw, metric, calendar=None, as_of=None):
+def index_rows(raw, metric, calendar=None, as_of=None, excluded=None):
     """Read official visible text plus dated tooltips or checked closing-value exports."""
     if metric not in INDEXES:
         raise ValueError("expected a price index")
@@ -144,9 +144,17 @@ def index_rows(raw, metric, calendar=None, as_of=None):
         # The last plotted point may still be intraday. Require the dated panel for it.
         if day == at.date() and close and Decimal(price(value)) != Decimal(price(close)):
             raise ValueError("latest chart point disagrees with closing panel")
+        if metric == "XA-CSI300" and index_sessions.session(metric, day, calendar) == "CLOSED":
+            if excluded is not None:
+                excluded.append(dict(period=str(day), value=value, reason="closed_tooltip"))
+            continue
         if day < at.date():
+            if day in observed and observed[day] != Decimal(price(value)):
+                raise ValueError("duplicate conflicting index tooltip")
+            if day in observed:
+                continue
             observed[day] = Decimal(price(value))
-            yield observation(metric, day, value, basis="官网一年期图表逐日提示框，核对收盘及发布时间")
+            yield observation(metric, day, value, basis="官网图表逐日提示框，核对收盘及发布时间")
     # Some 1Y charts stop one session early. Use only the explicit Previous Close
     # field from a completed, in-scope panel and a confirmed adjacent session.
     if metric == "XA-HSI" and close and as_of and at <= as_of:
@@ -290,8 +298,11 @@ def collect(reader):
     for metric in sorted(codes & INDEXES):
         url = SOURCES[metric]
         calendar = reader.sessions.get(metric)
-        count = read(reader, url, lambda raw: index_rows(raw, metric, calendar, args.as_of), render=True,
+        dropped = []
+        count = read(reader, url, lambda raw: index_rows(raw, metric, calendar, args.as_of, dropped), render=True,
                      secondary=False, calendar=calendar)
+        if dropped:
+            reader.excluded_tooltips = dropped
         if count < args.periods:
             reader.browser_tasks.append(dict(metrics=[metric], source=url,
                 action=f"核对官网收盘与休市日。可用 --file 导入核准的 series,date,close CSV，代码 {SPECS[metric][0]}。"))

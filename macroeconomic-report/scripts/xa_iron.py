@@ -19,7 +19,7 @@ ZONE = ZoneInfo("Asia/Shanghai")
 HEADER = ["date", "ordinal", "contract", "open_interest", "settlement", "previous_settlement", "change"]
 REVIEW = ("查大商所行情统计 → 日行情 → 期货 → 铁矿石。逐日核对查询日期、本年第几个交易日、"
           "全部 i 合约及总计。前一交易日持仓最大者优先，并列选近月。"
-          "用当日同约结算价。隔离页失败时正常 Chrome 从 162 进入侧栏日行情，查查询日期和全年序号，"
+          "用当日同约结算价。隔离页 412/400 只说明该环境失败。优先由宿主在普通 Chrome 打开 168 原址，必要时从 162 进入侧栏日行情，查查询日期和全年序号，"
           "只回读日表。可用 --offline 逐日传 --iron-text 导入可见行，或用 --file 导入连续日表，单日完整表另加 --iron-previous 已核前一交易日。")
 
 

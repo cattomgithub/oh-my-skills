@@ -30,6 +30,8 @@
 
 ## 2. 初次采集与自宿主
 
+先读[前置快照和历史文件](./snapshots.md)。个人研究可向 prepare 提供 --snapshot-dir。按原件协议回读本轮 manifest.snapshots。交接目录只允许 codex_collect.py 登记的文件，所有命令重定向目标写在 evidence 内。发现额外文件、子目录、链接或硬链接会中止验收。检查来源并保留现场，禁止直接删除未知文件。实际 CLI binary、version、source 由本轮启动探测写入 session.json 和 validation-summary.json 的 cli 字段，切换内置版本或恢复时核对最终记录。
+
 先执行[取数前冻结任务](./report-workflow.md#取数前冻结任务)。`question` 概括观察窗口、材料边界及重点，`scope` 为冻结 JSON。在工作区外创建独占的临时目录 `$tmp`，保持到交接、补采与验收结束。等待人工回导时保留该目录。
 
 ```sh

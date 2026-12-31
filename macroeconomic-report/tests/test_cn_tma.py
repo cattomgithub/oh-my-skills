@@ -36,11 +36,11 @@ class TmaTests(unittest.TestCase):
     def test_prefer_official_exact_day_and_do_not_invent_time(self):
         self.fetch.return_value = OFFICIAL
         result = tma.collect(self.directory, PURPOSE, "2026-01-05", url=REPOST)
-        self.fetch.assert_called_once_with(tma.PAGE)
+        self.fetch.assert_called_once_with(REPOST)
         self.assertFalse(result["errors"])
         row, = result["rows"]
         self.assertEqual((row["period"], row["value"], row["series"], row["access"]),
-                         ("2026-01-05", "7.0001", "CNHFIX", "personal-authorized"))
+                         ("2026-01-05", "7.0001", "CNHFIX", "free-anonymous"))
         self.assertTrue(result["needs_web_check"])
         self.assertEqual(row["missing"], ["quoted", "published", "released"])
         self.assertNotIn("released", row)
@@ -64,7 +64,7 @@ class TmaTests(unittest.TestCase):
         r = tma.collect(self.directory, PURPOSE, DATE)
         self.fetch.assert_called_once_with(tma.PAGE)
         row, = r["rows"]
-        self.assertEqual((row["period"], row["value"], row["minimum_delay_hours"]), (DATE, "7.1230", 24))
+        self.assertEqual((row["period"], row["value"], row["source"]), (DATE, "7.1230", "secondary"))
         self.assertNotIn("released", row)
 
     def test_historical_table_requires_named_benchmark_and_matched_columns(self):
@@ -76,7 +76,7 @@ class TmaTests(unittest.TestCase):
         self.assertEqual((row["url"], row["value"]), (tma.HISTORY, "7.1200"))
         header = "美元兑人民币(香港)即期汇率"
         dates = "日期\t06/01/2026\t05/01/2026"
-        rates = "同业拆息\t7.1000\t7.1200"
+        rates = "汇率\t7.1000\t7.1200"
         original = self.directory / "browser.txt"
         original.write_text("\n".join([header, dates, rates]), encoding="utf8")
         with tempfile.TemporaryDirectory() as folder:
@@ -91,13 +91,13 @@ class TmaTests(unittest.TestCase):
                 tma.parse(tma.history_lines(invalid))
 
     def test_secondary_republication_uses_own_provenance(self):
-        self.fetch.side_effect = [OSError("no response"), OSError("missing history"), SECONDARY]
+        self.fetch.side_effect = [SECONDARY]
         result = tma.collect(self.directory, PURPOSE, DATE, url=REPOST)
-        self.assertEqual([call.args[0] for call in self.fetch.call_args_list], [tma.PAGE, tma.HISTORY, REPOST])
+        self.assertEqual([call.args[0] for call in self.fetch.call_args_list], [REPOST])
         row, = result["rows"]
         self.assertEqual((row["series"], row["source"], row["access"]), ("CNHFIX", "secondary", "free-anonymous"))
         self.assertEqual(row["released"], "2026-01-07T12:12:00+08:00")
-        self.assertEqual(result["attempts"][0]["url"], tma.PAGE)
+        self.assertEqual(result["attempts"], [])
         self.assertFalse(result["errors"] or result["supplements"] or result["needs_web_check"])
 
     def test_missing_fixing_keeps_spot_separate_and_unverified(self):
@@ -106,6 +106,11 @@ class TmaTests(unittest.TestCase):
         self.assertFalse(result["rows"])
         self.assertIn(tma.METRIC, result["errors"])
         self.assertTrue(result["needs_web_check"])
+        self.assertFalse(result["supplements"])
+        self.assertTrue(all(tma.is_exchange(c.args[0]) for c in self.fetch.call_args_list))
+        path = self.directory/"spot.txt"
+        path.write_text("USD/CNH Spot 2026-01-06 7.2300")
+        result = tma.collect(self.directory, PURPOSE, DATE, text=path, retrieved=WHEN, url=tma.SPOT_PAGE)
         extra, = result["supplements"]
         self.assertEqual((extra["series"], extra["role"], extra["value"]), ("CNH-SPOT", "input", "7.2300"))
         self.assertEqual(extra["url"], tma.SPOT_PAGE)
@@ -153,7 +158,7 @@ class TmaTests(unittest.TestCase):
         self.assertEqual(run(receipt,datetime.fromisoformat("2026-01-07T11:30+08:00"))["rows"][0]["period"],
                          "2026-01-05")
         for bad in [receipt.replace(digest,"a"*64), receipt.replace("7.1200","7.1100"),
-                    receipt.replace("01-07T","01-06T"),receipt.replace("01-07T","01-09T")]:
+                    receipt.replace("01-07T11:31","01-06T10:00"),receipt.replace("01-07T","01-09T")]:
             self.assertFalse(run(bad)["rows"])
         page.write_text("USD/CNY(HK) Spot Rate\n06/01/2026 7.2200")
         self.assertFalse(run()["rows"])
@@ -175,7 +180,7 @@ class TmaTests(unittest.TestCase):
         self.fetch.side_effect = [OFFICIAL, OFFICIAL, SPOT]
         result = tma.collect(self.directory, PURPOSE, "2026-01-09")
         self.assertFalse(result["rows"] or result["supplements"])
-        self.assertEqual(len(result["attempts"]), 3)
+        self.assertEqual(len(result["attempts"]), 2)
         for body in (["USD/CNH", DATE + " 7.0001"], ["USD/CNY(HK) Spot Rate", DATE + " 7.1230"],
                      ["TMA USD/CNY(HK) Spot Rate", DATE + " 7.0001", DATE + " 7.0002"],
                      ["CNHFIX", DATE + " 7.00010"], ["CNHFIX", "2026-01-05 7.0003", DATE + " N/A"],
@@ -201,7 +206,7 @@ class TmaTests(unittest.TestCase):
 
     def test_access_requires_grant_and_safe_sources(self):
         self.assertTrue(tma.is_secondary(REPOST))
-        self.assertFalse(tma.is_secondary(tma.PAGE))
+        self.assertTrue(tma.is_exchange(tma.PAGE))
         for url in (REPOST + "&key=private", "http://www.hkex.com.hk/x", "https://user@www.hkex.com.hk/x",
                     "https://127.0.0.1/x", "https://www.hkex.com.hk/signin/page", "https://www.hkex.com.hk/a/../b",
                     "https://www.hkex.com.hk/%6cogin/", "https://benchmark.tma.org.hk/other"):

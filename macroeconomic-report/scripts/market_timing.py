@@ -40,23 +40,27 @@ def derived_kind(rows, parse):
     return max(kinds, key=("release", "observed", "day").index)
 
 
-def jgb_due(cutoff, calendar=None):
-    """Use completed Tokyo publication days only. The 09:30 floor is not a publication receipt."""
+def jgb_prior(day, calendar):
+    for _ in range(370):
+        day -= timedelta(days=1)
+        if (day.weekday() < 5 and day.strftime("%m%d") not in {"1231", "0101", "0102", "0103"}
+                and calendar.get(str(day), {}).get("state") != "closed"):
+            return day
+    raise ValueError("incomplete JGB calendar")
+
+
+def jgb_latest_possible(cutoff, calendar=None):
+    """Earliest allowed publication is a filter, not a release timestamp."""
     local = cutoff.astimezone(TOKYO)
+    start = local.date() + timedelta(days=int(local.time() >= time(9, 30)))
     marks = calendar or {}
+    return jgb_prior(jgb_prior(start, marks), marks)
 
-    def prior(d):
-        for _ in range(370):
-            d -= timedelta(days=1)
-            if (
-                d.weekday() < 5
-                and d.strftime("%m%d") not in {"1231", "0101", "0102", "0103"}
-                and (marks.get(str(d), {}).get("state") != "closed")
-            ):
-                return d
-        raise ValueError("incomplete JGB calendar")
 
-    return str(prior(prior(local.date())))
+def jgb_due(cutoff, calendar=None):
+    """Use only completed Tokyo publication days."""
+    marks = calendar or {}
+    return str(jgb_prior(jgb_prior(cutoff.astimezone(TOKYO).date(), marks), marks))
 
 
 def required(metric, cutoff, calendar=None):

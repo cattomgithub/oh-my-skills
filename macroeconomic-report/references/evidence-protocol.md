@@ -25,7 +25,9 @@
 | csi、hsi、metals、move、eod、copper | 隔离浏览器读取中证、恒指、金银、Investing MOVE、EODData MOVE 和铜的可见面板与表格。move 和 eod 分别执行，文件回读不能证明浏览器成功。 |
 | dce | 前一日最大持仓选约，读取 N+1 张日表核对相邻交易序号、合约、持仓合计和同约结算。失败后用普通公开日表，每日重复 --iron-text FILE，或 --file 大商所日行情URL FILE 导入核准 CSV。认证备用按原流程另核。 |
 | cme | 自动读 Current，另存独立可见档位，保留首尾零档。失败后可用 --file 官方CME页面URL FILE 导入带独立单元格的快照，纯文本另传 --ranges 各档。缺档不得拼接、补零、回推时刻。 |
-| tma、tma-history | 仅浏览公开当期或历史表，出现条款页停止自动流程。按中国手册在获准界面核对。已留存的页面用 --file 原始URL FILE --retrieved 带时区检索时间，历史可加 --compare-text FILE --compare-retrieved 时间、--fixing-times FILE。缺报价、公布或实际可得时间不得入账。 |
+| tma、tma-history | 兼容名称，仅分别访问港交所、台湾期交所。禁止直访 TMA，CNHFIX 必须有明确香港基准证据。交易所原文可用 --file 原始URL FILE --retrieved 带时区取回时间，时间证明用 --fixing-times。 |
+| archive | 用 --snapshot snapshots/文件.json 读取本次冻结的 bonds、watch、csi、jgb、dce 之一。日债滞后保留 history，行情观测上界写 time-kind=observed。 |
+| cme-history | 只读官方历史文件，传 --meeting、--scale、--retrieved，非标准历史表另需 --ranges，见[快照规则](./snapshots.md)。不得视作当期。 |
 | gl | --metrics 指定一组韩国关税厅、韩国产业部门、台湾、印度或 GL-PMI。目录缺失可用 --url 指定已核官方永久链接，或 --file URL FILE 直接导入官方原文。仅使用该组原稿，不以新闻搜索摘要作原件。 |
 | pmi | --metrics 指定中国单项、欧元区单项或同稿两项、全球单项。--url 为标普官方 PressRelease 永久链接，--month 核调查月。已获官方稿用 --file URL FILE 导入 PDF 或核准可见文字。欧元区初终值分开，全球须核制造业总指数及解禁。具名转引单列，不能当作标普原稿。 |
 

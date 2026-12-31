@@ -138,8 +138,11 @@ class ChinaSources(TestCase):
                 '<p>11月社会消费品零售总额同比增速预测均值为1.0%。</p>')
         ok = self.example("CN-RETAIL", body, released=release)
         self.assertEqual(ok["survey_status"], "candidate")
+        partial = self.example("CN-RETAIL", body.replace("13位", ""), released=release)
+        self.assertEqual(partial["survey_status"], "candidate")
+        self.assertEqual(partial["sources"][0]["survey_grade"], "B")
         for bad in (body.replace("11 17:30", "15 10:00"),
-                    body.replace("13位", ""), body.replace("12:00", "19:00"),
+                    body.replace("12:00", "19:00"),
                     body.replace("11月", "10月"), body.replace("同比", "环比")):
             self.assertEqual(self.example("CN-RETAIL", bad, released=release)["survey_status"], "暂缺")
         english = ('<meta property="article:published_time" content="2026-12-01T08:00:00Z">'

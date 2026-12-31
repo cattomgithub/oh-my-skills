@@ -529,9 +529,10 @@ def market(raw, nikkei=False):
     seen = set()
     for row in rows:
         if japanese and row:
-            m = re.fullmatch(r"R(\d+)\.(\d+)\.(\d+)", row[0])
+            m = re.fullmatch(r"([SHR])(\d+)\.(\d+)\.(\d+)", row[0])
             if m:
-                row[0] = f"{2018+int(m[1])}/{m[2]}/{m[3]}"
+                year = {"S":1925, "H":1988, "R":2018}[m[1]] + int(m[2])
+                row[0] = f"{year}/{m[3]}/{m[4]}"
         if not row or not re.match(r"\d{4}/", row[0]):
             continue
         period = datetime.strptime(row[0], "%Y/%m/%d").date()

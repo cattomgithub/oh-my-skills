@@ -186,8 +186,8 @@ def _china(codes: set[str]):
         yield ("CN-TREASURY 先找月度发行原值，逐笔汇总时按发行日归月，series 用 BOOK-ENTRY 或 SAVINGS，"
                "金额亿元，单笔唯一 id，覆盖完整才写 complete=true。")
     if "CN-USDCNH" in codes:
-        yield ("CN-USDCNH 取 TMA 香港定盘，series=CNHFIX，期次为香港报价日，quoted ≤ published ≤ released。"
-               "普通离岸即期仅可作为 secondary 的 CNH-SPOT input，不填 published。单位人民币/美元。")
+        yield ("CN-USDCNH 禁止访问 TMA，允许港交所与台湾期交所具名转发的香港定盘。series=CNHFIX，secondary，free-anonymous，"
+               "period 为香港报价日，quoted ≤ published ≤ released。港交所 CUS 到期价仅作明确标注的 history。普通即期仅可作 CNH-SPOT input，单位人民币/美元。")
     if "CN-USDCNY" in codes:
         yield "CN-USDCNY 按北京时间 16:30 收盘填写 quoted，单位人民币/美元。"
     if codes & cn_rules.PMI:
@@ -383,7 +383,7 @@ def build_prompt(manifest: dict, *, instructions: str = "", baseline: dict | Non
     if surveys:
         rules.append(f"需要公布前调查的编号为 {'、'.join(surveys)}。有当期值时须逐源附同编号、同统计期的 consensus。"
                      "无可靠调查也登记暂缺。调查行的 for 指向首发实值，basis、unit 与首发一致，调查 released 严格早于首发。"
-                     "修订值另列首发 history。中国调查加 sample、method、frozen，冻结不晚于调查公开。尚未公布的中美欧英日指标"
+                     "修订值另列首发 history。中国具名事前调查单列 survey-grade，A 级有 sample、method、frozen，冻结不晚于调查公开。B 级缺部分元数据可列 consensus，同日时序须双方 exact=true。仅 A 级能算预期差，C 级单家预测只作背景。尚未公布的中美欧英日指标"
                      "可用 scheduled 记录已核实的未来日程，实值暂缺。surprise 依次链接首发、调查，首发减调查，% 之差用百分点。")
     rule_text = "\n".join("- " + rule for rule in rules)
     supplement = ""

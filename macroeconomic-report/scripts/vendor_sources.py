@@ -432,6 +432,12 @@ def main():
         print(json.dumps(dict(task=manifest["task"], lock=manifest["lock"], providers=status,
                               checked_at=vendor_cli.now().isoformat(), sandbox=collection_runtime.macos_sandbox())))
         return 0 if all(s=="ready" for s in status.values()) else 2
+    if args.manifest:
+        for item in manifest.get("snapshots", ()):
+            if item["kind"] in {"watch","calendar"}:
+                path = args.manifest.resolve().parents[1]/"evidence"/item["file"]
+                if path not in args.snapshot:
+                    args.snapshot.append(path)
     try:
         result = collect(client, wanted, cutoff, args.days, args.periods, args.upcoming,
                          not args.no_news, args.event_map, args.snapshot)

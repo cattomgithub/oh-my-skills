@@ -18,7 +18,8 @@ PMI = {metric for metric, _ in cn_markets.SECTORS.values()}
 CFETS = set(cn_markets.FEEDS)
 CHINABOND = cn_markets.BOND_METRICS
 TMA = cn_tma.METRIC
-PERSONAL_GRANTS = PMI | CFETS | CHINABOND | {TMA}
+PERSONAL_GRANTS = PMI | CFETS | CHINABOND
+TOPIC_ONLY = {"CN-INFRAEX", "CN-TREASURY"}
 TRADE = cn_calculate.LEVELS.keys() - {"CN-NOMGDP"}
 RECOMPUTE = cn_calculate.HOUSING | cn_calculate.LEVELS.keys() | cn_calculate.OPERATIONS.keys()
 CALCULATED = RECOMPUTE | cn_calculate.LOANS.keys() | cn_calculate.INFRA.keys() | {"CN-TREASURY"}
@@ -34,7 +35,8 @@ CONTEXT = {
     "CN-CAPACITY": "按季度更新，供给约束或产能过剩时展开",
     "CN-YOUTH": "月度核对，就业、消费或居民信心专题展开",
     "CN-FXRES": "月度核对，汇率、跨境资金或国际收支专题展开",
-    "CN-TREASURY": "月度核对，集中发行和利率债供给压力时展开",
+    "CN-TREASURY": "仅专题点名时采集国债发行总额",
+    "CN-INFRAEX": "仅专题点名时采集剔除电热气水的累计基建投资",
     "CN-CGB5": "常规降权，曲线中段或久期专题展开",
     **{k: "余额降权，放附录，杠杆和部门资产负债表专题展开"
        for k in ("CN-TSFSTOCK", "CN-LOANBAL", "CN-HHBAL", "CN-CORPBAL")},
@@ -75,8 +77,6 @@ def authorized_url(metric, url):
         return host in {"yield.chinabond.com.cn", "valuation.chinabond.com.cn"} and path.startswith("/cbweb-mn/")
     if metric in PMI:
         return bool(cn_markets.PRESS.fullmatch(url.split("#", 1)[0]))
-    if metric == TMA:
-        return cn_tma.is_primary(url)
     return False
 
 
@@ -102,9 +102,9 @@ def access_ok(metric, role, access, source, urls, series=""):
                         and not ("." + (u.hostname or "").rstrip(".")).endswith(".spglobal.com")
                         for u in map(urlsplit, urls)))
     if metric == TMA:
-        return (source == "secondary" and all(cn_tma.is_secondary(url) for url in urls)
-                and (not any(cn_tma.is_spot_url(url) for url in urls)
-                     or series == "CNH-SPOT" and role == "input"))
+        return (source == "secondary" and
+                (series == "CNH-SPOT" and role == "input" and all(map(cn_tma.is_spot_url, urls))
+                 or series == cn_tma.SERIES and all(map(cn_tma.is_exchange, urls))))
     # Ordinary government releases (e.g. SAFE's fixing table) stay anonymous.
     if metric == "CN-FIX":
         return all((urlsplit(url).hostname or "").endswith((".safe.gov.cn", ".pbc.gov.cn"))
@@ -184,13 +184,17 @@ def audit(report, timestamp):
                 check(n.get("data-window") == "jan-feb", "identify the combined January-February window")
         if role == "consensus":
             frozen = timestamp(n.get("data-frozen"))
+            grade = n.get("data-survey-grade") or "A"
             unknown = {"", "-", "—", "未披露", "暂无", "未知", "暂缺", "n/a", "none", "null"}
-            check(m in SURVEYS and frozen and r.released and frozen <= r.released
+            full = frozen and all(n.get(field).strip().lower() not in unknown
+                                  for field in ("data-sample", "data-method"))
+            check(m in SURVEYS and grade in {"A", "B"} and r.released
+                  and (not n.get("data-frozen") or frozen and frozen <= r.released)
+                  and (grade == "B" or full)
                   and r.unit == ("点" if m == "CN-PMI" else "%")
-                  and all(n.get(field).strip().lower() not in unknown for field in ("data-sample", "data-method"))
                   and (n.get("data-access") == "free-anonymous" or n.get("data-provider") == "futu")
                   and n.get("data-source") != "derived",
-                  "China survey needs public sample, method and freeze before publication")
+                  "China survey requires a pre-release A or B poll, grade A needs sample, method and freeze")
             continue
         if role == "surprise":
             check(m in SURVEYS, "unexpected China survey target")
@@ -199,6 +203,12 @@ def audit(report, timestamp):
             quote, published = timestamp(n.get("data-quoted")), timestamp(n.get("data-published"))
             series = n.get("data-series")
             secondary = n.get("data-source") == "secondary"
+            if role == "history" and series == cn_tma.SERIES and n.get("data-item") == "CUS":
+                check(n.get("data-time-kind") == "day" and n.get("data-time-source") == cn_tma.PAGE
+                      and secondary and not quote and not published and r.released
+                      and r.released.astimezone(cn_tma.HK).date().isoformat() >= r.period
+                      and r.number and r.number > 0 and r.unit == "人民币/美元", "HKEX CUS history requires dated disclosure")
+                continue
             check(quote and r.released and quote <= r.released
                   and (series == "CNH-SPOT" and not n.get("data-published")
                        or published and quote <= published <= r.released)
@@ -208,8 +218,8 @@ def audit(report, timestamp):
             if series == "CNH-SPOT":
                 check(secondary and role == "input", "ordinary offshore spot is supplemental only")
             else:
-                check(role in {"current", "history"} and (series == cn_tma.SERIES or
-                      not secondary and not series), "require a matching TMA fixing, label public reposts CNHFIX")
+                check(secondary and role in {"current", "history"} and series == cn_tma.SERIES,
+                      "use a named exchange republication of CNHFIX")
         if m in cn_calculate.OPERATIONS and n.get("data-source") == "derived" and report.as_of:
             check(r.period <= report.as_of.astimezone(shanghai).date().isoformat(),
                   "future reverse repo operation or maturity")

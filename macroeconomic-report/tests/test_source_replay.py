@@ -70,6 +70,35 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(status, data["exit_code"])
         return data
 
+    def test_cme_history_file_replays_but_never_fills_current(self):
+        raw = ("Date,375-400,400-425,425-450\n"
+               "2026-12-15,0,40,60\n2026-12-16,0,42,58\n")
+        (self.root/"history.csv").write_text(raw)
+        opts = ["--route","cme-history","--file",fedwatch.PAGE,"history.csv",
+                "--meeting","2027-01-27","--scale","percent","--ranges",*BINS,"--periods","2",
+                "--retrieved","2026-12-17T12:00:00+08:00"]
+        batch = self.call("fedhistory",*opts)
+        self.assertEqual(batch["missing"],["US-FEDWATCH"])
+        self.assertEqual(len(batch["rows"]),6)
+        self.assertTrue(all(r["role"]=="history" and "quoted" not in r for r in batch["rows"]))
+        self.assertTrue(self.call("fedhistory")["matched"])
+        info,rows = ev.run_record(self.root,self.manifest,"fedhistory",reparse=True)
+        self.assertEqual(len(rows),6)
+        self.assertTrue(info["matched"])
+        self.assertFalse(self.call("latehistory",*opts[:-1],"2026-12-31T12:00:00+08:00",rc=2)["rows"])
+
+    def test_csi_multiple_files_are_retained_and_conflicts_are_excluded(self):
+        (self.root/"recent.csv").write_text("series,date,close\n000300,2026-12-30,4050\n")
+        (self.root/"earlier.csv").write_text("series,date,close\n000300,2026-12-29,4025\n")
+        batch=self.call("csiunion","--route","csi","--file",xa_browser.CSI,"recent.csv",
+                        "--csi-history","earlier.csv","--periods","2")
+        self.assertEqual(len(batch["rows"]),2)
+        self.assertTrue(self.call("csiunion")["matched"])
+        (self.root/"earlier.csv").write_text("series,date,close\n000300,2026-12-30,4051\n")
+        again=self.call("csidiff","--route","csi","--file",xa_browser.CSI,"recent.csv",
+                        "--csi-history","earlier.csv","--periods","2")
+        self.assertFalse(again["rows"])
+
     def test_current_table_needs_endpoints_and_real_stamp(self):
         (self.root / "watch.txt").write_text(WATCH)
         args = ["--route", "cme", "--file", fedwatch.PAGE, "watch.txt"]

@@ -138,7 +138,7 @@ python3 -B scripts/gl_sources.py --manifest "$manifest" --metrics GL-PMI --perio
 
 ### 铁矿石日行情
 
-隔离 Chrome 如果首响应是 412，等待正常跳转和日表组件，不能仅凭首状态判断。若仍为 400 或无有效表，采集模型应使用正常浏览器的公开日表，检查侧栏“行情统计 → 日行情 → 期货 → 铁矿石”。地址栏可能仍为 162，务必核对实际日表的查询日期、交易序号、前结算与结算列。只摘录公开表，禁止读取或复制浏览器用户配置、会话或验证信息。下述两张完整日表为首选。本人另允许以下同口径回退。
+隔离 Chrome 如果首响应是 412，等待正常跳转和日表组件，不能仅凭首状态判断。若仍为 400 或无有效表，不能推断网站不可用。宿主或采集模型用 Computer Use 在普通 Chrome 直接检查[168 原址](http://www.dce.com.cn/dce/channel/list/168.html)的公开日表，检查侧栏“行情统计 → 日行情 → 期货 → 铁矿石”。地址栏可能仍为 162，务必核对实际日表的查询日期、交易序号、前结算与结算列。只摘录公开表，禁止读取或复制浏览器用户配置、会话或验证信息。下述两张完整日表为首选。本人另允许以下同口径回退。
 
 - 只有一张当日日表，且能独立确认前一交易日、无交割月更替时，可将 12 个月及 TOTAL 按下文 CSV 回读，另传 `--iron-previous YYYY-MM-DD`。用每个当日持仓减持仓变化还原选约日持仓，核前日总量，保留原始表。写 item=position-change、calendar=complete、position-total 和全部 positions。此时不要求两天年内交易序号。
 - 隔离页失败或期数不足时，个人模式自动从同花顺获取逐合约日线。仅使用上市至最后交易日期间的交割月，持仓与 I8888 汇总核对。按前日持仓选约，只取当日同约 basis-history 的 settle_price 原值，禁用主连、连续、现货、最新价和收盘价代替。前后两天由连续交易日序列确定。认证行保留 attrs 中的 calendar、calendar-sha256、position-total、item=settle_price 及认证证据，免填 selection-no、trade-no。
@@ -160,6 +160,6 @@ python3 -B scripts/xa_sources.py --manifest "$manifest" --metrics XA-IRON --peri
   --offline --file 'http://www.dce.com.cn/dce/channel/list/168.html' "$daily_csv"
 ```
 
-如自动直达失败，采集器可从 162 的“行情统计”进入“日行情”。遇拒绝访问或验证即停。普通浏览器日表可只保存查询日期、交易序号、报价表头和完整逐行数字、品种表头、合约及总计，支持可见行文本和含 `- row "..."` 的表格快照。每个交易日一个 `--iron-text FILE`，配合 `--offline --metrics XA-IRON`。N 期准备 N+1 张表，不能与同源 `--file` 混用。仍按相邻序号、逐约价格和持仓合计校验。
+已有普通浏览器两日原表时可在冻结前[存入本地快照](./snapshots.md#大商所普通浏览器日表)，在新任务回读。若普通浏览器日行情原址也不可用，采集器可从 162 的“行情统计”进入“日行情”。遇拒绝访问或验证即停。普通浏览器日表可只保存查询日期、交易序号、报价表头和完整逐行数字、品种表头、合约及总计，支持可见行文本和含 `- row "..."` 的表格快照。每个交易日一个 `--iron-text FILE`，配合 `--offline --metrics XA-IRON`。N 期准备 N+1 张表，不能与同源 `--file` 混用。仍按相邻序号、逐约价格和持仓合计校验。
 
 5. 台账 `series=DCE-I-SETTLE`、`contract=iYYMM`。将候选的 `selection_day`、`selection_no`、`trade_no`、`open_interest` 和 `positions` 分别写为 `selection-day`、`selection-no`、`trade-no`、`open-interest`、`positions` 字符串属性。最后一项包含选约日全部合约持仓，以空格分隔各个 `iYYMM=手数`。审计器重新选择最大持仓合约。仅有查询日期时另核实际公开时间，勿将网页刷新时间或收盘时刻当发布时间。

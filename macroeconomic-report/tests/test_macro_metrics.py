@@ -53,14 +53,14 @@ class MetricTests(unittest.TestCase):
 
     def test_global_and_regional_coverage(self):
         # The sample predates the change to the overnight policy instrument.
-        for mode, regions, size in [("global", [], 241), ("region", ["CN", "US"], 167)]:
+        for mode, regions, size in [("global", [], 239), ("region", ["CN", "US"], 165)]:
             with self.subTest(mode=mode):
                 plan = dict(scope(), mode=mode)
                 del plan["metrics"]
                 if regions:
                     plan["regions"] = regions
                 missing = [code for code in read_catalogue()
-                           if not code.startswith("XA-") and code not in {"US-NFP", "US-OIS", "CN-ON"}
+                           if not code.startswith("XA-") and code not in {"US-NFP", "US-OIS", "CN-ON", "CN-INFRAEX", "CN-TREASURY"}
                            and (not regions or code.split("-")[0] in regions)]
                 rows = [row(f"Missing{i}", code, code, "—", None, "", status="missing")
                         for i, code in enumerate(missing)]
@@ -70,7 +70,7 @@ class MetricTests(unittest.TestCase):
                 raw = raw.replace('data-missing-count="1"', f'data-missing-count="{1 + len(rows)}"')
                 result = self.check_html(raw)
                 self.assertIn(f"ALL 23/{size - 1}", result)
-                self.assertIn("CN 0/79", result)
+                self.assertIn("CN 0/77", result)
                 self.check_html(raw.replace(rows[-1], ""), f"unreported: {missing[-1]}")
 
     def test_cross_assets_are_mandatory(self):
