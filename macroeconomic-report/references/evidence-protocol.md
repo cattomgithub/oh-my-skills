@@ -15,7 +15,7 @@
 "$py" -B "$scripts/source_replay.py" replay --manifest "$manifest" --name hsi
 ```
 
-首次命令只采一个来源。macOS 浏览器每条单独申请沙箱外审核，保留 Chrome 自身沙箱与全新配置。直连、认证、带文件导入、replay、seal、validate 留在工作区沙箱。所有 capture 各用新 name，限英文、数字、下划线、连字符。记录在 records/名称/capture.json。原件只保存必要的静态表、可见文字、目录链接和二进制文件，原始响应摘要与留存件摘要分开。读目录时保留日期、标题、原始 href，尤其是日银每日汇率的 PDF 链接。
+首次命令只采一个来源。macOS 浏览器每条单独申请沙箱外审核，保留 Chrome 自身沙箱与全新配置。直连、认证初采、带文件导入、replay、seal、validate 留在工作区沙箱。仅 US-FEDWATCH 和 XA-IRON 遇认证环境问题时按[单项复核](./vendor-research.md#受限环境下的单项复核)另行审核，review.preflight 始终引用内层预检。所有 capture 各用新 name，限英文、数字、下划线、连字符。记录在 records/名称/capture.json。原件只保存必要的静态表、可见文字、目录链接和二进制文件，原始响应摘要与留存件摘要分开。读目录时保留日期、标题、原始 href，尤其是日银每日汇率的 PDF 链接。
 
 有 rows 时在浏览器关闭后另跑 replay，读 records/名称/replay.json 的 matched。0 表示取得候选且无待办，2 仍需补证，1 表示采集或校验失败。即使退出 2 也要检查 rows。无行时记录失败，不宣称回读通过。回读对齐编号、序列、期次、数值、单位、版本、来源及已有时间和分量。不得改写记录。直连 xa 不查认证和动态股指，应用分类结果选择补证。重复指标的时点核定优先使用同版 --market-times 回读，保留原始报价时刻。失败或缺期可另开名称补证。被拒、启动失败、登录墙、验证码或 403 时停止同条件访问，保留缺口。不要将相同材料包装成独立来源。
 

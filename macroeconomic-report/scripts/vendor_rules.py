@@ -202,7 +202,8 @@ def check_row(node, urls, metric, role, period, value, unit, released, retrieved
                     and released.astimezone(zone).strftime("%Y-%m-%d %H:%M") >= period+" "+clock)
         if metric == "XA-IRON":
             return (url == iron_url(field("contract")) and key == field("contract").upper()+".DCE"
-                    and role != "consensus" and raw == value > 0 and field("item") == "settle_price"
+                    and role != "consensus" and raw == value > 0 and value % Decimal("0.5") == 0
+                    and field("item") == "settle_price"
                     and released.astimezone(SH).strftime("%Y-%m-%d %H:%M") >= period+" 15:00")
         if metric == "US-FEDWATCH":
             return (url == WATCH and key == "target-rate" and raw == value and unit == "%"

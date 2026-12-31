@@ -14,8 +14,9 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 if __package__:
-    from . import vendor_cli, vendor_rules as rules, validate_report, policy_math, fedwatch
+    from . import collection_runtime, vendor_cli, vendor_rules as rules, validate_report, policy_math, fedwatch
 else:
+    import collection_runtime
     import vendor_cli
     import vendor_rules as rules
     import validate_report
@@ -427,10 +428,6 @@ def main():
     if args.preflight:
         if not args.manifest:
             p.error("preflight requires a personal frozen manifest")
-        if __package__:
-            from . import collection_runtime
-        else:
-            import collection_runtime
         status = client.preflight()
         print(json.dumps(dict(task=manifest["task"], lock=manifest["lock"], providers=status,
                               checked_at=vendor_cli.now().isoformat(), sandbox=collection_runtime.macos_sandbox())))
@@ -441,6 +438,7 @@ def main():
     except ERRORS:
         p.error("invalid event map or survey snapshot")
     result["provider_status"] = client.status
+    result["sandbox"] = collection_runtime.macos_sandbox()
     if not args.manifest and not args.as_of:
         # Unfrozen diagnostics can attest only to what was seen by the end of this run.
         result["as_of"] = vendor_cli.now().isoformat()

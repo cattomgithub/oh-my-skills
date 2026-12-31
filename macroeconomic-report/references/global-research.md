@@ -141,7 +141,8 @@ python3 -B scripts/gl_sources.py --manifest "$manifest" --metrics GL-PMI --perio
 隔离 Chrome 如果首响应是 412，等待正常跳转和日表组件，不能仅凭首状态判断。若仍为 400 或无有效表，采集模型应使用正常浏览器的公开日表，检查侧栏“行情统计 → 日行情 → 期货 → 铁矿石”。地址栏可能仍为 162，务必核对实际日表的查询日期、交易序号、前结算与结算列。只摘录公开表，禁止读取或复制浏览器用户配置、会话或验证信息。下述两张完整日表为首选。本人另允许以下同口径回退。
 
 - 只有一张当日日表，且能独立确认前一交易日、无交割月更替时，可将 12 个月及 TOTAL 按下文 CSV 回读，另传 `--iron-previous YYYY-MM-DD`。用每个当日持仓减持仓变化还原选约日持仓，核前日总量，保留原始表。写 item=position-change、calendar=complete、position-total 和全部 positions。此时不要求两天年内交易序号。
-- 隔离页失败或期数不足时，个人模式自动从同花顺获取逐合约日线。仅使用上市至最后交易日期间的交割月，持仓与 I8888 汇总核对。用最大持仓合约的 basis-history 结算列，要求同合约同日收盘与日线吻合，禁用主连、连续、现货、最新价和收盘价代替。前后两天由连续交易日序列确定。认证行保留 attrs 中的 calendar、calendar-sha256、position-total、item=settle_price 及认证证据，免填 selection-no、trade-no。若最新日缺结算，旧日只作历史，再回查普通浏览器原表。
+- 隔离页失败或期数不足时，个人模式自动从同花顺获取逐合约日线。仅使用上市至最后交易日期间的交割月，持仓与 I8888 汇总核对。按前日持仓选约，只取当日同约 basis-history 的 settle_price 原值，禁用主连、连续、现货、最新价和收盘价代替。前后两天由连续交易日序列确定。认证行保留 attrs 中的 calendar、calendar-sha256、position-total、item=settle_price 及认证证据，免填 selection-no、trade-no。
+- 同花顺金融数据 API 的基差表可能显示整元。收盘只接受与日线相同或日线尾数 0.5 向上显示为相邻整数。另按[铁矿石合约](https://np-newsimg.dfcfw.com/download/A2_cms_f_20260313161330300337?abc157.pdf=&direct=1)和[大商所行情字段](https://www.dfitc.com.cn/dfitc/resource/cms/article/362287/371917/大连商品交易所Level-1行情数据内容明细表.pdf)核实同约日线成交额、成交量、每手 100 吨与 0.5 元/吨价位。只用成交数据校验，禁止拿复算均价填补或修改结算列。缺结算、疑似结算价被取整或与原表冲突时，逐日记入 issues，保留其余合格日期，缺最新日时旧日只作历史。回查大商所日表，勿以重复提权处理数据滞后。
 
 [大商所延时行情](http://www.dce.com.cn/dce/channel/list/162.html)可以核对合约和结算列。采集与审计用其侧栏「行情统计 → 日行情」的[日表原件](http://www.dce.com.cn/dce/channel/list/168.html)。按 `public`、`free-anonymous` 处理，无须注册或调用大商所 API。
 

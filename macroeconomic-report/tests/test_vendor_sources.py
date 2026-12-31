@@ -184,6 +184,72 @@ class VendorTests(unittest.TestCase):
                 prompt = (path/"codex-handoff/prompt-cli.md").read_text()
                 self.assertEqual("vendor_sources.py" in prompt,purpose == PERSONAL)
 
+    def test_review_is_scoped_to_the_affected_personal_metric(self):
+        def recovery(purpose, *metrics):
+            manifest = dict(scope=dict(purpose=purpose),expected_metrics=metrics)
+            return codex_collect._vendor_recovery(manifest,Path("/research job/manifest.json"),"/env/bin/python")
+        self.assertFalse(recovery("general","US-FEDWATCH","XA-IRON"))
+        self.assertFalse(recovery(PERSONAL,"XA-CSI300","US-CPI"))
+        watch = recovery(PERSONAL,"US-FEDWATCH")
+        iron = recovery(PERSONAL,"XA-IRON")
+        self.assertIn('--manifest "/research job/manifest.json" --metrics US-FEDWATCH --no-news', watch)
+        self.assertNotIn('xa_sources.py',watch)
+        self.assertIn('--metrics XA-IRON --no-browser --periods',iron)
+        self.assertNotIn('vendor_sources.py',iron)
+        for text in [watch, iron]:
+            self.assertIn("probe_failed",text)
+            self.assertIn("require_escalated",text)
+            self.assertIn("review.preflight",text)
+            self.assertNotIn("--no-vendors",text)
+
+    def test_nonzero_probe_classifies_both_streams_without_leaking_them(self):
+        for provider, out, err, expected in [
+            ("futu", b'{"token":{"status":"not logged in","user":"private"}}', b"", "not_logged_in"),
+            ("futu", b"", b"dial tcp: no such host private", "network_error"),
+            ("futu", b"", b"Operation not permitted: private", "launch_error"),
+            ("futu", b"", b"PERMISSION_DENIED: private", "permission_denied"),
+            ("futu", b"", b"unrecognized private details", "probe_failed"),
+            ("hithink-finance", b"", b'{"error":{"code":"UPSTREAM_NETWORK_FAILURE","hint":"private"}}',
+             "network_error"),
+            ("hithink-finance", b'{"error":{"code":"FUYAO_2004","hint":"private"}}', b"", "permission_denied"),
+            ("hithink-finance", b'{"error":{"code":"FUYAO_4001","hint":"private"}}', b"", "rate_limited"),
+        ]:
+            client = cli.Client()
+            proc = Mock(returncode=1,stdout=out,stderr=err)
+            with self.subTest(expected=expected), patch.object(cli.shutil,"which",return_value="/cli"), \
+                 patch.object(cli.os,"access",return_value=True), patch.object(cli.subprocess,"run",return_value=proc) as run:
+                self.assertEqual(client.probe(provider),expected)
+                op = "macro-fed-watch-target-rate" if provider=="futu" else "symbol search"
+                with self.assertRaises(cli.Unavailable) as blocked:
+                    client.get(provider,op)
+                self.assertEqual(run.call_count,1)
+                self.assertNotIn("private",str(client.__dict__)+str(blocked.exception))
+
+    def test_fresh_business_probe_after_sandbox_failure_and_frozen_clock(self):
+        restricted = cli.Client()
+        fresh = cli.Client()
+        reply = [dict(meeting_date="2027-01-27",target_range="4.00-4.25%",probability=100)]
+        with patch.object(cli, "now", return_value=NOW), patch.object(cli,"_run",side_effect=[
+                cli.Unavailable("futu request failed"),{"token":{"status":"logged in"}},reply]) as run:
+            failed = src.collect(restricted, {"US-FEDWATCH"}, NOW)
+            self.assertEqual(failed["issues"],{"US-FEDWATCH":"futu probe failed"})
+            self.assertEqual(failed["fallback"],["US-FEDWATCH"])
+            late = src.collect(fresh, {"US-FEDWATCH"}, NOW-timedelta(seconds=1))
+            self.assertEqual(run.call_count,3)
+            self.assertEqual(restricted.status["futu"],"probe_failed")
+            self.assertEqual(fresh.status["futu"],"ready")
+            self.assertTrue(late["policy"]["US-FEDWATCH"]["after_cutoff"])
+            self.assertEqual(late["fallback"],["US-FEDWATCH"])
+
+    def test_ready_does_not_mask_business_network_failure(self):
+        client = cli.Client()
+        with patch.object(cli,"_run",side_effect=[dict(connected=True),
+                                                  cli.Unavailable("hithink-finance network error")]):
+            with self.assertRaisesRegex(cli.Unavailable,"symbol search: hithink-finance network error"):
+                client.fuyao("symbol search","--q","铁矿石")
+            self.assertEqual(client.status,{"hithink-finance":"ready"})
+            self.assertFalse(client.evidence)
+
     def test_client_auth_and_retry(self):
         client = cli.Client()
         with patch.object(cli,"_run",return_value={"token":{"status":"not logged in"}}) as run:

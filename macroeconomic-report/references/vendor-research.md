@@ -6,7 +6,20 @@
 
 在本轮内层工作区执行 [--preflight](./evidence-protocol.md)，保存两家状态，不查看或转存认证响应。ready 只表示官方 CLI 报告已有认证，not_logged_in、probe_failed、unavailable 等分别指未登录、探测未成功、命令缺失。受限时保留状态并回原件，不将探测或沙箱错误归咎于网站。
 
-个人研究在 STEP 2 的证据目录中执行。所有窗口和范围同时受冻结清单约束。使用现有 Python 环境，执行前确认两个 CLI 可执行。遇沙盒内授权探测失败或超时，按宿主权限流程核实本机调用，勿重置凭据。各区域采集器仍处理补项、版本和回退。未列入认证映射的项目按原流程。
+个人研究在 STEP 2 的证据目录中执行。所有窗口和范围同时受冻结清单约束。使用现有 Python 环境，执行前确认两个 CLI 可执行。各区域采集器仍处理补项、版本和回退。未列入认证映射的项目按原流程。
+
+### 受限环境下的单项复核
+
+先在受托沙箱保留预检及普通初采。沙箱中的未登录不能证明外层也未登录。若本轮要求的 US-FEDWATCH 或 XA-IRON 未取到，且沙箱内相应预检为 probe_failed、not_logged_in、network_error、launch_error，或预检 ready 但相应业务命令报网络、启动或请求失败，只为对应的以下命令单独申请一次沙箱外自动审核。说明来源、指标及本轮 evidence 目录。期数沿用初采，示例为 3 期。
+
+```sh
+"$py" -B "$skill_dir/scripts/vendor_sources.py" --manifest "$manifest" --metrics US-FEDWATCH --no-news > watch-recheck.json
+"$py" -B "$skill_dir/scripts/xa_sources.py" --manifest "$manifest" --metrics XA-IRON --no-browser --periods 3 > iron-recheck.json
+```
+
+每条命令只使用一个供应商，在本次执行环境重新做认证预检。保留内层 auth.json，复核另用新文件名。对照 sandbox、provider_status、issues、attempts 及实际候选，在 review.metrics 的 files 和 note 记录差异。不要输出原始认证响应、重置凭据、附加输入文件或提升整批采集权限。审核拒绝、明确无权限、限流、外层仍失败或未登录时停止复核，按原渠道回退。缺期、口径不符、时点晚于截止不触发提权。退出 2 时检查已有候选及待核原因。
+
+### 常规初采
 
 ```sh
 python3 -B "$skill_dir/scripts/vendor_sources.py" --manifest "$manifest" --days 90 --periods 6 --upcoming 14 > vendor.json

@@ -195,6 +195,8 @@ def preflight(root, manifest, name):
             "ready",
             "not_logged_in",
             "probe_failed",
+            "network_error",
+            "permission_denied",
             "rate_limited",
             "launch_error",
             "unknown_response",

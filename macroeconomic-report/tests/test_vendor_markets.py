@@ -130,7 +130,7 @@ class MarketTests(TestCase):
             if op=="futures daily":
                 oi={"I2701.DCE":[101,120],"I2702.DCE":[110,93],"I8888.DCE":[211,213]}[code]
                 return dict(thscode=code,interval="1d",item=[
-                    dict(timestamp=vm.milliseconds(d),open_interest=n,close_price=700)
+                    dict(timestamp=vm.milliseconds(d),open_interest=n,close_price=700,volume=10,turnover=687000)
                     for d,n in zip([before,today],oi)]),HASH,STAMP
             self.assertEqual(code,"I2702.DCE")
             return dict(item=[dict(date="2020-01-01",settle_price=10,close_price=700),
@@ -149,7 +149,7 @@ class MarketTests(TestCase):
 
     def test_iron_lag_and_price_mismatch(self):
         d, d2 = date(2026,12,29),date(2026,12,30)
-        book = {"i2701":(90,600),"i2705":(110,605)}
+        book = {"i2701":(90,{}),"i2705":(110,dict(close_price=605,volume=10,turnover=606000))}
         reader = Mock(rows=[],n=1,issues={},args=Mock(as_of=NOW))
         with patch.object(xa_fuyao,"positions",return_value=([d,d2],{d:book,d2:book},HASH)), \
              patch.object(xa_fuyao,"settlements") as quotes:
@@ -157,5 +157,43 @@ class MarketTests(TestCase):
             self.assertEqual(xa_fuyao.collect(reader),0)
             self.assertIn("XA-IRON",reader.issues)
             quotes.return_value = ({d2:dict(settle_price=606,close_price=601)}, HASH,STAMP)
-            with self.assertRaises(ValueError):
-                xa_fuyao.collect(reader)
+            self.assertEqual(xa_fuyao.collect(reader),0)
+            self.assertIn("unmatched contract close",reader.issues[f"XA-IRON/{d2}"])
+            self.assertFalse(reader.rows)
+
+    def test_iron_integer_display_only_with_independent_tick_check(self):
+        bar = dict(close_price="606.5", volume=313522, turnover=19042249000)
+        quote = dict(close_price=607, settle_price=607)
+        self.assertEqual(xa_fuyao.checked_price(quote, bar), (Decimal("607"), True))
+        exact = dict(bar, volume=10, turnover=606500)
+        self.assertEqual(xa_fuyao.checked_price(dict(close_price="606.5", settle_price="606.5"), exact),
+                         (Decimal("606.5"), False))
+        for bad, daily in [(dict(quote,close_price=c),bar) for c in [0,606,608,"607.5"]] + [
+            (quote,exact), (dict(quote,settle_price="607.25"),bar), (quote,dict(bar,volume=0)),
+            (quote,dict(bar,turnover=None)), (quote,dict(bar,turnover=19042249001)),
+            (quote,dict(bar,volume=10,turnover=607500))]:
+            with self.subTest(bad=bad,daily=daily), self.assertRaises(ValueError):
+                xa_fuyao.checked_price(bad,daily)
+
+    def test_iron_disagreement_is_local_and_never_promotes_history(self):
+        days = [date(2026,12,d) for d in (28,29,30,31)]
+        bars = {"i2701":(90,{}),"i2705":(110,dict(close_price="606.5",volume=10,turnover=605000))}
+        reader = Mock(rows=[],n=3,issues={},args=Mock(as_of=NOW))
+        good = dict(close_price=607,settle_price=605)
+        quotes = {days[1]:good,days[2]:dict(good,settle_price=606),days[3]:good}
+        with patch.object(xa_fuyao.vendor_cli, "now", return_value=NOW), \
+             patch.object(xa_fuyao, "positions",return_value=(days,dict.fromkeys(days,bars),HASH)), \
+             patch.object(xa_fuyao,"settlements",return_value=(quotes,HASH,STAMP)):
+            self.assertEqual(xa_fuyao.collect(reader),2)
+            self.assertEqual([r["period"] for r in reader.rows], ["2026-12-29","2026-12-31"])
+            self.assertNotIn("roll",reader.rows[-1])
+            self.assertIn("XA-IRON/2026-12-30",reader.issues)
+            for original in [None, {days[3]:dict(contracts={"i2705":dict(settle=Decimal(610))})}]:
+                reader.rows.clear()
+                if original is None:
+                    quotes.pop(days[3])
+                else:
+                    quotes[days[3]] = good
+                self.assertEqual(xa_fuyao.collect(reader,original),1)
+                self.assertEqual(reader.rows[0]["role"],"history")
+                self.assertIn("XA-IRON",reader.issues)

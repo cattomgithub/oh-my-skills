@@ -44,7 +44,7 @@ python3 "$collect" validate --work-dir "$tmp" --replay
 
 有授权材料时在 `prepare` 末尾追加 `--user-materials "$file1" "$file2"`，按实际数量传入。避免将路径或凭据写入问题和补采要求。也可以直接执行 `run` 并传入与 `prepare` 相同的完整参数。脚本重算冻结摘要，按集合比较范围，拒绝重复编号、模式冲突和未授权专题。宿主保留原始摘要，签发前核对原约定。
 
-个人研究在实际受托沙箱内先执行 `vendor_sources.py --manifest "$manifest" --preflight > auth.json`，再按[认证取数流程](./vendor-research.md)运行 `vendor_sources.py --manifest`。认证原始行采用 secondary 和 personal-authorized，保留证据属性。工具无法使用时执行已指定的原始采集，不传凭据。一般用途不得调用认证渠道。
+个人研究在实际受托沙箱内先执行 `vendor_sources.py --manifest "$manifest" --preflight > auth.json`，再按[认证取数流程](./vendor-research.md)运行 `vendor_sources.py --manifest`。US-FEDWATCH 或 XA-IRON 遇到沙箱预检或业务调用受限时，按[单项复核](./vendor-research.md#受限环境下的单项复核)为单指标命令另行申请审核，保留内层记录。认证原始行采用 secondary 和 personal-authorized，保留证据属性。工具无法使用时执行已指定的原始采集，不传凭据。一般用途不得调用认证渠道。
 
 所有任务按[全球先行与跨资产流程](./global-research.md)运行 `xa_sources.py --manifest` 并加 `--no-browser`。含 GL 编号时另运行 `gl_sources.py --manifest`，动态来源按[浏览器补证](#浏览器补证)另采。按实际窗口指定 `--periods`，检查整条输入链。XA-IRON 读取大商所官网期货日表。隔离浏览器不可用时按[日行情流程](./global-research.md#铁矿石日行情)检查正常浏览器可见原表和回读文件。仅合并去重后的证据，切勿用程序运行时间填报发布时刻。
 

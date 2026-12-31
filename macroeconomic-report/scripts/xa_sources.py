@@ -17,9 +17,10 @@ from zoneinfo import ZoneInfo
 
 if __package__:
     from . import global_rules as rules, jp_sources as jp, policy_data, policy_rules, us_calculate
-    from . import index_sessions, vendor_cli, vendor_rules, vendor_markets
+    from . import collection_runtime, index_sessions, vendor_cli, vendor_rules, vendor_markets
     from . import validate_report as audit, xa_iron, xa_markets, xa_review, xa_tables as tables
 else:
+    import collection_runtime
     import index_sessions
     import vendor_cli
     import vendor_rules
@@ -419,6 +420,7 @@ class Reader:
         return dict(candidate_only=True, requested=sorted(self.wanted), as_of=self.args.as_of.isoformat(),
                     coverage=coverage, realized_volatility=volatility, time_review=xa_review.time_review(rows, self.evidence),
                     provider_status=getattr(self.vendor, "status", {}),
+                    sandbox=collection_runtime.macos_sandbox() if self.vendor else None,
                     vendor_evidence=self.vendor.evidence if self.vendor else {},
                     research=rules.research(self.wanted), comparisons=rules.market_comparisons(rows),
                     purpose=self.args.purpose, rows=rows, missing=missing, deferred={},

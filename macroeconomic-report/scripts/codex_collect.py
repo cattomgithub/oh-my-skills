@@ -232,6 +232,35 @@ def _relevant_refs(codes: list[str], supplements: list[str]) -> list[str]:
     return refs
 
 
+def _vendor_recovery(manifest: dict, manifest_path: Path, python: str) -> str:
+    """Only these frozen, read-only operations can be retried under separate review."""
+    if manifest["scope"].get("purpose") != "personal-education":
+        return ""
+    commands = {
+        "US-FEDWATCH": ("vendor_sources.py", "--metrics US-FEDWATCH --no-news"),
+        "XA-IRON": ("xa_sources.py", "--metrics XA-IRON --no-browser --periods <原期数>"),
+    }
+    lines = [
+        f'- {code} 单独执行 "{python}" -B "{ROOT / "scripts" / script}" --manifest "{manifest_path}" {options}'
+        for code, (script, options) in commands.items() if code in manifest["expected_metrics"]
+    ]
+    if not lines:
+        return ""
+    return """
+### 认证来源受限时的单项复核
+先在工作区沙箱预检并初采。仅对本轮要求且未取到的下列指标，若沙箱内预检为 probe_failed、not_logged_in、
+network_error、launch_error，或预检 ready 但业务命令网络、启动或请求失败，保留原记录。
+为对应的一条命令单独申请一次沙箱外自动审核（sandbox_permissions=require_escalated，说明只读、指标与证据目录）。
+每条命令自行重新预检，仅复用官方 CLI 现有认证。不要合并命令、附加输入文件、关闭沙箱或申请通用放行。
+""" + "\n".join(lines) + """
+将输出另存到 evidence 新文件。检查 sandbox、provider_status、issues、attempts 和实际候选，退出 2 也须读取。
+review.metrics 对应项目记录复核前后状态及 files，review.preflight 始终引用原内层预检。
+审核拒绝、明确无权限、限流、外层仍失败或未登录时停止该复核，按来源规则回退。禁止读取或打印凭据。
+数据缺期、口径不符和晚于截止不触发提权。US-FEDWATCH 的 after_cutoff=true 只作线索，有截止前快照时在沙箱内
+用 --snapshot 回读。XA-IRON 必须检查选约、实取结算日和 missing，history 不得提为当期。
+"""
+
+
 def _build_cli_prompt(manifest: dict, work_dir: Path) -> str:
     python, missing = collection_runtime.collector_python()
     unavailable = f"未通过导入检查的模块有{'、'.join(missing)}。按来源指南回退，不自动安装软件。" if missing else ""
@@ -243,7 +272,7 @@ def _build_cli_prompt(manifest: dict, work_dir: Path) -> str:
     inactive = manifest.get("inactive_cn_policy") or "无"
     manifest_path = work_dir / HANDOFF_DIRNAME / "manifest.json"
     browser_steps = [
-        "所有直连请求、API、认证工具、普通 PDF/Excel 下载及复算留在工作区沙箱内。"
+        "直连请求、API、认证初采、普通 PDF/Excel 下载及复算留在工作区沙箱内。"
         "先保存候选，再逐项处理 browser_tasks、attempts 和时间缺口，另存补证结果，不能覆盖已有证据。",
         "macOS 上需要 Chrome/Playwright 时，首次启动前就单独为该浏览器命令申请沙箱外自动审核"
         "（shell 工具支持时使用 sandbox_permissions=require_escalated，说明来源、所需指标和临时目录）。"
@@ -268,7 +297,8 @@ def _build_cli_prompt(manifest: dict, work_dir: Path) -> str:
                   '22 项调查可用已保存的事前快照，缺样本与方法按各区规则处理。'
                   '中国社融信贷、资金市场、国债、汇率不变。严禁读取凭据或在报告中泄露认证信息。'
                   '跨资产用 xa_sources.py 内置富途/同花顺优先线路，核实交易日、收盘、realized_volatility 和时刻。'
-                  'XA-IRON 的同花顺候选仅备选，优先核对大商所公开日表。')
+                  'XA-IRON 的同花顺候选仅备选，优先核对大商所公开日表。'
+                  + _vendor_recovery(manifest, manifest_path, python))
         if "US-FEDWATCH" in manifest["expected_metrics"]:
             browser_steps.append(
                 '先核 vendor_sources.py 返回的富途下次会议完整分布。'
