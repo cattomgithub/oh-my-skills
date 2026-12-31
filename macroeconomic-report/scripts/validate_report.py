@@ -17,9 +17,11 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 if __package__:
+    from . import market_timing
     from . import report_record, policy_rules, us_calculate, cn_calculate, cn_rules, eu_calculate, eu_rules, legacy_report
     from . import jp_rules, global_rules, xa_iron, vendor_rules
 else:
+    import market_timing
     import cn_calculate
     import cn_rules
     import eu_calculate
@@ -118,12 +120,12 @@ def chart_caption_text(option):
             if not isinstance(item, dict) or item.get("show") is False or item.get("invisible") or item.get("ignore"):
                 continue
             if component == "title":
-                for field in ("text", "subtext"):
-                    if isinstance(item.get(field), str):
-                        yield item[field]
-                for field in ("link", "sublink"):
-                    if isinstance(item.get(field), str) and item[field].strip().startswith("#audit-"):
-                        yield item[field]
+                for label_key in ("text", "subtext"):
+                    if isinstance(item.get(label_key), str):
+                        yield item[label_key]
+                for label_key in ("link", "sublink"):
+                    if isinstance(item.get(label_key), str) and item[label_key].strip().startswith("#audit-"):
+                        yield item[label_key]
             if component in {"xAxis", "yAxis", "series"} and isinstance(item.get("name"), str):
                 yield item["name"]
             if component == "graphic":
@@ -605,6 +607,12 @@ class Validation:
                     else:
                         check(access == "free-anonymous", "declare free anonymous access")
                     quote = timestamp(tr.get("data-quoted"))
+                    try:
+                        market_timing.validate(tr.get("data-time-kind"), tr.get("data-time-source"), released,
+                                               quote, tr.get("data-exact"), lambda u: is_valid_public_url(u)[0]
+                                               and policy_rules.public_route(metric, u))
+                    except ValueError as exc:
+                        check(False, str(exc))
                     if tr.get("data-quote-precision"):
                         check(metric in eu_calculate.BONDS, "day precision only applies to European 10Y benchmarks")
                     if tr.get("data-quoted"):

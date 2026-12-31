@@ -22,9 +22,10 @@ from urllib.parse import urljoin, urlsplit
 from xml.etree import ElementTree as ET
 
 if __package__:
-    from . import jp_series, jp_supplement_releases
+    from . import market_timing, jp_series, jp_supplement_releases
     from . import eu_surveys, jp_calculate as calc, jp_rules as rules, jp_tables as t, policy_data, jp_surveys, us_calculate
 else:
+    import market_timing
     import jp_series
     import jp_supplement_releases
     import eu_surveys
@@ -655,6 +656,13 @@ class Reader:
                     code in self.codes or code == "JP-JGB10" and "XA-JP10" in self.codes):
                 self.issues["yields/"+code] = ("日债表末期 " + selected[-1]["period"]
                     + "，核查假期及下一营业日 09:30 公开情况，不以前值补齐")
+            # Regional frozen selections and XA use the same completed-day rule.
+            marks = getattr(self.args, "calendar", {}).get("XA-JP10", {}) if code == "JP-JGB10" else {}
+            due = market_timing.required(code, self.args.as_of, marks)
+            if self.args.manifest and selected and selected[-1]["period"] < due:
+                self.issues[code+"/lag"] = f"末期早于应核交易日 {due}，仅作历史"
+                for row in selected:
+                    row["role"] = "history"
             self.add(selected)
             if code == "JP-JGB10" and "XA-JP10" in self.codes:
                 self.add([dict(by_day[k], metric="XA-JP10") for k in dates[-self.n-10:]])
@@ -686,7 +694,13 @@ class Reader:
         # Prefer the BOJ bid on each available day. An older successful PDF
         # must not suppress fallback for a failed newer release.
         direct, gaps = {}, set()
-        for path, _, before in self.links(self.routes["fx"]):
+        index = self.links(self.routes["fx"])
+        if self.args.offline and any(u.startswith(BOJ) and re.search(r"/fx[0-9]{6}\.pdf$", u)
+                                     for u in self.args.files) and not any(
+                re.search(r"/fx[0-9]{6}\.pdf$", link) for link, _, _ in index):
+            self.issues["XA-USDJPY"] = "已给日银 PDF 但目录链接缺失，请保留日期与原 href 后回读，不切换 ECB"
+            return
+        for path, _, before in index:
             m = re.search(r"/fx(\d{6})\.pdf$", path)
             if not m:
                 continue
@@ -776,7 +790,8 @@ class Reader:
                 diff = us_calculate.calculate({"metric":"XA-SPREAD", "period":p,
                                                "XA-US10":a[p]["value"], "XA-JP10":b[p]["value"]})
                 self.add([t.obs("XA-SPREAD",p,diff["value"],"US-JP",diff["unit"],source_type="derived",
-                                inputs=[a[p]["id"],b[p]["id"]])])
+                                inputs=[a[p]["id"],b[p]["id"]],
+                                **({"role":"history"} if b[max(b)].get("role")=="history" else {}))])
             if a and b and max(a) != max(b):
                 self.issues["XA-SPREAD"] = "最新交易日不一致，保留共同日并披露缺口，不跨日填补"
 

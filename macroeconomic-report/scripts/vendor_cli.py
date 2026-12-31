@@ -62,18 +62,40 @@ class Client:
     def __init__(self):
         self.auth = {}
         self.evidence = {}
+        self.status = {}
+
+    def probe(self, name):
+        """Expose only bounded categories. A probe failure is not a logged-out account."""
+        if name not in COMMANDS:
+            raise ValueError("unknown provider")
+        if name not in self.status:
+            try:
+                reply = _run(name, ["auth", "status"])
+                raw = reply if isinstance(reply, dict) else {}
+                if name == "hithink-finance":
+                    flag = raw.get("connected")
+                else:
+                    token = raw.get("token")
+                    state = token.get("status") if isinstance(token,dict) else None
+                    flag = {"logged in":True, "not logged in":False}.get(state) if isinstance(state,str) else None
+                status = "ready" if flag is True else "not_logged_in" if flag is False else "unknown_response"
+            except Unavailable as exc:
+                status = {"RATE_LIMIT":"rate_limited", f"{name} unavailable":"unavailable",
+                          f"{name} not logged in":"not_logged_in",
+                          f"{name} timeout or launch failure":"launch_error"}.get(exc.args[0], "probe_failed")
+            self.status[name] = status
+            self.auth[name] = status == "ready"
+        return self.status[name]
+
+    def preflight(self):
+        return {name:self.probe(name) for name in COMMANDS}
 
     def get(self, name, command, *options):
         if command not in COMMANDS.get(name, set()):
             raise ValueError("unsupported read operation")
-        if name not in self.auth:
-            self.auth[name] = False
-            state = _run(name, ["auth", "status"])
-            if isinstance(state, dict):
-                self.auth[name] = (state.get("connected") is True if name == "hithink-finance"
-                                   else (state.get("token") or {}).get("status") == "logged in")
-        if not self.auth[name]:
-            raise Unavailable(name + " not logged in")
+        status = self.probe(name)
+        if status != "ready":
+            raise Unavailable(name + " " + status.replace("_"," "))
         args = command.split() + [str(v) for v in options]
         try:
             data = _run(name, args)

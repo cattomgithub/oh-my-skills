@@ -7,9 +7,10 @@ from hashlib import sha256
 from zoneinfo import ZoneInfo
 
 if __package__:
-    from . import global_rules, index_sessions, jp_sources as jp, policy_rules, validate_report as audit
+    from . import market_timing, global_rules, index_sessions, jp_sources as jp, policy_rules, validate_report as audit
     from .policy_tables import csv_rows
 else:
+    import market_timing
     import global_rules
     import index_sessions
     import jp_sources as jp
@@ -34,16 +35,18 @@ def read_times(path, allowed, cutoff):
         raise ValueError("oversized market timing file")
     digest = sha256(data).hexdigest()
     end = cutoff.astimezone(NY).date()
-    times = {}
+    times, alternatives = {}, {}
     for row in csv_rows(data):
-        if list(row) not in [TIME_FIELDS.split(","), (TIME_FIELDS + ",sha256").split(",")]:
+        extended = "time_kind" in row
+        suffix = ",time_kind,time_source" if extended else ""
+        if list(row) not in [(TIME_FIELDS + opt + suffix).split(",") for opt in ("",",sha256")]:
             raise ValueError("expected " + TIME_FIELDS)
         metric, series, period, url = key(row)
         day = date.fromisoformat(period)
         if "sha256" in row and not re.fullmatch("[0-9a-f]{64}", row["sha256"]):
             raise ValueError("invalid market edition digest")
         if (metric not in allowed or not series or not row["unit"] or period != day.isoformat()
-                or key(row) in times or not audit.is_valid_public_url(url)[0]
+                or not audit.is_valid_public_url(url)[0]
                 or not policy_rules.public_route(metric, url)):
             raise ValueError("duplicate, invalid or out-of-scope market time")
         if metric in audit.OAS and not global_rules.oas_first(end) <= day <= end:
@@ -55,8 +58,21 @@ def read_times(path, allowed, cutoff):
                 or quote and (quote.astimezone(zone).date() != day or quote > release)
                 or metric == "XA-JP10" and release < jp.earliest_jgb(day)):
             raise ValueError("invalid publication or quote time")
-        times[key(row)] = dict(value=jp.t.numeric(row["value"]), unit=row["unit"], quote=quote,
-                               release=release, digest=digest, edition=row.get("sha256"))
+        kind = market_timing.classification(release, row.get("time_kind"))
+        source = row.get("time_source",url)
+        if extended and (not row["time_kind"] or not audit.is_valid_public_url(source)[0]
+                         or not policy_rules.public_route(metric,source)):
+            raise ValueError("expected time evidence URL")
+        group = alternatives.setdefault(key(row), [])
+        point = dict(value=jp.t.numeric(row["value"]), unit=row["unit"], quote=quote,
+                     release=release, digest=digest, edition=row.get("sha256"), kind=kind, source=source)
+        if group and (not extended or point in group or any(
+                group[0][field] != point[field] for field in ("value","unit","quote","edition"))):
+            raise ValueError("duplicate or conflicting market evidence")
+        group.append(point)
+    for k, group in alternatives.items():
+        proofs = {(v["release"],v["kind"],v["source"]): v for v in group}
+        times[k] = proofs[market_timing.preferred(proofs)]
     if not times:
         raise ValueError("empty market timing file")
     return times
@@ -83,7 +99,8 @@ def annotate(row, times, matched, edition=None):
         if (checked["quote"] or release).astimezone(zone).isoformat()[:16] < earliest:
             return row
     matched.add(key(row))
-    out = dict(row, released=release.isoformat(), precision="instant", time_source=row["source"],
+    out = dict(row, released=release.isoformat(), precision=market_timing.KINDS[checked["kind"]],
+               time_kind=checked["kind"], time_source=checked["source"],
                time_review_sha256=checked["digest"])
     if checked["quote"] and not quote:
         out["quoted"] = checked["quote"].isoformat()
@@ -101,12 +118,13 @@ def time_review(rows, evidence):
     for r in rows:
         if not r.get("source") or r.get("source_type") == "derived":
             continue
-        if r.get("released") and r.get("precision") != "day":
+        if r.get("released") and r.get("precision") not in {"day","upper"}:
             continue
         record = {k: r.get(k, "") for k in TIME_FIELDS.split(",")}
         record["released"] = ""  # day upper bounds must not round-trip as observed timestamps
         if digest := edition(r, evidence):
             record["sha256"] = digest
+        record.update(time_kind="", time_source="")
         pending[key(r)] = record
     return list(pending.values())
 
@@ -208,7 +226,7 @@ def coverage(reader, rows):
                     last=days[-1] if days else None, gaps=list(gaps(days)),
                     current=next((r["period"] for r in series if r["role"] == "current"), None),
                     missing_releases=[r["period"] for r in series if not r.get("released")],
-                    day_bounds=[r["period"] for r in series if r.get("precision") == "day"])
+                    day_bounds=[r["period"] for r in series if r.get("precision") in {"day","upper"}])
         result[m] = info
         action = CHECKS.get(m)
         if m in audit.OAS:
@@ -230,7 +248,7 @@ def coverage(reader, rows):
         if info["gaps"]:
             reader.issues[m+"/gaps"] = f"有 {len(info['gaps'])} 段跨工作日间隔，核对休市和缺期，不跨断档连线"
         if info["day_bounds"]:
-            reader.issues[m+"/precision"] = "仅核到日期，日末上界不能用于日内判断"
+            reader.issues[m+"/precision"] = "仅核到日期或观测上界，不能用于日内判断"
         info["time_pending"] = bool(info["missing_releases"] or info["day_bounds"])
         if series:
             last = max(series, key=lambda r:r["period"])

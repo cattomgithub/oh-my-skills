@@ -537,6 +537,9 @@ class Reader:
                 self.issues[code] = f"latest component dates differ: {max(days_a)} / {max(days_b)}"
             for when in sorted(days_a & days_b)[-self.args.periods:]:
                 out = eu_calculate.calculate(code, levels[a, when], levels[b, when])
+                if out.get("released"):
+                    out["time_kind"] = xa_review.market_timing.derived_kind(
+                        [levels[a, when], levels[b, when]], datetime.fromisoformat)
                 needed.update(out["inputs"])
                 self.rows.append(dict(out, id=f"E{len(self.rows)+1}"))
         latest = {r["id"] for r in recent(list(levels.values()), self.args.periods)}

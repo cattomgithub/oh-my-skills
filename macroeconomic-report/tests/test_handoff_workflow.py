@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from test_codex_collect import AS_OF, _valid_handoff, _make_stub, codex_collect as cc, report_record
+from test_codex_collect import AS_OF, _deliver, _valid_handoff, _make_stub, codex_collect as cc, report_record
 
 
 class WorkflowTests(unittest.TestCase):
@@ -218,7 +218,15 @@ class WorkflowTests(unittest.TestCase):
             data["collector"]["channel"] = "codex-cli"
             if len(calls) == 1:
                 del data["rows"][0]["metric"]
-            target.write_text(json.dumps(data))
+            if len(calls) == 1:
+                # Invalid payload deliberately bypasses the producer, testing receiver validation.
+                from scripts import evidence_store as ev, collection_delivery as delivery
+                raw, index = ev.encode(data), ev.encode({"review":{}})
+                (target.parent/"candidate.json").write_bytes(raw)
+                (target.parent/"browser-checks.json").write_bytes(index)
+                target.write_text(json.dumps(delivery.receipt(target.parent.name,raw,index)))
+            else:
+                _deliver(target,data)
             return (0, '{"type":"item.completed","item":{"aggregated_output":"source authentication quota"}}',
                     "WARNING: Operation not permitted", "thread-A")
 
@@ -245,7 +253,7 @@ if "--version" in sys.argv:
 assert Path.cwd() == Path(sys.argv[sys.argv.index("-C")+1]) == Path({str(self.work / 'evidence')!r})
 target = Path(sys.argv[sys.argv.index("-o")+1])
 assert target.is_absolute() and not target.exists()
-target.write_text({json.dumps(self.payload)!r})
+_deliver(target,json.loads({json.dumps(self.payload)!r}))
 """)
         with patch.dict(os.environ, {"MACRO_CODEX_BIN": ""}):
             result = cc.detect_codex(path_env=str(self.work), bundled_path=fake)
@@ -284,7 +292,7 @@ target.write_text({json.dumps(self.payload)!r})
             if binary == "old":
                 return 2, "", "error: unexpected argument --effort", None
             self.payload["collector"]["channel"] = "codex-cli"
-            target.write_text(json.dumps(self.payload))
+            _deliver(target,self.payload)
             return 0, "", "", "thread-test"
 
         with patch.object(cc, "_probe_binary", return_value=(True, "new", "")), \

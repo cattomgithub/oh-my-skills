@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import logging
 import re
@@ -267,7 +268,7 @@ class Reader:
                 self.issues[m+"/lag"] = f"应核收盘 {expected}，候选仅至 {latest[m]}，只作历史"
                 latest[m] = None
         for m in self.codes:
-            required = xa_review.due(self.args.calendar.get(m, {}))
+            required = xa_review.market_timing.required(m, self.args.as_of, self.args.calendar.get(m, {}))
             if m in self.sessions and self.sessions[m] and m not in xa_markets.INDEXES:
                 local = self.args.as_of.astimezone(vendor_rules.MARKETS[m][3])
                 traded = [str(d) for d, state in self.sessions[m].items() if d < local.date() or
@@ -329,6 +330,7 @@ class Reader:
                 self.issues["XA-USDJPY/"+p] = "两条 ECB 汇率报价时点不一致，停止交叉复算"
             elif all(quotes) and all(part.get("released") for part in parts):
                 row["released"] = max((part["released"] for part in parts), key=audit.timestamp)
+                row["time_kind"] = xa_review.market_timing.derived_kind(parts, audit.timestamp)
                 row["quoted"] = parts[0]["quoted"]
 
         for m in sorted(self.wanted & PAIRS.keys()):
@@ -344,6 +346,8 @@ class Reader:
                 for k in ("released", "retrieved"):
                     if a[p].get(k) and b[p].get(k):
                         out[k] = max(a[p][k], b[p][k], key=audit.timestamp)
+                if out.get("released"):
+                    out["time_kind"] = xa_review.market_timing.derived_kind([a[p], b[p]], audit.timestamp)
                 levels[m][p] = out
                 components[ident(a[p])] = a[p]
                 components[ident(b[p])] = b[p]
@@ -386,7 +390,7 @@ class Reader:
                 if upper > self.args.as_of:
                     self.issues["XA-OIL/edition"] = "本版日表在截止后或同日时刻待核，请补截止前版本或实际公开时间"
                     continue
-                r = dict(r, released=upper.isoformat(), precision="day", time_source=r["source"])
+                r = dict(r, released=upper.isoformat(), precision="day", time_kind="day", time_source=r["source"])
             if r.get("released") and audit.timestamp(r["released"]) > self.args.as_of:
                 self.issues[r["metric"]+"/"+r["period"]] = "该版本实际公开晚于截止时间，已排除"
                 continue
@@ -414,6 +418,7 @@ class Reader:
         coverage = xa_review.coverage(self, rows)
         return dict(candidate_only=True, requested=sorted(self.wanted), as_of=self.args.as_of.isoformat(),
                     coverage=coverage, realized_volatility=volatility, time_review=xa_review.time_review(rows, self.evidence),
+                    provider_status=getattr(self.vendor, "status", {}),
                     vendor_evidence=self.vendor.evidence if self.vendor else {},
                     research=rules.research(self.wanted), comparisons=rules.market_comparisons(rows),
                     purpose=self.args.purpose, rows=rows, missing=missing, deferred={},

@@ -13,6 +13,8 @@
 
 ### 浏览器补证
 
+优先按[原件与交接协议](./evidence-protocol.md)使用 source_replay.py，一次一个来源，保留捕获记录和关闭浏览器后的离线结果。同来源成功或明确拒绝后，不再运行等价命令。下列旧入口仍可用于单源诊断和原件补录。
+
 1. 在 `$tmp/evidence` 下先执行普通命令。跨资产首轮加 `--no-browser`，全球首轮不带 `--browser`，富途 FedWatch 从 `vendor_sources.py` 的 `policy` 读取。直接下载优先，按原件地址和截止时间核对，初采与补证文件分开保存。
 2. 根据候选中的 `browser_tasks`、`attempts`、缺口与各来源必核项选择浏览器。**macOS 上，启动本机 Chrome 前单独为具体命令申请沙箱外自动审核**。说明目标机构、指标、证据目录和用途。不得把认证 CLI、整批采集或自定义下载脚本一起提权。只用隔离的临时配置，不复用个人浏览器。以下命令按实际冻结范围、期数和授权选用，示例中的 `$py` 是预检返回的路径，`$manifest` 是本轮清单绝对路径。
 
@@ -36,11 +38,13 @@ python3 "$collect" prepare --task "$task" --question "$question" \
   --scope "$scope" --lock "$lock" --work-dir "$tmp" \
   --window "$window" --topics "$topics"
 python3 "$collect" run --manifest "$tmp/codex-handoff/manifest.json" --lock "$lock"
+# 仅在本次 run 返回 completed 且退出码为 0 后执行
+python3 "$collect" validate --work-dir "$tmp" --replay
 ```
 
 有授权材料时在 `prepare` 末尾追加 `--user-materials "$file1" "$file2"`，按实际数量传入。避免将路径或凭据写入问题和补采要求。也可以直接执行 `run` 并传入与 `prepare` 相同的完整参数。脚本重算冻结摘要，按集合比较范围，拒绝重复编号、模式冲突和未授权专题。宿主保留原始摘要，签发前核对原约定。
 
-个人研究先按[认证取数流程](./vendor-research.md)运行 `vendor_sources.py --manifest`。认证原始行采用 secondary 和 personal-authorized，保留证据属性。工具无法使用时执行已指定的原始采集，不传凭据。一般用途不得调用认证渠道。
+个人研究在实际受托沙箱内先执行 `vendor_sources.py --manifest "$manifest" --preflight > auth.json`，再按[认证取数流程](./vendor-research.md)运行 `vendor_sources.py --manifest`。认证原始行采用 secondary 和 personal-authorized，保留证据属性。工具无法使用时执行已指定的原始采集，不传凭据。一般用途不得调用认证渠道。
 
 所有任务按[全球先行与跨资产流程](./global-research.md)运行 `xa_sources.py --manifest` 并加 `--no-browser`。含 GL 编号时另运行 `gl_sources.py --manifest`，动态来源按[浏览器补证](#浏览器补证)另采。按实际窗口指定 `--periods`，检查整条输入链。XA-IRON 读取大商所官网期货日表。隔离浏览器不可用时按[日行情流程](./global-research.md#铁矿石日行情)检查正常浏览器可见原表和回读文件。仅合并去重后的证据，切勿用程序运行时间填报发布时刻。
 
@@ -51,7 +55,8 @@ python3 "$collect" run --manifest "$tmp/codex-handoff/manifest.json" --lock "$lo
 **自宿主**。若宿主已经是 Codex 下的目标模型和强度，先执行上述 `prepare`，跳过 `run`，读取 `prompt-cli.md` 直接完成相同任务。将完整 JSON 放到独立候选文件，核实本次真实模型、强度、通道和采集时间。不要嵌套启动 Codex 或直接改写已验收的 `handoff.json`。
 
 ```sh
-python3 "$collect" validate --work-dir "$tmp" --input "$tmp/candidate.json" --render
+python3 "$collect" validate --work-dir "$tmp" --input "$tmp/evidence/ledger.json" --review review.json --render
+python3 "$collect" validate --work-dir "$tmp" --replay
 ```
 
 ## 3. 补采、复算与单文件恢复
@@ -83,8 +88,9 @@ python3 "$collect" import-desktop --work-dir "$tmp" --input "$returned_json"
 
 本地按照 [交接 Schema](./data-handoff.schema.json) 核查全部字段及类型，复用原报告的来源、日期、派生和覆盖率规则。行号最多 80 个 ASCII 字符。70 城本地证据通过校验后展开保存，已核验包不再依赖可变的源文件。预处理须能从台账复核最新值、前值、差额、方向与单位。风险除 `other` 外同步到 `flags` 并受[置信度上限](./analysis-framework.md#5-置信度评级标准)约束。图表候选引用同单位的非暂缺数值。主笔仍须回查原文和文字判断。
 
-脚本为每次 CLI 输出分配新文件，整包通过后才发布。失败不覆盖上一份已核验包。以**本次命令退出码及结果**判定本轮成功，不能把旧版 `completed` 作为本轮证明。成功后在 `$tmp/codex-handoff/` 使用以下文件。
+CLI 收到的是[短回执 Schema](./collection-receipt.schema.json)。每次尝试单独分配封存目录，按提示运行 seal，最终回复只传本次尝试编号、台账和证据索引摘要。宿主只认本次回执对应的不可变快照，重新校验后原子发布，拒绝以长 JSON 或旧文件替代。新增补采保留未改行证据，使用新预检与新记录名，执行同样的封存及回读。失败不覆盖上一份已核验包。以**本次命令退出码及结果**判定本轮成功，不能把旧版 `completed` 作为本轮证明。成功后在 `$tmp/codex-handoff/` 使用以下文件。
 
 - `audit-rows.html` 放入核验表的 tbody，`audit-disclosures.html` 与 `research-refs.html` 放在表外。研报的 `published_date` 写 `YYYY-MM-DD` 或带时区的真实发布时间，截止日当天必须填写具体时刻和时区。STEP 3 补充文献与 STEP 2 适用相同的日期、链接和隐私检查。
 - `preprocessing.md`（含定量预处理与 `public_research` 公开研报观点摘要）供 STEP 3 阅读，`validation-summary.json` 用于核对覆盖、评级、摘要与本轮变动。
+- `browser-checks.json` 绑定展开后的行号、指标、采集方式、回读输出和原件摘要。以 codex-handoff 目录的文件为准。records、原件、预检文件按 evidence 下相对路径一并保留，单独复制台账无法复核原件。普通 validate 对已发布包先查基线和绑定摘要，并核对四份渲染产物。--replay 额外重跑离线解析。原件与台账仍完好时可用 --render 修复渲染文件。补证未完成不等于自动回读通过。旧包仅能验证其已有记录，不能补造新协议的凭证。
 - `handoff.json` 是已核验的交接基线。过程文件、日志、原始证据、设备路径和会话编号均不进入 HTML。最终对话摘要如实披露执行模型、强度、通道和未核实项。

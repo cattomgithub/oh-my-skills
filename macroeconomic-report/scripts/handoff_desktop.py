@@ -417,7 +417,7 @@ housing_imports 必须为 []，逐行写入 rows。下列 {len(expected)} 个编
 
 - id 为唯一行号，1 至 80 个 ASCII 字母、数字、下划线或短横线，首字符为字母或数字。economy 按 metric 前缀填写，US 美国、CN 中国、EU 欧元区、UK 英国、JP 日本、GL 全球先行、XA 跨资产。
 - 十格依次取 id、economy、name、period、value、basis、status、agency、links、retrieved。period 按日 YYYY-MM-DD、月 YYYY-MM 或季 YYYYQn。数值 value 为一个含单位的十进制字符串，unit 另填同一单位，basis 说明口径和版本。
-- 时间含时区，如 YYYY-MM-DD HH:MM UTC+8。quoted 为实际报价，released 为该版可得时刻，前者不晚于后者。released 不晚于 asOf 与 retrieved，历史复盘不得使用后续修订。
+- 时间含时区，如 YYYY-MM-DD HH:MM UTC+8。quoted 为实际报价，released 为该版可得时刻，前者不晚于后者。released 不晚于 asOf 与 retrieved，历史复盘不得使用后续修订。行情原始行在 extra_attrs 保留 time-kind（release 实际发布、observed 同值已见上界、day 当地公开日末）和 time-source 公开链接。不用预定日程。滞后日债及依赖利差只作历史。
 - 原始行的 links 给出实际 HTTP(S) 原文及 label。source_type 取 public，具名转引取 secondary。access 默认 free-anonymous，专项授权按下文执行。不得填写私有链接或登录数据。
 - 自行计算填 source_type=derived、access=null，inputs 按公式顺序写原始行号，links 同序逐个链接 #audit-行号，released 为最晚分量可得时刻。额外属性如 series 写入 extra_attrs，如 [{{"name":"series","value":"RATE"}}]，不带 data- 前缀，属性值均为字符串。
 - 缺证时 status=missing、value=暂缺、released=null，basis 写至少四字具体原因，保留已知 period，无链接填 []。有缺失时 disclosures.missing_summary 至少 12 字，含「暂缺」「置信度」及影响。仅 US-OIS 和 XA-MOVE 无当期公开值时省略 current，改填 excluded_metrics，reason 含指标编号和至少四字原因。

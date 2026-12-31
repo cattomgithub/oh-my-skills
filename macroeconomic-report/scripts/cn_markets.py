@@ -506,7 +506,11 @@ if __name__ == "__main__":
     args = cli.parse_args()
     if args.as_of and (args.as_of.utcoffset() is None or args.source not in {"all","pmi"}):
         cli.error("--as-of needs a timezone and a PMI source")
-    if not args.output_dir.is_dir():
+    try:
+        args.output_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    except OSError:
+        cli.error("cannot create the evidence directory")
+    if args.output_dir.is_symlink() or not args.output_dir.is_dir():
         cli.error("use an existing temporary directory")
     pairs = {k: (getattr(args, k + "_url"), getattr(args, k + "_text")) for k in SECTORS}
     if any((url and not PRESS.fullmatch(url)) or (path and not url) for url, path in pairs.values()):

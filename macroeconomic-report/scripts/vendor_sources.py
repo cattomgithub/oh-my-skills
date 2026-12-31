@@ -386,6 +386,7 @@ def collect(client, wanted, cutoff, days=90, n=6, upcoming=14, news=True, event_
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--catalog", action="store_true")
+    p.add_argument("--preflight", action="store_true", help="only probe local CLI authentication")
     p.add_argument("--manifest", type=Path)
     p.add_argument("--purpose", choices=["general", "personal-education"])
     p.add_argument("--as-of")
@@ -422,11 +423,24 @@ def main():
         cutoff = validate_report.timestamp(args.as_of) if args.as_of else vendor_cli.now()
     if purpose != "personal-education" or not cutoff:
         p.error("requires personal-education and a zoned cutoff")
+    client = vendor_cli.Client()
+    if args.preflight:
+        if not args.manifest:
+            p.error("preflight requires a personal frozen manifest")
+        if __package__:
+            from . import collection_runtime
+        else:
+            import collection_runtime
+        status = client.preflight()
+        print(json.dumps(dict(task=manifest["task"], lock=manifest["lock"], providers=status,
+                              checked_at=vendor_cli.now().isoformat(), sandbox=collection_runtime.macos_sandbox())))
+        return 0 if all(s=="ready" for s in status.values()) else 2
     try:
-        result = collect(vendor_cli.Client(), wanted, cutoff, args.days, args.periods, args.upcoming,
+        result = collect(client, wanted, cutoff, args.days, args.periods, args.upcoming,
                          not args.no_news, args.event_map, args.snapshot)
     except ERRORS:
         p.error("invalid event map or survey snapshot")
+    result["provider_status"] = client.status
     if not args.manifest and not args.as_of:
         # Unfrozen diagnostics can attest only to what was seen by the end of this run.
         result["as_of"] = vendor_cli.now().isoformat()

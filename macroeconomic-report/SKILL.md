@@ -69,6 +69,7 @@ STEP 1 先问后做（范围/窗口/主题）
 开始取数前，必须读取以下参考文档：
 
 - [references/codex-data-pipeline.md](./references/codex-data-pipeline.md)
+- [原件保存、时间判定和短回执](./references/evidence-protocol.md)
 - [references/metric.md](./references/metric.md)
 - 本人研究先读[认证来源优先级和 ID 映射](./references/vendor-research.md)。
 - [references/data-sources-guide.md](./references/data-sources-guide.md)
@@ -82,7 +83,7 @@ STEP 1 先问后做（范围/窗口/主题）
 
 先按[执行权限与 CLI 探测](./references/codex-data-pipeline.md#1-执行权限与-cli-探测)运行 `codex_collect.py detect`，读回采集 Python、缺失依赖及宿主沙箱状态。Antigravity Desktop 先核实本轮委派命令能访问 Codex 和暂存目录，按需单次审核。直连、认证工具与文件下载在 Codex 工作区沙箱内执行。macOS 隔离 Chrome 首次启动前单独申请该浏览器命令的沙箱外审核。审核拒绝或仍受限时保留证据、记录原因并按来源回退，不重复启动。
 
-1. 宿主先执行 `python3 "<skill_dir>/scripts/validate_report.py" --catalog`，按已确认范围和 [HTML 契约](./references/html-report-contract.md) 确定 `report-scope`、必需核验项和关键项。本人日本区域及全球报告在首次冻结前将[十项日本研究补充](./references/jp-research.md#十项研究补充)加入 `supplements`，专题按需选取，保持日本 30 项分母。所有模式均保留全部 XA 编号，覆盖利率、利差、汇率、股票、商品、波动率与信用风险。按[取数前冻结任务](./references/report-workflow.md#取数前冻结任务)执行 `report_record.py freeze`，保留原问题、范围、任务编号和冻结摘要。按[委托规程](./references/codex-data-pipeline.md#2-初次采集与自宿主)运行 `codex_collect.py prepare` 和 `run --manifest`，传入窗口、专题和获准材料。自宿主也须先 prepare，再本地执行及校验，避免递归。委派使用 Approve for me，允许子代理、实时搜索、隔离浏览器及外部材料读取。仅在本轮校验成功后接收台账及定量预处理摘要。
+1. 宿主先执行 `python3 "<skill_dir>/scripts/validate_report.py" --catalog`，按已确认范围和 [HTML 契约](./references/html-report-contract.md) 确定 `report-scope`、必需核验项和关键项。本人日本区域及全球报告在首次冻结前将[十项日本研究补充](./references/jp-research.md#十项研究补充)加入 `supplements`，专题按需选取，保持日本 30 项分母。所有模式均保留全部 XA 编号，覆盖利率、利差、汇率、股票、商品、波动率与信用风险。按[取数前冻结任务](./references/report-workflow.md#取数前冻结任务)执行 `report_record.py freeze`，保留原问题、范围、任务编号和冻结摘要。按[委托规程](./references/codex-data-pipeline.md#2-初次采集与自宿主)运行 `codex_collect.py prepare` 和 `run --manifest`，传入窗口、专题和获准材料。自宿主也须先 prepare，再本地执行及校验，避免递归。委派使用 Approve for me，允许子代理、实时搜索、隔离浏览器及外部材料读取。受托进程先做认证状态预检。首次采集、补采按[原件协议](./references/evidence-protocol.md)在独立目录保存、回读并用 seal 封存完整候选，CLI 最终只回传短回执。宿主等待退出码 0 后运行 `codex_collect.py validate --work-dir "$tmp" --replay`，核对回执、台账、browser-checks.json、原件与行号，全部通过后接收台账和预处理摘要。已验收台账原地改动必须拒绝，修订走 supplement。
    - 本人 `personal-education` 先运行 [vendor_sources.py](./scripts/vendor_sources.py) `--manifest`，按 [ID 映射](./references/futu-calendar.tsv) 及 routes 选取首选、补充和回退。优先富途指定宏观项及 FedWatch，原渠道补字段或回退。股指和 VIX 由 xa_sources.py 优先查富途，沪深 300 优先同花顺，铁矿石大商所优先、同花顺备选。中国社融与信贷、资金市场、国债和汇率流程不变。以下原渠道规则继续适用于对应原件及缺项。
 2. 以下第 2–6 条为 `gpt-6.3-astra (xhigh)` 在 STEP 2 必须严格执行的取数与复算准则：政策类数据遵循[政策规范](./references/policy-data.md)，原表使用 [policy_data.py](./scripts/policy_data.py)。美国研究先读[美国取数流程](./references/us-research.md)，运行 [us_sources.py](./scripts/us_sources.py)，脚本失败转公开网页。按授权采集 [FedWatch](./scripts/fedwatch.py)、ISM 和房贷数据，按需使用 MPT。八项公布前预期尽可能查机构报告和其他公开网页，逐源列示。
    - 中国研究用 [cn_sources.py](./scripts/cn_sources.py) 的 `--catalog` 定位 80 个编号，按截止日选用适用的逆回购固定利率，常规中国当期 79 项。核查官方原文和七项公布前调查。海关直连失败先查原始 XLS，再查具名公开转引。用 [cn_markets.py](./scripts/cn_markets.py) 采集中间价（外汇局优先）、中国货币网、中债和标普全球公开稿。用 [cn_tma.py](./scripts/cn_tma.py) 优先采集 TMA 香港定盘，直连失败按[离岸人民币流程](./references/cn-research.md#离岸人民币)用浏览器核验官网，允许在本人授权范围内代为确认该公开行情页使用条款。按[中国研究流程](./references/cn-research.md)逐项回退，用 [cn_calculate.py](./scripts/cn_calculate.py) 复算同比、融资、逆回购和利差，用 [cn_housing.py](./scripts/cn_housing.py) 生成逐城分量及 70 城等权涨幅。降权不改变当期分母。

@@ -1,0 +1,11 @@
+{
+  "title": "STEP 2 sealed delivery receipt",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["attempt", "handoff_sha256", "browser_checks_sha256"],
+  "properties": {
+    "attempt": {"type": "string"},
+    "handoff_sha256": {"type": "string"},
+    "browser_checks_sha256": {"type": "string"}
+  }
+}

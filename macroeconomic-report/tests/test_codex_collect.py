@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import os
 import stat
 import sys
 import tempfile
@@ -17,7 +16,6 @@ if str(SCRIPTS) not in sys.path:
 import cn_calculate
 import codex_collect
 import report_record
-import validate_report
 
 
 AS_OF = "2026-12-28 18:00 UTC+8"
@@ -201,6 +199,15 @@ def _valid_handoff(task: str, scope: dict, *, extra_rows: list[dict] | None = No
     }
 
 
+def _deliver(target, data):
+    """Emulate the two files plus tiny receipt produced by a delegated model."""
+    import collection_delivery
+    work = target.parent.parent.parent
+    manifest = codex_collect._read_manifest(work / "codex-handoff/manifest.json")
+    receipt = collection_delivery.seal(work, target.parent.name, manifest, data, {})
+    target.write_text(json.dumps(receipt))
+
+
 def _make_stub(directory: Path, name: str, script_body: str) -> Path:
     path = directory / name
     help_stub = """import sys
@@ -208,7 +215,8 @@ if "--help" in sys.argv:
     print("--web-search --effort --output-schema --json --output-last-message --approve-for-me --subagents --approvals-reviewer")
     raise SystemExit(0)
 """
-    path.write_text("#!/usr/bin/env python3\n" + help_stub + script_body, encoding="utf-8")
+    loader = f"sys.path[:0] = [{str(SCRIPTS)!r}, {str(ROOT / 'tests')!r}]\nfrom test_codex_collect import _deliver\n"
+    path.write_text("#!/usr/bin/env python3\n" + help_stub + loader + script_body, encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
     return path
 
@@ -301,7 +309,7 @@ if "--version" in sys.argv:
     raise SystemExit(0)
 Path({str(args_log)!r}).write_text(json.dumps(sys.argv[1:]), encoding="utf-8")
 out_idx = sys.argv.index("-o") + 1
-Path(sys.argv[out_idx]).write_text(Path({str(payload_file)!r}).read_text(encoding="utf-8"), encoding="utf-8")
+_deliver(Path(sys.argv[out_idx]),json.loads(Path({str(payload_file)!r}).read_text(encoding="utf-8")))
 print(json.dumps({{"type": "thread.started", "thread_id": "thr-12345"}}))
 """,
             )
@@ -352,7 +360,7 @@ if "resume" not in sys.argv:
     print("temporary network reset", file=sys.stderr)
     raise SystemExit(1)
 out_idx = sys.argv.index("-o") + 1
-Path(sys.argv[out_idx]).write_text(Path({str(payload_file)!r}).read_text(encoding="utf-8"), encoding="utf-8")
+_deliver(Path(sys.argv[out_idx]),json.loads(Path({str(payload_file)!r}).read_text(encoding="utf-8")))
 print(json.dumps({{"type": "turn.completed"}}))
 """,
             )
@@ -397,11 +405,11 @@ if "--version" in sys.argv:
 stdin_text = sys.stdin.read()
 out_idx = sys.argv.index("-o") + 1
 if "resume" not in sys.argv:
-    Path(sys.argv[out_idx]).write_text(Path({str(bad_file)!r}).read_text(encoding="utf-8"), encoding="utf-8")
+    _deliver(Path(sys.argv[out_idx]),json.loads(Path({str(bad_file)!r}).read_text(encoding="utf-8")))
     print(json.dumps({{"type": "thread.started", "thread_id": "thr-repair"}}))
 else:
     Path({str(prompts_log)!r}).write_text(stdin_text, encoding="utf-8")
-    Path(sys.argv[out_idx]).write_text(Path({str(good_file)!r}).read_text(encoding="utf-8"), encoding="utf-8")
+    _deliver(Path(sys.argv[out_idx]),json.loads(Path({str(good_file)!r}).read_text(encoding="utf-8")))
     print(json.dumps({{"type": "turn.completed"}}))
 """,
             )
@@ -473,7 +481,7 @@ if "--version" in sys.argv:
 with Path({str(calls_log)!r}).open("a", encoding="utf-8") as f:
     f.write(json.dumps(sys.argv[1:]) + "\\n")
 out_idx = sys.argv.index("-o") + 1
-Path(sys.argv[out_idx]).write_text(Path({str(payload_file)!r}).read_text(encoding="utf-8"), encoding="utf-8")
+_deliver(Path(sys.argv[out_idx]),json.loads(Path({str(payload_file)!r}).read_text(encoding="utf-8")))
 print(json.dumps({{"type": "turn.completed"}}))
 """,
             )

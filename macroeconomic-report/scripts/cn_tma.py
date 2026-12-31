@@ -409,7 +409,11 @@ if __name__ == "__main__":
     cli.add_argument("--text", type=Path, help="offline UTF-8 visible page text")
     cli.add_argument("--retrieved", type=datetime.fromisoformat, help="original retrieval time with offset")
     args = cli.parse_args()
-    if not args.output_dir.is_dir():
+    try:
+        args.output_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    except OSError:
+        cli.error("cannot create the evidence directory")
+    if args.output_dir.is_symlink() or not args.output_dir.is_dir():
         cli.error("use an existing output directory")
     try:
         result = collect(args.output_dir, args.purpose, args.date, url=args.url, text=args.text,

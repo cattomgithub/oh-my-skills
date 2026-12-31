@@ -133,6 +133,8 @@ node "<kubai-icons-dir>/styles/line/export.mjs" \
 - 日本按[日本研究契约](./jp-research.md)核对 series、区域、季度版本、春斗轮次、调查冻结时刻及派生分量。日本 e-Stat 注册接口限定本人 personal-education，单条原始行仅链接该编号对应的公开统计表详情页，标 personal-authorized。Dashboard 仅用采集器返回的精确公开查询，标 free-anonymous。不得嵌入应用凭据或注册接口请求。日本十项补充须预先冻结，限 input 或 history。七项匿名工作簿先链接原件再链接版本目录。JP-ACTCAPEX 公开表 8 用同版两行 input 复算为 derived history。JP-ETF 的 current 使用相邻两个月末 ETF-BOOK 计算 ETF-BOOK-DECREASE，千日元，计划与实际成交额限 input。日本调查用 data-survey-grade="A" 或 "B"，只有 A 可计算预期差，同一日本日的调查和首发均须 data-exact="true"。日经 225 自动采集用本人 personal-education、personal-authorized、NK225 及东京收盘时刻。
 - 按[政策数据契约](./policy-data.md)冻结 `supplements` 和用途。例如 `"supplements":["XA-US5","XA-US30","XA-RVOL"]`。这些编号只可作为 input 或 history，逐项披露，不计核心分母。MPT 还需明确个人或教育用途和可见使用声明。原任务未选的专题不得事后加入。
 
+新委派的行情原始行保留 `data-time-kind`、`data-time-source`，区分 release、observed 和 day，时间证据见[原件协议](./evidence-protocol.md#证据索引与时间)。日末和已见报道仅证明上界，不能用于断言精确事件时刻。派生行保留分量引用。
+
 ### 3.3 台账与交互控件
 
 附录只有核验表的 `tbody` 存放数据，每行十个独立单元格，固定顺序为编号、经济体、指标名称、统计期、数值、口径说明、状态、发布机构、原始来源、检索时间戳。编号仅用 ASCII 字母、数字、下划线和短横线。渲染时完整闭合表格元素。来源、时间、状态与派生规则遵循[数据源指南](./data-sources-guide.md)。例为结构示意，勿照抄为事实。

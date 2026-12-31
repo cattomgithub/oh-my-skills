@@ -121,6 +121,8 @@ python3 -B scripts/gl_sources.py --manifest "$manifest" --metrics GL-PMI --perio
 
 ### 时间补证与相对表现
 
+行情可得性和最新适用日按[原件协议](./evidence-protocol.md#证据索引与时间)统一处理。旧表头仍可作为候选输入。新记录在最后追加 time_kind,time_source，输入多条独立证据时必须能对齐同样的数值、单位和版本。日银汇率的目录、原始 href 和带日期 PDF 必须一同保存。
+
 1. 逐项检查 `coverage` 的实际首尾、期数、`gaps`、`missing_releases` 和 `day_bounds`。跨工作日间隔先查市场日历。利差的 `input_last` 反映分量末日，异地休市不得跨日填平。OAS 的 `allowed_first`、`allowed_last` 只限定允许窗口，实际首尾可能更短。按 `browser_tasks` 查验原件。
 2. 核对日债下一营业日可得版本和日银当日汇率稿的真实公开时间。ECB 交叉两项须为同一报价时刻。WTI 按 EIA 表的 `edition_day` 判断该版是否可用，`next_edition` 只作预告。金银空白日查伦敦定价日历。经核实后可用 `--file URL FILE` 回读 [LBMA](https://www.lbma.org.uk/prices-and-data/lbma-precious-metal-prices) 或[世界黄金协会](https://www.gold.org/goldhub/data/gold-prices)同基准公开摘录。表头 `series,date,value`，序列用上表名称，后者仅限黄金。MOVE 按两个具名来源核对缺口，不能把仅有历史数据当作当期。
 3. 用 `--market-times FILE` 回读 UTF-8 CSV，表头 `metric,series,period,value,unit,source,quoted,released`，也支持末列追加 `sha256` 绑定原件。一行只补一条原始观测，按候选的编号、序列、交易日、数值、单位、实际原件 URL 匹配，OAS 用 bp。两个时刻须带时区，未查实报价时刻可留空，实际可得时刻必填。利差和交叉汇率补原始分量，禁止给派生值另填时间。核对不匹配、晚于截止或仅有日级上界的记录，未核准不得作日内证据。
