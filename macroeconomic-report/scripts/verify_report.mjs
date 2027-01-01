@@ -15,6 +15,8 @@ function operate(clickedId) {
   const require = (ok, label) => { if (!ok) throw Error(label); };
   const mandate = byId("report-mandate");
   const mandateVisible = () => !mandate || visible(mandate);
+  const panel = document.querySelector('[data-section="audit-trail"] > details[data-audit-panel]');
+  const summary = panel?.querySelector(":scope > summary");
   function check(predicate, label) {
     require(mandateVisible(), label + " report mandate hidden");
     const expected = new Set(rows.filter(predicate));
@@ -87,7 +89,13 @@ function operate(clickedId) {
     return null;
   }
   function exerciseControls() {
+    require(panel && !panel.open && visible(summary) && summary.textContent.trim() && mandateVisible()
+            && !visible(rows[0]) && rows.every(r => panel.contains(r)), "initial collapsed appendix");
+    summary.click();
+    require(panel.open && visible(rows[0]), "open appendix");
     check(() => true, "initial visibility");
+    summary.click();
+    require(!panel.open && !visible(rows[0]), "close appendix");
     for (const [i, key] of ["economy", "status"].entries()) {
       for (const value of new Set(rows.map(row => row.dataset[key]))) {
         set(i, value);
@@ -100,6 +108,14 @@ function operate(clickedId) {
     byId("auditResetBtn").click();
     check(() => true, "reset");
     checkText();
+    // A direct jump must work even if the appendix was manually collapsed.
+    const link = document.createElement("a");
+    link.href = "#" + rows[0].id;
+    panel.open = false;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    require(panel.open && visible(rows[0]), "reveal collapsed appendix on a row link");
     if (mandate) {
       require(mandate.textContent.trim(), "empty report mandate");
       require(!mandate.querySelector("[data-audit-row]"), "report mandate contains audit rows");
@@ -121,7 +137,9 @@ function operate(clickedId) {
     set(2, "__print_no_match__");
     check(() => false, "pre-print filters");
     const before = fields.map(f => f.value);
-    const snapshot = () => ({ mandate: mandateVisible(), shown: rows.filter(visible).length, values: fields.map(f => f.value) });
+    panel.open = false;
+    const snapshot = () => ({ mandate: mandateVisible(), open: panel.open,
+      shown: rows.filter(visible).length, values: fields.map(f => f.value) });
     window.printChecks = { before, count: rows.length };
     window.addEventListener("beforeprint", () => { window.printChecks.during = snapshot(); });
     window.addEventListener("afterprint", () => { window.printChecks.after = snapshot(); });
@@ -177,7 +195,10 @@ async function inspect(browser, openTab, html, width, offline) {
     }
     if (flow.error) throw Error(flow.error);
     if (!flow.citation) console.warn("[WARN] No citation to exercise");
-    const { stream } = await tab.call("Page.printToPDF", { transferMode: "ReturnAsStream" });
+    const { stream } = await tab.call("Page.printToPDF", {
+      transferMode: "ReturnAsStream", preferCSSPageSize: true
+    });
+    if (!stream) throw Error("empty print stream");
     if (stream) {
       try {
         if (proofDir) {
@@ -187,17 +208,34 @@ async function inspect(browser, openTab, html, width, offline) {
             chunks.push(Buffer.from(part.data, part.base64Encoded ? "base64" : "utf8"));
             if (part.eof) break;
           }
-          writeFileSync(resolve(proofDir, width + ".pdf"), Buffer.concat(chunks), { flag: "wx" });
+          const pdf = Buffer.concat(chunks);
+          if (!pdf.subarray(0, 5).equals(Buffer.from("%PDF-")) || !pdf.subarray(-128).includes("%%EOF")) {
+            throw Error("invalid PDF");
+          }
+          writeFileSync(resolve(proofDir, width + ".pdf"), pdf, { flag: "wx" });
+        } else {
+          const first = await tab.call("IO.read", { handle: stream, size: 16 });
+          if (!Buffer.from(first.data, first.base64Encoded ? "base64" : "utf8").subarray(0, 5).equals(Buffer.from("%PDF-"))) {
+            throw Error("empty PDF");
+          }
         }
       } finally {
         await tab.call("IO.close", { handle: stream });
       }
     }
     const state = await tab.evaluate(() => window.printChecks);
-    if (!state.during?.mandate || !state.after?.mandate || state.during?.shown !== state.count || state.after?.shown !== 0 ||
+    if (!state.during?.mandate || !state.after?.mandate || !state.during.open || state.after.open ||
+        state.during?.shown !== state.count || state.after?.shown !== 0 ||
         JSON.stringify(state.before) !== JSON.stringify(state.after?.values)) {
       throw Error("print visibility/restoration: " + JSON.stringify(state));
     }
+    const restored = await tab.evaluate(() => {
+      const panel = document.querySelector("[data-audit-panel]");
+      panel.open = true;
+      // A collapsed container alone would mask rows whose filter wasn't restored.
+      return [...document.querySelectorAll("[data-audit-row]")].every(row => row.hidden);
+    });
+    if (!restored) throw Error("print row filters not restored");
     console.log("[PASS]", width, offline ? "offline" : "normal", result.count, "charts, filters, print",
                 flow.citation ? "and citation" : "", flow.rows, "data rows" + (flow.mandate ? ", report mandate visible" : ""));
   } finally {

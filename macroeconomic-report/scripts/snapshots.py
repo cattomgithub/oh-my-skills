@@ -5,7 +5,9 @@ import argparse
 import csv
 import io
 import json
+import os
 import re
+import stat
 import sys
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
@@ -23,6 +25,14 @@ DEFAULT = Path.home() / "Library/Application Support/macroeconomic-report/snapsh
 SOURCES = {"bonds": cn.BOND_METRICS | {"CN-CREDIT"}, "watch": {"US-FEDWATCH"}, "calendar": cn_rules.SURVEYS,
            "poll": cn_rules.SURVEYS, "survey": cn_rules.SURVEYS, "csi": {"XA-CSI300"}, "jgb": market_timing.JGB, "dce": {xa_iron.METRIC}}
 LIMIT = 16_000_000
+
+
+class ArchiveAccessError(PermissionError):
+    """Host must resolve access before publishing a personal snapshot selection."""
+
+    def __init__(self, message, *, status="access_denied"):
+        super().__init__(message)
+        self.status = status
 
 
 def encode(record):
@@ -243,36 +253,90 @@ def jgb_rows(raw, cutoff):
     return list(points.values())
 
 
-def select(store, cutoff, wanted, directory):
-    """Materialize a private, frozen subset in evidence. Never read the live store on replay."""
-    if not store.is_dir():
-        return []
-    selected = []
-    for kind,codes in SOURCES.items():
-        if not codes & wanted or not (store/kind).is_dir():
+def archive_path(directory=None):
+    """Use the same location for inspection and first preparation."""
+    env = os.environ.get("MACRO_SNAPSHOT_DIR")
+    if directory is not None:
+        return Path(directory).expanduser(), "explicit"
+    return (Path(env).expanduser(), "environment") if env else (DEFAULT, "default")
+
+
+def _inventory(store, wanted):
+    # Path.is_dir() and glob() can both silently swallow a sandbox denial.
+    try:
+        mode = store.lstat().st_mode
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISDIR(mode):
+        raise ValueError("unsafe snapshot folder")
+    folders = {p.name: p for p in store.iterdir() if p.name in SOURCES}
+    files = {}
+    for kind, codes in SOURCES.items():
+        if not codes & wanted or kind not in folders:
             continue
-        if store.is_symlink() or (store/kind).is_symlink():
+        folder = folders[kind]
+        if not stat.S_ISDIR(folder.lstat().st_mode):
             raise ValueError("unsafe snapshot folder")
+        files[kind] = sorted(p for p in folder.iterdir() if p.suffix == ".json")
+    return files
+
+
+def preflight(directory=None):
+    """Check listings only, without reading any personal snapshot payload."""
+    store, source = archive_path(directory)
+    try:
+        files = _inventory(store, set().union(*SOURCES.values()))
+    except PermissionError:
+        return dict(status="access_denied", source=source, checked=None)
+    if files is None:
+        return dict(status="directory_missing", source=source, checked=0)
+    count = sum(map(len, files.values()))
+    return dict(status="accessible" if count else "accessible_but_empty", source=source, checked=count)
+
+
+def select(store, cutoff, wanted, directory, *, audit=None):
+    """Materialize a private, frozen subset in evidence. Never read the live store on replay."""
+    inventory = _inventory(store, wanted)
+    if audit is not None:
+        audit.update(status="directory_missing", cutoff=cutoff.isoformat(), checked=0,
+                     eligible=0, by_kind={}, excluded={})
+    if inventory is None:
+        return []
+    excluded = {}
+
+    def skip(reason, count=1):
+        excluded[reason] = excluded.get(reason, 0) + count
+
+    selected = []
+    selected_names = set()
+    for kind, files in inventory.items():
         candidates = []
-        for file in (store/kind).glob("*.json"):
-            if file.is_symlink() or not file.is_file() or file.stat().st_size > LIMIT:
+        for file in files:
+            info = file.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size > LIMIT:
                 raise ValueError("unsafe snapshot file")
             raw = file.read_bytes()
             if sha256(raw).hexdigest() != file.stem:
                 raise ValueError("snapshot digest mismatch")
             obj = json.loads(raw, object_pairs_hook=cn_calculate.unique)
             if zoned(obj["observed"]) > cutoff:
+                skip("after_cutoff")
                 continue
             _, data, seen = unpack(raw, cutoff, kind)
             if (cutoff-seen).days > (180 if kind in {"calendar", "poll", "survey"} else 45):
+                skip("stale")
                 continue
             if kind in {"survey","poll"} and data["metric"] not in wanted:
+                skip("outside_scope")
                 continue
             if kind=="watch" and data["policy"]["US-FEDWATCH"]["meeting"] < str(cutoff.astimezone(vendor_rules.NY).date()):
+                skip("past_meeting")
                 continue
             candidates.append((seen,file))
         # Preserve distinct survey vintages. Daily series only need recent observations here.
         limit = {"watch":1, "bonds":8, "calendar":180, "poll":500, "survey":500, "jgb":4, "csi":2, "dce":1}[kind]
+        if len(candidates) > limit:
+            skip("older_version", len(candidates) - limit)
         for seen,file in sorted(candidates,reverse=True)[:limit]:
             raw = file.read_bytes()
             if sha256(raw).hexdigest()!=file.stem:
@@ -293,16 +357,29 @@ def select(store, cutoff, wanted, directory):
                 raise ValueError("unsafe snapshot destination")
             name = f"{kind}-{sha256(raw).hexdigest()}.json"
             dest = directory/name
-            if dest.is_symlink():
-                raise ValueError("unsafe snapshot destination")
-            if dest.exists():
-                if dest.read_bytes() != raw:
-                    raise ValueError("different snapshot already present")
+            if name in selected_names:
+                skip("duplicate")
                 continue
-            with dest.open("xb") as f:
-                f.write(raw)
+            try:
+                with dest.open("xb") as f:
+                    f.write(raw)
+            except FileExistsError:
+                # A failed initial prepare may have staged valid bytes without a manifest.
+                # Include those again, never skip them or overwrite an unknown file.
+                info = dest.lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    raise ValueError("unsafe snapshot destination")
+                if info.st_size != len(raw) or dest.read_bytes() != raw:
+                    raise ValueError("different snapshot already present")
+            selected_names.add(name)
             selected.append(dict(kind=kind,file="snapshots/"+name,observed=seen.isoformat(),
                                  sha256=sha256(raw).hexdigest()))
+    if audit is not None:
+        count = sum(map(len, inventory.values()))
+        status = ("accessible_with_eligible_snapshots" if selected else
+                  "no_eligible_vintage" if count else "accessible_but_empty")
+        audit.update(status=status, checked=count, eligible=len(selected), excluded=excluded,
+                     by_kind={k: sum(x["kind"] == k for x in selected) for k in inventory})
     return selected
 
 

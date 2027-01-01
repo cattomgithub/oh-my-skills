@@ -58,6 +58,13 @@ def freeze(task, question, scope):
     )
     public_text(question)
     plan = {k: scope.get(k) for k in ("mode", "asOf")}
+    if "mandate" in scope:
+        if __package__:
+            from . import mandate
+        else:
+            import mandate
+        mandate.validate(scope)
+        plan["mandate"] = dict(scope["mandate"], version=2)
     if "purpose" in scope:
         require(scope["purpose"] in ("personal-education", "general"), "invalid purpose")
         plan["purpose"] = scope["purpose"]
@@ -205,7 +212,15 @@ def attach(raw, task, question, lock):
 
 
 def extract(raw):
-    record, editable = _unpack(raw, base_validation(raw))
+    original = base_validation(raw)
+    record, editable = _unpack(raw, original)
+    if original.archived_runtime:
+        # The old bytes have already passed their original digest check. Only
+        # replace the known runtime on the editable copy, never the archive.
+        previous = original.doc.ids["report-runtime"].raw().encode()
+        require(editable.count(previous) == 1, "ambiguous archived runtime")
+        current = (Path(__file__).resolve().parents[1] / "assets" / "report.js").read_bytes()
+        editable = editable.replace(previous, current, 1)
     if record.legacy:
         # The original and journal are verified above. Preserve the author's old
         # citations in the editable draft. Attaching it still requires current rules.
@@ -221,13 +236,22 @@ def extract(raw):
     return editable
 
 
-def deliver(raw, directory, name, expected_hash):
+def deliver(raw, directory, name, expected_hash, *, candidate=None):
     """Verify the accepted bytes and allocate a fresh name even under concurrent delivery."""
     require(digest(raw) == expected_hash, "file changed since acceptance")
-    record = read_record(raw, base_validation(raw))
-    require(not record.legacy, "extract and self-check an updated copy before delivery")
+    validation = base_validation(raw)
+    record = read_record(raw, validation)
+    require(not record.legacy and not validation.archived_runtime,
+            "extract and self-check an updated copy before delivery")
     base = Path(directory) / Path(name).name
     require(base.suffix == ".html", "expected an .html file name")
+    if __package__:
+        from . import report_acceptance
+    else:
+        import report_acceptance
+    require(candidate is not None, "provide the candidate path and run report_acceptance.py first")
+    for limitation in report_acceptance.verify(Path(candidate), expected_hash):
+        print(f"[WARN] Limited acceptance: {limitation}", file=sys.stderr)
     n = 1
     while True:
         dest = base if n == 1 else base.with_name(f"{base.stem}-{n}.html")
@@ -248,9 +272,10 @@ def main():
     edit = commands.add_parser("extract", help="extract an editable copy without changing the original")
     copy = commands.add_parser("deliver", help="save a new copy of the exact accepted HTML")
     for cmd in (freeze_cmd, bind):
-        cmd.add_argument("--task", required=True)
-        cmd.add_argument("--question", required=True)
-    bind.add_argument("--lock", required=True)
+        cmd.add_argument("--task", required=cmd is freeze_cmd)
+        cmd.add_argument("--question", required=cmd is freeze_cmd)
+    bind.add_argument("--lock")
+    bind.add_argument("--manifest", type=Path, help="take task, question and lock from the verified handoff")
     for cmd in (bind, edit, copy):
         cmd.add_argument("source", type=Path)
     for cmd in (bind, edit):
@@ -270,10 +295,37 @@ def main():
         if args.action == "deliver":
             # Keep stdout usable as the actual (possibly numbered) delivery path.
             with contextlib.redirect_stdout(sys.stderr):
-                dest = deliver(raw, args.dest.parent, args.dest.name, args.sha256)
+                dest = deliver(raw, args.dest.parent, args.dest.name, args.sha256, candidate=args.source)
             print(dest)
             return
         if args.action == "attach":
+            if args.manifest:
+                if __package__:
+                    from . import codex_collect as cc
+                else:
+                    import codex_collect as cc
+                plan = cc._read_manifest(args.manifest, published_only=True)
+                for key in ("task", "question", "lock"):
+                    require(getattr(args, key) in (None,plan[key]), f"{key} differs from manifest")
+                    setattr(args, key, plan[key])
+                directory = args.manifest.resolve().parent
+                has_index = (directory/"browser-checks.json").is_file()
+                baseline = cc._baseline(directory,plan,reparse=has_index)
+                require(has_index or (baseline or {}).get("collector",{}).get("channel")=="chatgpt-desktop",
+                        "missing bound collection evidence")
+                require(baseline and (directory/"validation-summary.json").is_file(),
+                        "attach needs an accepted handoff, not a restored ledger")
+                body = (directory/"audit-rows.html").read_bytes().strip()
+                expected = "\n".join(cc._render_row_html(r) for r in baseline["rows"]).encode()
+                require(body == expected and body in raw, "embed the verified audit rows unchanged")
+                verified = base_validation(raw)
+                require(len(verified.rows)==len(baseline["rows"]) and
+                        set(verified.scope.get("flags",[])) >= set(baseline["scope_snapshot"]["flags"]),
+                        "unverified audit additions or removed handoff risk flags")
+                require(["低","中","高"].index(verified.scope["confidence"]) <=
+                        ["低","中","高"].index(baseline["scope_snapshot"]["confidence"]),
+                        "do not raise confidence above the accepted ledger")
+            require(args.task and args.question and args.lock, "provide --manifest or the original task, question and lock")
             out = attach(raw, args.task, args.question, args.lock)
         else:
             out = extract(raw)

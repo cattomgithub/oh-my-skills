@@ -253,6 +253,46 @@ def require_preferred_time(row, attrs, related):
         raise ValueError(f"{row['id']}: use the strongest matching clock and its exact source")
 
 
+def ois_checks(root, paths, rows, cutoff, files, *, reparse):
+    """Bind the dedicated collector's index, every raw input, and the actual selected node."""
+    if __package__:
+        from . import us_ois
+    else:
+        import us_ois
+    sources = [p for p in paths if Path(p).name == us_ois.SUMMARY]
+    if not sources:
+        raise ValueError("US-OIS: include the collector us-ois.json in review.metrics files, even on failure")
+    observed, matches = [], {}
+    for source in sources:
+        record = read_json(read(root,source))
+        directory = local(root,source).parent
+        if (record.get("metric") != "US-OIS" or audit.timestamp(record.get("as_of")) != cutoff
+                or not record.get("attempts") or not 1 <= record.get("limit",0) <= 100):
+            raise ValueError("US-OIS: missing attempt or wrong collector cutoff")
+        for spec in record["files"]:
+            name = str(Path(source).parent / spec["file"])
+            files[name] = digest(read(root,name,32_000_000))
+            if files[name] != spec["sha256"]:
+                raise ValueError("US-OIS: source file changed")
+        if reparse:
+            rebuilt = us_ois.rebuild(directory,record,cutoff,record["limit"])
+            if any(record.get(k)!=v for k,v in rebuilt.items()):
+                raise ValueError("US-OIS: source replay mismatch")
+        observed.extend((source,r) for r in record["rows"])
+    if any(r["role"]=="current" for _,r in observed) and not any(r["role"]=="current" for r in rows):
+        raise ValueError("US-OIS: cannot silently exclude an available current node")
+    def core(r):
+        return {k:(sorted(v,key=lambda x:x["name"]) if k=="extra_attrs" else v)
+                for k,v in r.items() if k not in {"id","role"}}
+    for row in rows:
+        found=[src for src,pt in observed if (row["role"]!="current" or pt["role"]=="current")
+               and core(pt)==core(row)]
+        if not found:
+            raise ValueError("US-OIS: ledger node does not match saved source: "+row["id"])
+        matches[row["id"]]=sorted(found)
+    return matches
+
+
 def bind(manifest, handoff, root, review, *, strict=False, reparse=False):
     """Compile checks from the exact expanded rows, never transcribe the final row IDs."""
     if (
@@ -321,6 +361,8 @@ def bind(manifest, handoff, root, review, *, strict=False, reparse=False):
         if strict and personal and code in DYNAMIC and not by_code[code] and not item.get("note"):
             raise ValueError(f"{code}: missing evidence run or documented fallback")
         matches, clocks = {}, {}
+        if code=="US-OIS" and strict and manifest["scope"].get("mandate") and not manifest.get("restored_sha256"):
+            matches=ois_checks(root,item.get("files",[]),rows[code],cutoff,files,reparse=reparse)
         for r in rows[code]:
             rid = r["id"]
             if r["status"] == "missing":

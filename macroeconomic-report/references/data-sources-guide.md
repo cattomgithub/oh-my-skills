@@ -119,7 +119,7 @@
 | US-FOMC-MP1 US-FOMC-MP2 US-FOMC-SHOCK | [旧金山联储 USMPD](https://www.frbsf.org/research-and-insights/data-and-indicators/us-monetary-policy-event-study-database/) | MP1、MP2 取工作簿，综合冲击取第二幅图 CSV |
 | EU-ESTR EU-ESTR-DFR | [ECB €STR](https://www.ecb.europa.eu/stats/financial_markets_and_interest_rates/euro_short-term_rate/html/index.en.html) | 交易归属日的 €STR 与 DFR，利差以 bp 记录 |
 | EU-SMA-PATH EU-SMA-DIST | [ECB SMA](https://www.ecb.europa.eu/stats/ecb_surveys/sma/html/all-releases.en.html) | 同轮调查政策路径与两次会议的利率变动分布，结果日查历史日历 |
-| US-OIS | [DTCC](https://pddata.dtcc.com/)或具名公开研究、市场报价中的美元 SOFR OIS 远期节点 | 允许只有部分节点，接受明确日期或相对远期期限。优先会议间隔，取可核的最近未来节点作当期行，其他区间用 input。区分交易、报价、估值。记录已披露计息约定，缺失注明。不得用平价曲线或期货概率代填 |
+| US-OIS | [DTCC](https://pddata.dtcc.com/)或具名公开研究、市场报价中的美元 SOFR OIS 远期节点 | 运行[专用脚本](./us-ois.md)，单个节点可用。允许起止日、起息日与期限或相对远期期限。优先近期可核的相邻会议区间，其他节点用 input 或 history。区分单笔成交、报价、估值及日级时点。记录已披露计息约定，缺失注明。不得用平价曲线或期货概率代填 |
 
 OIS 保留来源时区和纽约日期，单位 `%`。按[美国取数流程](./us-research.md)标明 `data-series` 和远期区间，附录展示实取节点和缺失范围。FedWatch 分布不完整时标暂缺，不猜补概率。OIS、MOVE 按下文剔除规则处理。
 

@@ -51,3 +51,7 @@
 - 个人研究凡涉及上述动态指标，均需有对应捕获记录，或在 metrics 写明未启动的实际原因及补证路径。无可匹配记录的当期非认证实值须用 web、secondary、direct 或 file 附说明和真实留存件，不可将此类标成自动回读成功。结果里明确分列浏览器、文件、直连、转引和缺口。
 - 新委派的非暂缺行情原始行（XA 及日本、德意法基准券，包括 history、input）在 extra_attrs 写 time-kind 和 time-source 公开 URL。实际发布用 release，已见同值的时间上界用 observed，已证实公开日期的当地日末 23:59:59 用 day。实际报价另写 quoted。计划发布、最短延迟、抓取时间、文件修改时间不能证明发布。上界不得当成精确发布。相同观测按实际发布优先、最早已证上界其次，实际发布冲突或晚于已证上界时须回查。--market-times 在原列（可含 sha256）后支持追加 time_kind,time_source。派生时刻取最晚分量。
 - 休市和已到期日用统一的 calendar CSV（metric,period,state,source，state 为 closed 或 due）。已确认滞后、已过完整发布日但缺版的日债和受影响利差只作 history，当期缺证保留 missing，不从分母移除。未核实的空档列待办。日债以东京已结束的下一营业日判断，09:30 只是发布时间下限，额外假期按原日历补证。
+
+## SOFR 远期独立记录
+
+新任务中 US-OIS 由 [us_ois.py](./us-ois.md) 独立采集。保存每份原件和 us-ois.json，在 review.metrics 对应 files 登记该汇总及原件，不填入通用 capture 的 runs。seal 和 validate --replay 重新读取 ZIP 或具名摘录并核对选中的行、时点和文件摘要。没有合格当期成交时仍须保留真实来源尝试。可回读的当期节点不能静默剔除。旧版及单文件恢复不追补不存在的回执。

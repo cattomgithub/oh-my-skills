@@ -8,10 +8,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from report_samples import QUESTION, ROOT, TASK, report_record as rr, sample, scope, start
-from scripts import codex_collect, validate_report
+from scripts import codex_collect, report_acceptance, validate_report
 
 
 # Fixed value from a report made by the previous release. Collection manifests
@@ -54,6 +55,16 @@ class RecordTests(unittest.TestCase):
     def check(self, raw):
         return rr.read_record(raw, rr.base_validation(raw))
 
+    def no_browser(self, candidate, sha):
+        args = [str(candidate), "--sha256", sha]
+        with contextlib.redirect_stderr(io.StringIO()), patch.object(
+            report_acceptance.collection_runtime, "macos_sandbox", return_value="outside"
+        ), patch.object(
+            report_acceptance, "tools", return_value=(None, None, "missing-node")
+        ):
+            self.assertEqual(report_acceptance.main(["static", *args]), 0)
+            self.assertEqual(report_acceptance.main(["unavailable", *args, "--reason", "合成离线环境"]), 2)
+
     def cli(self, *args, script="report_record.py", expected=0, stdin=""):
         p = subprocess.run([sys.executable, "-B", ROOT / "scripts" / script, *args],
                            input=stdin, text=True, capture_output=True, timeout=15)
@@ -92,9 +103,13 @@ class RecordTests(unittest.TestCase):
         self.cli("extract", candidate, "-o", base, expected=1)
         self.assertEqual(base.read_bytes(), self.base)
         sha = hashlib.sha256(self.bound).hexdigest()
+        self.cli("deliver", candidate, "--sha256", sha, "--dest", dest, expected=1)
+        self.assertFalse(dest.exists())
+        self.no_browser(candidate, sha)
         self.assertEqual(self.cli("deliver", candidate, "--sha256", sha, "--dest", dest), str(dest))
         self.assertEqual(dest.read_bytes(), self.bound)
-        self.assertEqual(set(self.directory.iterdir()), {base, candidate, editable, dest})
+        self.assertEqual(set(self.directory.iterdir()), {base, candidate, editable, dest,
+                                                         self.directory / ".report-acceptance"})
 
     def test_frozen_task_ignores_only_mutable_research_results(self):
         self.assertEqual(rr.freeze(TASK, QUESTION, dict(scope(), flags=[], confidence="中")), ORIGINAL_LOCK)
@@ -163,7 +178,13 @@ class RecordTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             rr.deliver(self.bound, self.directory, "report.txt", sha)
         self.assertEqual(list(self.directory.iterdir()), [dest])
-        new = rr.deliver(self.bound, self.directory, dest.name, sha)
+        candidate = self.directory / "accepted.html"
+        candidate.write_bytes(self.bound)
+        with self.assertRaisesRegex(ValueError, "report_acceptance"):
+            rr.deliver(self.bound, self.directory, dest.name, sha)
+        self.no_browser(candidate, sha)
+        with contextlib.redirect_stderr(io.StringIO()):
+            new = rr.deliver(self.bound, self.directory, dest.name, sha, candidate=candidate)
         self.assertEqual(new.name, "report-2.html")
         self.assertEqual(new.read_bytes(), self.bound)
         self.assertEqual(dest.read_bytes(), b"old report")

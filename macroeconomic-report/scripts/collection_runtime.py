@@ -74,6 +74,28 @@ def macos_sandbox():
     return {0: "outside", 1: "inside"}.get(result, "unknown")
 
 
+def host_review():
+    """Report outer-host constraints without opening Codex configuration or credentials."""
+    sandbox = macos_sandbox()
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    config = home / "config.toml"
+    try:
+        config.stat()
+    except FileNotFoundError:
+        state = "absent"
+    except PermissionError:
+        state = "access_denied"
+    except OSError:
+        state = "unknown"
+    else:
+        state = "readable" if os.access(config, os.R_OK) else "access_denied"
+    return {
+        "sandbox": sandbox,
+        "config_access": state,
+        "antigravity_review_required": sandbox in {"inside", "unknown"} or state == "access_denied",
+    }
+
+
 class BrowserUnavailable(ValueError):
     """Failure before navigation. No publisher response has been observed."""
 

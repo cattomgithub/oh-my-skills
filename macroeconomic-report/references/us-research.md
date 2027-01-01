@@ -36,7 +36,7 @@ python3 scripts/us_sources.py fomc --period 2026-12-09 --output-dir "$tmp"
 - CME 直连仅在明确的 HTTP/2 协议错误下尝试一次标准 HTTPS 兼容连接。遇到登录、验证码、拒绝或缺表时停止当前路径，保留错误类型。用获准的普通浏览器读 Current 可见表，离线执行 `fedwatch.py --personal-education --as-of "$iso_cutoff" --current-file "$current_file"`。含独立目标单元格的可访问性快照可自动核档，纯文本必须另传 `--expected-ranges` 和完整有序档位，包括零概率尾档。排除截止后快照，缺档不得和另一份分布拼接。
 
 - 先用 FOMC 日历确认下一次会议。CME 原表第四格为报价纽约日期，`data-quoted` 取解析结果 quoted，`data-released` 另核实际可得时间。不能用脚本处理时刻证明历史可得。所有档位使用同版同一快照，`data-meeting` 为 YYYY-MM-DD，`data-series` 为该档（如 425-450bp），`data-ranges` 为完整有序清单，空格分隔，保留首尾零概率档。解析结果的 policy_range 表示政策现行区间，modal_range 表示市场概率最高的区间。后者作台账 current，并列取较低档，其他为 input。单位 %。不混入前日列或其他会议，不自行倒推或归一化。
-- US-OIS 接受单个可核远期节点。用 `data-series="SOFR"`、`data-quoted` 和 `%`，列真实 `data-start`、`data-end` 或公告明确的 `data-tenor="1Mx3M"`（一个月后起息、期限三个月，可用 D/W/M/Y）。两个形式二选一。不从模糊的单一期限猜日期。附录表外写可见 `<p data-ois-coverage>`，逐次列实取节点、来源快照、未覆盖会议或区间。只说明可证方向，不补点、不跨缺口连线。仅有历史行时也说明当期缺口。无当期值按[报告契约](./html-report-contract.md)记录剔除。
+- US-OIS 按[专用采集与回读](./us-ois.md)运行 us_ois.py。接受单个有证据的远期成交、具名报价或机构估值。以纽约报价日、series=SOFR、method、百分数入账。区间可用起止日、明确相对远期期限或起息日与期限。优先保留准确 quoted，原件只披露报价日时使用 quote-precision=day 与可得上界。附录表外写可见 data-ois-coverage，说明实取期限、口径和缺口。无可核当期节点才按[报告契约](./html-report-contract.md)披露剔除。平价推导另用 US-OIS-FWD。
 
 ## 派生计算
 

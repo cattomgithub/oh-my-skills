@@ -9,7 +9,11 @@ check="$skill_dir/scripts/validate_report.py"
 
 ## 取数前冻结任务
 
-为每个新任务生成唯一的 `task`，例如 `uuid.uuid4().hex`。将用户原问题、观察窗口、重点与材料边界概括成可在报告中展示的单行 `question`，不含网址、文件路径、会话或凭据。用 [report-scope](./html-report-contract.md#32-取数前锁定范围) 的 JSON 作为 `scope`，事先确定截止时点、范围、关键项、[专题补充和用途](./policy-data.md)。
+新任务优先用 [report_start.py](../scripts/report_start.py) 一次完成环境探测和准备。示例见 [Skill 入口](../SKILL.md)。指定 --work-dir 时传工作区外尚不存在的目录。默认使用本机独占暂存目录。宿主保留命令返回的 question、task、manifest 路径、lock 及 context_sha256。预检发现外层权限受限时按[委派规程](./codex-data-pipeline.md)单独审核。不要靠忽略 stderr 的目录列表判定归档为空。
+
+新版 scope.mandate 记录观察类型、起止日、专题、公开 URL 和本地材料的内容摘要。时间戳在 asOf 中。仅在本机清单中保留本地路径。清单另绑定实际初次选中的快照、材料和预检信息。相同目录重试沿用原始集合，补采不能换材料。旧清单、旧报告按原冻结规则回读，缺失的信息不可凭空补写。手工旧版调用如需最新约束，先用上述入口构建新版 scope。
+
+维护旧入口时为每个新任务生成唯一的 `task`，例如 `uuid.uuid4().hex`。将用户原问题、观察窗口、重点与材料边界概括成可在报告中展示的单行 `question`，不含网址、文件路径、会话或凭据。用 [report-scope](./html-report-contract.md#32-取数前锁定范围) 的 JSON 作为 `scope`，事先确定截止时点、范围、关键项、[专题补充和用途](./policy-data.md)。
 
 ```sh
 lock=$(printf '%s' "$scope" | python3 "$tool" freeze --task "$task" --question "$question")
@@ -22,20 +26,36 @@ lock=$(printf '%s' "$scope" | python3 "$tool" freeze --task "$task" --question "
 用 `python3 "$check" "$base"` 检查工作稿。主笔完成[证据自检](./data-sources-guide.md#证据自检)与[论证自检](./analysis-framework.md#论证自检)，同步修订图文、评级和[判断与证据绑定](./html-report-contract.md#判断与证据绑定)。将自检后的工作稿与取数前保存的任务相核对。
 
 ```sh
-python3 "$tool" attach "$base" --task "$task" --question "$question" --lock "$lock" -o "$candidate"
+python3 "$tool" attach "$base" --manifest "$manifest" --lock "$lock" -o "$candidate"
 ```
+
+正式委派走 --manifest，检查当前清单、回读索引、原样内联的 audit-rows.html、风险标志和评级。仅恢复已有报告且本轮没有新交接包时用 --task "$task" --question "$question" --lock "$lock" 代替 --manifest 与 --lock。无需重复拼接原文。
 
 `attach` 检查冻结摘要、支持性证据及其依赖，自动写入原问题和内容摘要。工作稿通过基础校验后仍须执行此步。需要修改时回到工作稿，更新后用新的输出路径生成候选文件。
 
 ## 技术验收与交付
 
-按 [STEP 6](../SKILL.md) 对 `$candidate` 执行静态、交互与视觉验收。使用验收前记录的**完整文件** SHA-256，不能以冻结摘要或 HTML 中的内容摘要代替。文件有变动时重新自检、生成候选文件并验收。检查失败时先解决问题，无法完成的项目按 STEP 6 说明原因和限制。
+在当前候选上记录文件 SHA-256。每条命令各自执行。下列变量取绝对路径，$taste 是本机受信任的 design-taste-frontend 目录。
 
 ```sh
-python3 "$tool" deliver "$candidate" --sha256 "$file_sha" --dest "$final_path"
+accept="$skill_dir/scripts/report_acceptance.py"
+file_sha=$(shasum -a 256 "$candidate" | awk '{print $1}')
+python3 -B "$accept" static "$candidate" --sha256 "$file_sha"
+python3 -B "$accept" interactive "$candidate" --sha256 "$file_sha" --skill-dir "$taste"
+python3 -B "$accept" visual "$candidate" --sha256 "$file_sha" --skill-dir "$taste"
 ```
 
-使用脚本返回的实际路径交付。脚本复查候选文件并独占创建 `.html`，重名时自动追加序号，写入后逐字节读回。读回成功再清理临时目录。
+macOS 在首次运行 interactive 和 visual 前为各自完整命令分别申请一次沙箱外审核，不提前启动 Chrome。交互验收实际操作附录开合、筛选、隐藏行引用与打印恢复。视觉验收核对五档视口，按返回路径打开 overview.jpg、story.jpg 和需复核的各档截图，检查阅读宽度、标题、图表、引用、折叠附录入口与可访问性。出现严重错误用 review --reject --note 记录，修改工作稿并重新验收。目视核查通过后填写真实结论。
+
+```sh
+python3 -B "$accept" review "$candidate" --sha256 "$file_sha" --note "$visual_findings"
+python3 -B "$accept" status "$candidate" --sha256 "$file_sha"
+python3 -B "$tool" deliver "$candidate" --sha256 "$file_sha" --dest "$final_path"
+```
+
+- 只在 status 的 ready 为 true 时签发。收据和证据存于候选同级 .report-acceptance/摘要，改稿需重新 attach 和完整验收。旧报告通过 extract 升级已知的旧交互脚本，保留原件。
+- 退出 1 表示失败。保留本轮原件、日志及工作稿，按错误修复，连续两次同因且无新证据停止该路径。退出 2 仅按程序确认的断网降级或依赖缺失处理，交付时逐项说明。确实缺少环境时执行 `python3 -B "$accept" unavailable "$candidate" --sha256 "$file_sha" --skill-dir "$taste" --reason "$reason"`，外层审核明确被拒才附加 --review-denied。不得将已发生的失败改成未运行。无法运行视觉轨道时不做虚假 review。
+- 脚本独占写入，以实际返回路径为准。读回成功前不得清理。成功后按个人留存约定保留需要复盘的本机交接包和原件，清理仅限本次独占暂存区。仅保留 HTML 可恢复正文和台账，不能恢复原件及采集凭证。不得把原件或会话记录提交到仓库。
 
 ## 恢复已有报告
 

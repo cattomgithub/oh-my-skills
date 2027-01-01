@@ -23,6 +23,22 @@
 "$py" -B "$scripts/snapshots.py" --personal-education --retain-surveys "$tmp" --store "$store"
 ```
 
+## 首次冻结前的可见性检查
+
+个人研究优先使用 `report_start.py`。需要单独排查时运行 `codex_collect.py detect`，自定义目录追加 `--snapshot-dir "$store"`。按显式目录、`MACRO_SNAPSHOT_DIR`、个人默认目录的顺序选择。预检只列目录，不能凭文件数判断适用性。禁止屏蔽目录访问错误后统一按无快照处理。
+
+核对首次准备结果的 `snapshot_preflight` 和 `snapshot_count`。准备时 `checked` 是本次涉及类别的文件数，`eligible` 与 `by_kind` 记录入选数，`excluded` 记录晚于截止、过期、范围外、已过会议、旧版和重复等原因。无合格项也应保留检查结果。
+
+| 状态 | 处理 |
+|---|---|
+| `accessible` | 能列出目录。仅探测阶段使用，下一步按清单和截止日筛选。 |
+| `accessible_with_eligible_snapshots` | 可读且入选。按清单逐批回读。 |
+| `accessible_but_empty`、`no_eligible_vintage` | 所查类别为空或没有合格版本。沿用标准来源，保留缺口。 |
+| `directory_missing` | 核实目录和宿主环境。若在受限的 Antigravity 中看不到预期存档，在首次冻结前审核本次准备命令。自定义目录不存在时修正路径。 |
+| `access_denied` | 停止首次准备，未生成清单。只为本次命令申请一次审核。仍被拒时保留现场并说明受限范围。 |
+
+旧任务即使入选数为零也不重新扫描。首次冻结后发现漏选时，在新目录另建任务，保留原截止，核实历史时点后再使用。不得覆盖原清单或修改既有快照。
+
 ## 本轮委派
 
 1. 在 `prepare` 上使用 `--snapshot-dir "$store"` 或使用默认目录。仅读取冻结范围内且在截止前已经保存的快照，复制到本轮 `evidence/snapshots`。摘要写入 manifest.snapshots。重新执行同一清单及离线回读不依赖外部归档目录。旧材料只作历史，不得把到期的会议、曲线或过时交易日当作最新。

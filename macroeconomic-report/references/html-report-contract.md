@@ -110,7 +110,7 @@ node "<kubai-icons-dir>/styles/line/export.mjs" \
 
 ### 3.1 单文件骨架
 
-用 HTML5 doctype、`<html lang="zh-CN">`、UTF-8、`<meta name="viewport" content="width=device-width, initial-scale=1.0">` 和非空标题。正文按顺序各出现一次 `data-section="abstract"`、`data-section="report-body"`、`data-section="audit-trail"`，三者互不嵌套且默认可见。附录不得折叠或初始筛除行。页尾使用可见 `<footer data-disclaimer>`，含“免责声明”和不少于 15 字的说明。清除文字、属性及 JSON 中的双花括号标记及未完成模板词。生成内容时转义 HTML 文本与属性；JSON 用严格序列化（Python 设置 `allow_nan=False`，把小于号编码为 `\u003c`），不得拼接用户输入为可执行代码。
+用 HTML5 doctype、`<html lang="zh-CN">`、UTF-8、`<meta name="viewport" content="width=device-width, initial-scale=1.0">` 和非空标题。正文按顺序各出现一次 `data-section="abstract"`、`data-section="report-body"`、`data-section="audit-trail"`，三者互不嵌套。摘要、正文、核验附录标题、任务声明和免责声明始终可见。附录内部由脚本生成折叠控件，初始收起。页尾使用可见 `<footer data-disclaimer>`，含“免责声明”和不少于 15 字的说明。清除文字、属性及 JSON 中的双花括号标记及未完成模板词。生成内容时转义 HTML 文本与属性。JSON 用严格序列化（Python 设置 `allow_nan=False`，把小于号编码为 `\u003c`），不得拼接用户输入为可执行代码。
 
 ### 3.2 取数前锁定范围
 
@@ -120,6 +120,7 @@ node "<kubai-icons-dir>/styles/line/export.mjs" \
 {"mode":"region","regions":["US","CN"],"asOf":"2026-12-28 18:00 UTC+8","critical":["US-COREPCE","CN-CPI"],"flags":["partial"],"confidence":"中"}
 ```
 
+- 新任务从本轮 manifest.scope 复制范围，保留完整 mandate，按实际结果补 flags 和 confidence。上方旧版示例仅说明基础字段。比较结论采用[可复算片段](./research-checks.md)，核对图题、正文、离线摘要和图中起止日期。
 - `global` 覆盖 [metric.md](./metric.md) 末列的所有常规编号，不带子集。区域模式 `region` 只填非空 `regions` 数组，取这些经济体常规编号。专题模式 `topic` 只填非空 `metrics` 编号数组，按用户的专题确定。CN-INFRAEX 和 CN-TREASURY 只在 topic.metrics 明确选择时计入当期，常规中国 77 项、全球 239 项。全部模式自动检索所有 XA 项。先运行 `python3 "<skill_dir>/scripts/validate_report.py" --catalog`，不可事后删掉难以取数的指标。
 - 冻结时按 `asOf` 对应的北京日期划分固定利率制度。2026-11-02 以前 `CN-ON` 不计当期，自该日起 `CN-REPO7` 不计当期。适用的利率仍须核验。非适用的编号不填当期行、不标为当期关键项、不使用 `data-excluded-metric`，在附录说明制度切换。若专题明确选择非当期编号，须以 `history` 行列出对应历史或缺证原因。
 - 仅 `US-OIS` 和 `XA-MOVE` 可因公开渠道未取到当期值而剔除。保留冻结计划，附录表外逐项写可见说明，例如 `<p data-excluded-metric="US-OIS">US-OIS 已查公开曲线，仅有平价报价，剔除当期远期路径。</p>`。按实际查询记录来源、时间、原因，不写当期行，不计入分母。保留查到的历史行。有一个有效当期点即保留该项，注明覆盖限制，不能同时声明剔除。被指定为关键项时，缺证仍限制评级。
@@ -136,6 +137,10 @@ node "<kubai-icons-dir>/styles/line/export.mjs" \
 新委派的行情原始行保留 `data-time-kind`、`data-time-source`，区分 release、observed 和 day，时间证据见[原件协议](./evidence-protocol.md#证据索引与时间)。日末和已见报道仅证明上界，不能用于断言精确事件时刻。派生行保留分量引用。
 
 ### 3.3 台账与交互控件
+
+附录使用有稳定 ID 的普通 `<section id="sec-audit" data-section="audit-trail">`，在一级子节点写 `<h2>指标数据与出处核验附录</h2>`。主笔按原样放入披露、筛选控件、表格和参考研报。所有行都保留在 HTML 中，勿预先隐藏、筛除或再包一层折叠标签。将打印按钮置于附录之外，免责声明作为附录的同级元素。
+
+[report.js](../assets/report.js) 在浏览器中把附录增强为原生 `details[data-audit-panel]`，标题、总行数和展开入口组成 `summary`，可用鼠标或键盘开合。附录初始收起，禁用脚本时全部内容仍可读。目录链接到 `#sec-audit` 会展开，关键字或筛选改变时保持展开。链接定位被筛除的分量行时自动解除筛选、滚动并高亮。手动收起再展开保留当前筛选。
 
 附录只有核验表的 `tbody` 存放数据，每行十个独立单元格，固定顺序为编号、经济体、指标名称、统计期、数值、口径说明、状态、发布机构、原始来源、检索时间戳。编号仅用 ASCII 字母、数字、下划线和短横线。渲染时完整闭合表格元素。来源、时间、状态与派生规则遵循[数据源指南](./data-sources-guide.md)。例为结构示意，勿照抄为事实。
 
@@ -185,7 +190,9 @@ node "<kubai-icons-dir>/styles/line/export.mjs" \
 
 将 [assets/report.js](../assets/report.js) **原文内联**在两个 JSON 脚本和全部控件之后、`</body>` 之前的 `<script id="report-runtime">` 内，不要引用本地外部文件。脚本处理精确筛选、重置、引用跳转、高亮、逐图降级、组联动、重绘及打印前后保存恢复。为 `.is-highlighted` 设置清晰可见的高亮，保留 `[hidden] { display: none !important; }`。静态摘要独立保存在 HTML 中，即使 JSON 损坏也能显示。
 
-先运行静态校验，再按 [SKILL.md](../SKILL.md) 做截图和浏览器交互验收。确认打印预览为全量行，打印后原筛选恢复。脚本检查打印事件和可见性，图中文字是否裁切、PDF 的实际分页与色彩仍需目视确认。静态校验无法证明来源内容真实、叙述准确或主题范围选择合理。
+按 [交付规则](./report-workflow.md#技术验收与交付) 对同一 SHA-256 执行 [report_acceptance.py](../scripts/report_acceptance.py) 的四个阶段。先做 `static`，再分别做 `interactive` 和 `visual`。读取本轮视觉结果中的 `overview.jpg` 与 `story.jpg`，检查桌面和手机的折叠标题、行数提示、正文和图表是否裁切，最后用 `review --note` 记录目视结果。需修正时用 `review --reject --note`，保留失败现场。静态校验无法证明来源内容真实、叙述准确或主题范围选择合理。
+
+浏览器交互覆盖初始收起、展开、目标被筛除的引用跳转、断网摘要、在线渲染和实际打印。打印前自动展开并重置筛选，打印后恢复原筛选及折叠状态。交互失败的版本不能签发，截图通过也不例外。旧的已绑定单文件可只读验证，`report_record.py extract` 在工作副本中升级已知旧交互脚本，保留原 HTML。
 
 ### 打印样式最低要求
 
@@ -194,11 +201,15 @@ node "<kubai-icons-dir>/styles/line/export.mjs" \
   @page { size: A4 portrait; margin: 12mm; }
   body { background: #FFFFFF !important; color: #111827 !important; }
   nav, .no-print, .audit-controls { display: none !important; }
-  figure, table, tr, blockquote { break-inside: avoid; }
+  figure, tr, blockquote { break-inside: avoid; }
+  table { break-inside: auto; }
+  thead { display: table-header-group; }
   a { color: inherit; text-decoration: none; }
   svg { animation: none !important; transition: none !important; }
 }
 ```
+
+表格在一层普通可滚动容器中呈现，打印时应取消容器的限高、滚动及表头粘滞。禁止把整张附录表设为不可分页。达到 1,000 行时，交互脚本会自动追加 A3 横向、固定十列宽度、8pt、适度内边距和长字换行的专用样式。Chrome 验收优先使用 CSS 指定的纸张。不得缩减证据行数、删去图表或屏蔽打印错误来获得通过。
 
 ## 判断与证据绑定
 

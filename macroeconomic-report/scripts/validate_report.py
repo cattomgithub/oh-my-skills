@@ -39,6 +39,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SECTIONS = ["abstract", "report-body", "audit-trail"]
 CDN = "https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"
 STATUS = {"verified": "已核验", "preliminary": "初值", "revised": "修订值", "missing": "暂缺"}
+# Support read-only verification of existing single-file reports after the
+# introduction of the collapsible appendix. New drafts use assets/report.js.
+ARCHIVED_RUNTIME = "f34a98872b8e65654530683e1b24ebcbc080989d35c3aa09dc4b73122baff600"
 VOID = set("area base br col embed hr img input link meta param source track wbr".split())
 EMPTY = {"", "—", "-", "--", "暂缺", "N/A", "null", "None", "NaN"}
 TOKEN = re.compile(r"\{\{[^{}]*\}\}|(?<![a-zA-Z0-9_])(?:PLACEHOLDER|TBD|TODO)(?![a-zA-Z0-9_])")
@@ -569,7 +572,7 @@ class Validation:
                         check(tr.get("data-source") == "derived", "ECB cross requires linked inputs")
                 if tr.get("data-source") == "derived":
                     inputs = tr.get("data-inputs").split()
-                    check((metric in FORMULAS or metric in BASKETS or metric == "US-RETAIL"
+                    check((metric in FORMULAS or metric in BASKETS or metric in {"US-RETAIL","US-OIS-FWD"}
                            or (metric == "US-ISSUE" and tr.get("data-role") == "input")
                            or (metric in {"US-REV1", "US-REV2", "XA-USDJPY"} and tr.get("data-role") != "input")
                            or metric in policy_rules.CALCULATED or metric in cn_rules.CALCULATED
@@ -617,7 +620,8 @@ class Validation:
                     except ValueError as exc:
                         check(False, str(exc))
                     if tr.get("data-quote-precision"):
-                        check(metric in eu_calculate.BONDS, "day precision only applies to European 10Y benchmarks")
+                        check(metric in eu_calculate.BONDS or metric=="US-OIS" and tr.get("data-quote-precision")=="day",
+                              "day precision only applies to European bonds or documented OIS dates")
                     if tr.get("data-quoted"):
                         check(quote and released and quote <= released, "quote time must precede availability")
                     # Spreads, crosses and realized volatility bind their day to
@@ -699,6 +703,16 @@ class Validation:
                                  f"{inactive}: include the requested history or disclose its absence")
         if mode != "topic" and not self.prior_catalogue:
             expected -= cn_rules.TOPIC_ONLY
+        if "mandate" in plan:
+            if __package__:
+                from . import mandate
+            else:
+                import mandate
+            try:
+                mandate.validate(plan)
+            except (ValueError,TypeError,KeyError) as e:
+                self.log("FAIL","Mandate",str(e))
+                return
         critical = names("critical", expected)
         flags = names("flags", {"conflict", "stale", "divergent", "offline-limited", "partial", "estimated"})
         current = {}
@@ -769,6 +783,21 @@ class Validation:
             maximum = 1
         else:
             maximum = 2
+        if plan.get("mandate",{}).get("kind")=="annual":
+            if __package__:
+                from . import report_claims
+            else:
+                import report_claims
+            self.history_coverage = report_claims.annual_history(self.rows,plan["mandate"])
+            spans = set(self.history_coverage["both_halves"])
+            print(f"[INFO] AnnualCoverage: {self.history_coverage['quarter_metrics']}, both halves {len(spans)}")
+            if not spans:
+                maximum = 0
+                self.require(any("data-missing-disclosure" in n.attrs and not n.hidden()
+                    and n.within(self.sections["audit-trail"]) and "截面" in n.text()
+                    for n in self.doc.nodes),"AnnualCoverage","only a snapshot, disclose 截面 in appendix")
+            elif critical and not spans & critical:
+                maximum = min(maximum,1)
         rating = plan.get("confidence")
         self.require(rating in ["低", "中", "高"][:maximum + 1], "Confidence",
                      f"rating cannot exceed {['低', '中', '高'][maximum]}")
@@ -881,18 +910,36 @@ class Validation:
                 start, end = r.node.get("data-start"), r.node.get("data-end")
                 tenor = r.node.get("data-tenor")
                 quoted = timestamp(r.node.get("data-quoted"))
-                if not self.require(quoted and r.period == quoted.astimezone(ny).date().isoformat(),
-                                    "MarketPricing", f"{r.key}: OIS needs matching quote date and timestamp"):
+                term = r.node.get("data-term")
+                coarse = r.node.get("data-quote-precision") == "day"
+                method = r.node.get("data-method")
+                valid_day = (coarse and not quoted and method in {"quote","estimate","trade"}
+                             and r.node.get("data-time-kind") and r.node.get("data-time-source")
+                             and policy_rules.full_date(r.period)
+                             and r.period <= r.released.astimezone(ny).date().isoformat())
+                if not self.require(valid_day or not coarse and quoted and
+                                    r.period == quoted.astimezone(ny).date().isoformat(),
+                                    "MarketPricing", f"{r.key}: OIS needs matching quote date and timestamp or day evidence"):
                     continue
-                day = quoted.astimezone(ny).date()
+                day = date.fromisoformat(r.period)
                 try:
-                    interval = (not tenor and day < date.fromisoformat(start) < date.fromisoformat(end))
                     if tenor:
-                        interval = (not start and not end and
+                        interval = (not start and not end and not term and
                                     re.fullmatch(r"[1-9]\d*[DWMY]x[1-9]\d*[DWMY]", tenor))
+                    elif term:
+                        interval = not end and day < date.fromisoformat(start) and re.fullmatch(r"[1-9]\d*[DWMY]", term)
+                    else:
+                        interval = day < date.fromisoformat(start) < date.fromisoformat(end)
+                    if start and r.node.get("data-role") in {"","current"} and self.as_of:
+                        interval = interval and date.fromisoformat(start) > self.as_of.astimezone(ny).date()
                 except ValueError:
                     interval = False
-                node = (quoted, series.upper().removeprefix("USD-"), start, end, tenor)
+                if self.scope.get("mandate") or method:
+                    self.require(method in {"trade","quote","estimate"} and
+                                 (method!="estimate" or r.node.get("data-role")!="current" or
+                                  "estimated" in self.scope.get("flags",[])),
+                                 "MarketPricing", f"{r.key}: disclose OIS method and flag current estimates")
+                node = (quoted or r.period, series.upper().removeprefix("USD-"), start, end, tenor, term, method)
                 self.require(interval and node[1] == "SOFR" and node not in ois_nodes,
                              "MarketPricing", f"{r.key}: OIS needs a benchmark and forward dates or tenor")
                 ois_nodes.add(node)
@@ -980,6 +1027,13 @@ class Validation:
                       and row.number == actual.number - survey.number
                       and row.node.get("data-source") == "derived"
                       and row.released == actual.released, "invalid surprise")
+            return
+        if row.metric=="US-OIS-FWD":
+            if __package__:
+                from . import ois_curve
+            else:
+                import ois_curve
+            ois_curve.validate_derived(row,sources,check)
             return
         if row.metric in jp_rules.calc.FORMULAS and row.node.get("data-source") == "derived":
             jp_rules.derived(row, sources, check)
@@ -1211,12 +1265,15 @@ class Validation:
                 needed = {"all"} | {tr.get(attr) for tr in doc.by_tag["tr"] if "data-audit-row" in tr.attrs}
                 self.require(needed <= values, "Interactions", f"{key} missing options {sorted(needed - values)}")
         runtime = doc.ids.get("report-runtime")
+        script_text = runtime.raw().replace("\r\n", "\n").strip() if runtime else ""
+        self.archived_runtime = report_record.digest(script_text.encode()) == ARCHIVED_RUNTIME
         before_runtime = set(doc.nodes[:doc.nodes.index(runtime)]) if runtime else set()
         dependencies = [n for n in doc.nodes if n.get("id") in CONTROLS or n.get("src") == CDN
                         or n.get("id") in {"report-chart-data", "report-scope"} or "data-audit-row" in n.attrs]
         self.require(runtime and runtime.tag == "script" and not runtime.get("src") and runtime.ancestor("body")
                      and runtime.get("type") in {"", "text/javascript", "application/javascript"}
-                     and runtime.raw().replace("\r\n", "\n").strip() == (ROOT / "assets" / "report.js").read_text(encoding="utf-8").strip()
+                     and (script_text == (ROOT / "assets" / "report.js").read_text(encoding="utf-8").strip()
+                          or (self.archived_runtime and report_record.has_record(doc)))
                      and before_runtime.issuperset(dependencies),
                      "Interactions", "inline assets/report.js at end of body after controls, data and ECharts")
         return True
@@ -1484,6 +1541,12 @@ class Validation:
             self.audit()
             self.coverage()
             self.charts()
+            if "mandate" in self.scope and not self.fails:
+                if __package__:
+                    from . import report_claims
+                else:
+                    import report_claims
+                report_claims.audit(self,self.payload("report-chart-data").get("charts",[]))
             self.quality_checks()
 
 

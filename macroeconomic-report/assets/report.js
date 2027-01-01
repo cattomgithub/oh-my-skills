@@ -7,6 +7,69 @@
   const search = byId("auditSearchInput");
   const count = byId("auditVisibleCount");
   const fields = [economy, status, search];
+  const trail = document.querySelector('[data-section="audit-trail"]');
+
+  // Progressive enhancement keeps the full ledger readable without JavaScript.
+  // Preserve the report mandate outside the disclosure, including while filtering.
+  const panel = document.createElement("details");
+  panel.setAttribute("data-audit-panel", "");
+  const summary = document.createElement("summary");
+  const title = trail.querySelector(":scope > h2") || document.createElement("h2");
+  if (!title.textContent.trim()) title.textContent = "指标数据与出处核验附录";
+  const total = document.createElement("span");
+  total.textContent = rows.length.toLocaleString("zh-CN") + " 条记录";
+  summary.append(title, total);
+  panel.append(summary);
+  for (const child of [...trail.childNodes]) {
+    if (child.nodeType === 1 && child.matches("#report-mandate, [data-disclaimer], script, style")) continue;
+    panel.append(child);
+  }
+  trail.insertBefore(panel, trail.querySelector(":scope > [data-disclaimer]"));
+  const auditStyle = document.createElement("style");
+  auditStyle.textContent = `
+    [data-audit-panel] > summary {
+      display: flex; flex-wrap: wrap; gap: .5em 1em; align-items: baseline;
+      cursor: pointer; padding-block: .85em; list-style: none; text-align: start;
+    }
+    [data-audit-panel] > summary::-webkit-details-marker { display: none; }
+    [data-audit-panel] > summary > h2 { margin: 0; font-size: 1.2em; }
+    [data-audit-panel] > summary > span { font-size: .875em; font-variant-numeric: tabular-nums; }
+    [data-audit-panel] > summary::after { content: "展开"; margin-inline-start: auto; text-decoration: underline; }
+    [data-audit-panel][open] > summary::after { content: "收起"; }
+    [data-audit-panel] > summary:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+    @media print {
+      [data-audit-panel] > summary::after { display: none; }
+      [data-audit-panel], [data-audit-panel] > [data-audit-scroll] {
+        overflow: visible !important; max-height: none !important; break-inside: auto !important;
+      }
+    }`;
+  // Size only long ledgers for landscape printing. Do not constrain the entire
+  // table to a single page, even when the author's body tables are kept together.
+  const table = rows[0]?.closest("table");
+  if (table) {
+    table.setAttribute("data-audit-table", "");
+    if (table.parentElement !== panel) table.parentElement.setAttribute("data-audit-scroll", "");
+  }
+  if (rows.length >= 1000) {
+    const widths = [14, 5, 11, 8, 8, 17, 6, 10, 9, 12];
+    auditStyle.textContent += `
+      @media print {
+        @page { size: A3 landscape; margin: 9mm; }
+        [data-audit-panel] [data-audit-scroll] { max-height: none !important; overflow: visible !important; }
+        [data-audit-panel] table[data-audit-table] {
+          width: 100%; min-width: 0; table-layout: fixed; font-size: 8pt;
+          line-height: 1.2; break-inside: auto !important;
+        }
+        [data-audit-table] thead { display: table-header-group; }
+        [data-audit-table] tr { break-inside: avoid; }
+        [data-audit-panel] [data-audit-table] :is(th, td) {
+          padding: 1.2pt 2pt; overflow-wrap: anywhere; white-space: normal;
+        }
+        [data-audit-table] th { position: static; }
+        ${widths.map((w, i) => `[data-audit-table] th:nth-child(${i + 1}) {width:${w}%}`).join("\n")}
+      }`;
+  }
+  document.head.append(auditStyle);
 
   function filter() {
     let total = 0;
@@ -24,28 +87,39 @@
     fields.forEach((field, i) => { field.value = values[i]; });
     filter();
   }
-  economy.addEventListener("change", filter);
-  status.addEventListener("change", filter);
-  search.addEventListener("input", filter);
+  function revealMatches() {
+    panel.open = true;
+    filter();
+  }
+  economy.addEventListener("change", revealMatches);
+  status.addEventListener("change", revealMatches);
+  search.addEventListener("input", revealMatches);
   byId("auditResetBtn").addEventListener("click", () => restore());
   restore();
 
   const highlights = new WeakMap();
-  document.addEventListener("click", event => {
-    const link = event.target.closest('a[href^="#audit-"]');
-    if (!link) return;
-    const target = byId(link.getAttribute("href").slice(1));
-    if (!target || !rows.includes(target)) return;
-    event.preventDefault();
-    if (target.hidden) restore();
-    target.scrollIntoView({
+  function revealTarget(target) {
+    if (!target || !(target === trail || panel.contains(target))) return false;
+    panel.open = true;
+    const row = target.closest("[data-audit-row]");
+    if (row?.hidden) restore();
+    if (!row) return false;
+    row.scrollIntoView({
       behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
       block: "center"
     });
-    clearTimeout(highlights.get(target));
-    target.classList.add("is-highlighted");
-    highlights.set(target, setTimeout(() => target.classList.remove("is-highlighted"), 2200));
+    clearTimeout(highlights.get(row));
+    row.classList.add("is-highlighted");
+    highlights.set(row, setTimeout(() => row.classList.remove("is-highlighted"), 2200));
+    return true;
+  }
+  document.addEventListener("click", event => {
+    const link = event.target.closest('a[href^="#"]');
+    if (link && revealTarget(byId(link.hash.slice(1)))) event.preventDefault();
   });
+  const followHash = () => revealTarget(byId(location.hash.slice(1)));
+  window.addEventListener("hashchange", followHash);
+  followHash();
 
   const charts = new Map();
   const groups = new Set();
@@ -90,13 +164,15 @@
   window.addEventListener("resize", resize);
   let saved = null;
   window.addEventListener("beforeprint", () => {
-    saved ??= fields.map(field => field.value);
+    saved ??= { open: panel.open, values: fields.map(field => field.value) };
+    panel.open = true;
     restore();
     resize();
   });
   window.addEventListener("afterprint", () => {
     if (!saved) return;
-    restore(saved);
+    restore(saved.values);
+    panel.open = saved.open;
     saved = null;
     resize();
   });

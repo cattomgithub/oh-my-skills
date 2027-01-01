@@ -30,12 +30,16 @@ class RuntimeTests(unittest.TestCase):
     def test_preflight_never_starts_playwright(self):
         with patch.object(codex_collect, "detect_codex", return_value={"found": True}), \
              patch.object(runtime, "macos_sandbox", return_value="inside"), \
+             patch.object(codex_collect.snapshots, "preflight", return_value={"status": "access_denied"}), \
              patch.object(runtime, "collector_python", return_value=("/project/env/python", ("xlrd",))), \
              patch.object(runtime, "isolated_chrome", side_effect=AssertionError), \
              contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(codex_collect.main(["detect"]), 0)
-            self.assertEqual(json.loads(out.getvalue()), dict(found=True, host_macos_sandbox="inside",
-                             collector_python="/project/env/python", missing_modules=["xlrd"]))
+            result = json.loads(out.getvalue())
+            self.assertTrue(result.pop("host_review")["antigravity_review_required"])
+            self.assertEqual(result, dict(found=True, host_macos_sandbox="inside",
+                             collector_python="/project/env/python", missing_modules=["xlrd"],
+                             snapshot_preflight={"status": "access_denied"}))
 
     def test_prefer_complete_environment_and_fall_back(self):
         with tempfile.TemporaryDirectory() as root:

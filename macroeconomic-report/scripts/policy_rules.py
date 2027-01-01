@@ -25,7 +25,7 @@ SPREADS = {
     "US-EFFR-IORB": ("US-EFFR", "US-IORB"),
 }
 MPT = {"US-MPT-PATH", "US-MPT-RISK"}
-EXTRAS = MPT | {"US-SME-GAP", "US-SOFR-DISP", "US-EFFR-DISP", "US-FOMC-REACTION",
+EXTRAS = MPT | {"US-OIS-FWD", "US-SME-GAP", "US-SOFR-DISP", "US-EFFR-DISP", "US-FOMC-REACTION",
                 "EU-SMA-ESTR", "XA-US5", "XA-US30", "XA-RVOL"} | jp_rules.SUPPLEMENTS.keys()
 EVENTS = {"US-FOMC-MP1", "US-FOMC-MP2", "US-FOMC-SHOCK", "US-FOMC-REACTION"}
 PATHS = {"US-SME-PATH", "EU-SMA-PATH", "EU-SMA-ESTR", "US-SME-GAP"}
@@ -177,7 +177,7 @@ def audit(report, timestamp):
     for r in report.rows.values():
         m, n = r.metric, r.node
         # JP month/quarter observations are checked in jp_rules.check_row.
-        if (r.status == "missing" or m in jp_rules.SUPPLEMENTS
+        if (r.status == "missing" or m=="US-OIS-FWD" or m in jp_rules.SUPPLEMENTS
                 or m not in (EXTRAS | EVENTS | PATHS | DISTS | LEVELS | {"US-DOTS"})):
             continue
         def check(ok, message):

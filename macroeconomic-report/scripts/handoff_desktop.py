@@ -291,7 +291,7 @@ def _policy(codes: set[str]):
                "series 为单档如 425-450bp，ranges 为空格分隔的连续完整档位。各档 Now 概率用 %，保留零概率，"
                "最大概率档作 current，并列取较低档。")
     if "US-OIS" in codes:
-        yield ("US-OIS 用纽约报价日、quoted、series=SOFR、%，远期节点仅填起止日 start 和 end 或明确 tenor 如 1Mx3M。"
+        yield ("US-OIS 用纽约报价日、series=SOFR、%、method=trade/quote/estimate，估值为当期时加 estimated。远期节点三选一，起止日 start 和 end、明确 tenor 如 1Mx3M、起息 start 和期限 term 如 3M。优先 quoted，仅有报价日则留空并写 quote-precision=day、time-kind 和 time-source。"
                "有实取节点，含历史节点，须在 ois_coverage 写明节点及缺口，至少 8 字。")
     if codes & (policy_rules.LEVELS | {"US-SOFR-DISP", "US-EFFR-DISP"}):
         yield ("美欧资金利率以实际适用日入账，series=RATE，单位 %。纽约联储 SOFR、EFFR 和 ECB €STR 的结果于观察日后公布。"
@@ -343,6 +343,8 @@ def build_prompt(manifest: dict, *, instructions: str = "", baseline: dict | Non
     task = {k: manifest.get(k) for k in ("question", "window", "topics")}
     frozen = ("mode", "asOf", "purpose", "regions", "metrics", "critical", "supplements")
     task.update(task_id=manifest["task"], scope={k: scope[k] for k in frozen if k in scope})
+    if scope.get("mandate"):
+        task["research_window"] = {k:scope["mandate"][k] for k in ("kind","start","end","references")}
     if instructions:
         task["instructions"] = instructions
     expected = set(manifest["expected_metrics"])
@@ -428,7 +430,7 @@ housing_imports 必须为 []，逐行写入 rows。下列 {len(expected)} 个编
 
 ## 定量预处理
 
-- coverage_notes 说明核验数及分母。仅计算未剔除的当期项。{CONFIDENCE_RULES}data_risks 中除 other 外的 flag 全部同步到 scope_snapshot.flags。
+- coverage_notes 说明核验数及分母。逐条记录未引用的指定网址及未采用原因。年度需要前后半年可比观测。只有截面时评低，在 missing_summary 写明“截面”。仅计算未剔除的当期项。{CONFIDENCE_RULES}data_risks 中除 other 外的 flag 全部同步到 scope_snapshot.flags。
 - {RESEARCH_RULES}
 - marginal_changes 的 metric、latest、prior 与所引实值数值行及单位相符。compare_row_id 须同指标、同单位、同系列、同口径，来自较早期或同期较早版本。change 为最新值减基准的精确差额和单位，% 之差可用百分点或 bp，direction 依正负或零填 up、down、flat。
 - 无对比时 compare_row_id 和 prior 为 null，change 填「—」且 direction=mixed，或仅对已复算的派生差额填本行差额和相应方向。spreads_and_divergences 绑定实际值。chart_candidates 各系列只绑定匹配单位、非暂缺的数值行。没有适用记录的数组填 []。
